@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "StabilityAnalysis": {
+      "commandName": "Project",
+      "commandLineArgs": "\"C:\\Users\\JohnWilfriedSchlasch\\OneDrive - Oqton 3DXPERT US Corp\\Oqton Team - Simulation\\DevelopmentTopics\\NoSupport\\StabilityAnalysis\\TestDesigns\\BlockDome_-_BlockDome_1_Part_Rough_BL_C0-O.cli\""
+    }
+  }
+}
