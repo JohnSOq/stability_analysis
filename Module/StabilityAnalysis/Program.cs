@@ -8,7 +8,13 @@ if (args.Length <2)
 
 CliFile cliFile = CliImporter.Import(args[0]);
 StabilityAnalyser analyser = new StabilityAnalyser();
-var result = analyser.ComputeStability(cliFile.Layers);
+ProcessParameters process = new ProcessParameters
+{
+    LayerThickness = 0.06,
+    MeltPoolDepth = 0.3,
+    totalShrinkage = 0.013
+};
+var result = analyser.ComputeStability(cliFile.Layers,process);
 
 
 if (!Directory.Exists(args[1]))

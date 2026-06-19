@@ -11,8 +11,35 @@ public class RayCaster
         Clipper2MMSCale = clipper2MmsCale;
     }
 
-    public ContourRayCastMM CreateContourRayCast(Point64 origin, Point64 maxRayDirection, List<Paths64> layers,
-        int maxRank)
+    public List<ContourRayCastMM> CreateRayCastAllDirections(Point64 origin, Point64 inwardNormal, List<Paths64> layers,
+        int maxRank, double maxRayLengths, int rayCount)
+    {
+        double angleStep = Math.PI* 2 / rayCount;
+
+        List<ContourRayCastMM> rays = new List<ContourRayCastMM>();
+        for (int i = 0; i < rayCount; i++)
+        {
+            var normal = RotateNormal(inwardNormal, i * angleStep);
+            var maximumRay = new Point64(normal, maxRayLengths);
+            
+            rays.Add(CreateContourRayCast(origin, maximumRay, layers, maxRank, i * angleStep));
+            
+        }
+
+        return rays;
+
+    }
+
+    private Point64 RotateNormal(Point64 originalDirection, double angleRad)
+    {
+        double cosa = Math.Cos(angleRad);
+        double sina = Math.Sin(angleRad);
+        return new Point64(originalDirection.X * cosa, originalDirection.Y * sina);
+    }
+
+
+    private ContourRayCastMM CreateContourRayCast(Point64 origin, Point64 maxRayDirection, List<Paths64> layers,
+        int maxRank,double angle)
     {
         var originalRay = new Path64(new List<Point64>()
             { origin, new Point64(origin.X + maxRayDirection.X, origin.Y + maxRayDirection.Y) });
@@ -33,6 +60,11 @@ public class RayCaster
         Point64 currentRayEnd;
         bool shouldbetrue = GetConnectedPath(openSolution, origin, out currentRayEnd);
         double distance2Contour = Math.Sqrt(Clipper.DistanceSqr(currentRayEnd,origin))* Clipper2MMSCale;
+        if (distance2Contour == 0)
+        {
+            bool howcome = true;
+        }
+
         // go through previous layers (last to first) and compute intersection. the point closes to the origin is the point where the ray would reach higher rank
         List<double> RankDistances = new List<double>(); //index 0 = distance to end of rank 1
         for (int i = 0; i < layers.Count - 1; i++)
@@ -67,7 +99,7 @@ public class RayCaster
 
         Point2D originMM = new Point2D(origin.X * Clipper2MMSCale, origin.Y * Clipper2MMSCale);
 
-        return new ContourRayCastMM(RankDistances, distance2Contour, originMM);
+        return new ContourRayCastMM(RankDistances, distance2Contour, originMM, angle);
     }
 
     bool GetConnectedPath(Paths64 pathes, Point64 origin, out Point64 endPoint)
