@@ -1,22 +1,24 @@
 ﻿using StabilityAnalysis;
 
-if (args.Length == 0)
+if (args.Length <2)
 {
-    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli>");
+    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder>");
     return;
 }
 
-var cliFile = CliImporter.Import(args[0]);
+CliFile cliFile = CliImporter.Import(args[0]);
+StabilityAnalyser analyser = new StabilityAnalyser();
+var result = analyser.ComputeStability(cliFile.Layers);
 
-Console.WriteLine($"File: {cliFile.SourcePath}");
-Console.WriteLine($"Units: {cliFile.Units}");
-Console.WriteLine($"Declared layers: {cliFile.DeclaredLayerCount?.ToString() ?? "n/a"}");
-Console.WriteLine($"Imported layers: {cliFile.Layers.Count}");
-Console.WriteLine($"Imported polylines: {cliFile.PolylineCount}");
 
-if (cliFile.Layers.Count > 0)
+if (!Directory.Exists(args[1]))
 {
-    PolylineLayer minLayer = cliFile.Layers[0];
-    PolylineLayer maxLayer = cliFile.Layers[^1];
-    Console.WriteLine($"Layer range: {minLayer.RawHeight} ({minLayer.Height}) -> {maxLayer.RawHeight} ({maxLayer.Height})");
+    Directory.CreateDirectory(args[1]);
 }
+ParaViewExporter exporter = new ParaViewExporter();
+for (int i = 0; i < result.Count; i++)
+{
+    string file = args[1] + "\\layer" + i+".csv";
+    exporter.ExportToCSV(result[i],file);
+}
+
