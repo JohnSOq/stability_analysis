@@ -1,4 +1,5 @@
-﻿using StabilityAnalysis;
+﻿using System.Diagnostics;
+using StabilityAnalysis;
 
 if (args.Length <2)
 {
@@ -14,8 +15,13 @@ ProcessParameters process = new ProcessParameters
     MeltPoolDepth = 0.3,
     totalShrinkage = 0.013
 };
-var result = analyser.ComputeStability(cliFile.Layers,process);
 
+Console.WriteLine("computation started");
+Stopwatch watch = Stopwatch.StartNew();
+
+var result = analyser.ComputeStability(cliFile.Layers,process);
+watch.Stop();
+Console.WriteLine("compuation finished: "+watch.Elapsed);
 
 if (!Directory.Exists(args[1]))
 {

@@ -11,7 +11,7 @@ public class RayCantileverAnalyser
 
         foreach (var cantileverRep in cantilevers)
         {
-            AddStiffnessMatrix(cantileverRep,ref globalStiffnessMatrix,ref globalLoad, process);
+            AddStiffnessAndLoad(cantileverRep,ref globalStiffnessMatrix,ref globalLoad, process);
         }
 
 
@@ -21,8 +21,9 @@ public class RayCantileverAnalyser
         return deflection;
     }
 
-    public void AddStiffnessMatrix(CantileverRep cantilever, ref double[] matrix, ref double[] load, ProcessParameters process)
+    public void AddStiffnessAndLoad(CantileverRep cantilever, ref double[] matrix, ref double[] load, ProcessParameters process)
     {
+        //Stiffness
         //I_i = w · h_i³ / 12
         //K_i   = EI_i/L_i³ · [ 12        -6L_i·c_i   ]
         //                    [ -6L_i·c_i  4L_i²·c_i² ]
@@ -35,13 +36,13 @@ public class RayCantileverAnalyser
         double I_T = hT * hT * hT / 12;
         double oneMinusb  = 1.0 - beta;
 
-        double l = cantilever.Length;
+        double l = cantilever.DownfacingLengths;
         double lnb = Math.Log(beta);
         double J = 2*beta - beta * beta / 2 - lnb - 1.5;
 
         double I_eff = I_A*oneMinusb*oneMinusb* oneMinusb / (12*J);
 
-        double IL = I_eff / (12.0 * l * l * l);
+        double IL = I_eff / (l * l * l);
 
 
 
@@ -54,14 +55,40 @@ public class RayCantileverAnalyser
 
 
         matrix[0] += IL *  12;
-        matrix[1]+= -IL *  6 * l * c;
+        matrix[1]+= IL *  6 * l * c;
         matrix[2] += IL *  4 * l * l * c * c;
 
+
+
+        //moment from shrinkage in down facing cantilever
         //M_eff = E · j · α·ΔT · (h1/2) · (1-β)·P(β)/J(β)
         double P = beta - lnb - 1;
-
+        double mA = process.LayerThickness * process.totalShrinkage * 0.5 * hA;
+        double mT = process.LayerThickness * process.totalShrinkage * 0.5 * hT;
         double moment =  process.LayerThickness  * process.totalShrinkage * 0.5 * hA * oneMinusb * P / J;
         load[1] += c * moment;
+
+
+        //additional moment and force term from deformatin of mid region
+        //Δf_i = EI_i/L_i² · [ 18·θ_0·c_i  ]
+        //                    [ 10·θ_0·c_i·L ]
+
+        double rotationAtAnchor = GetAnchorRotation(process, cantilever.MidLengths, cantilever.thicknessMid);
+        load[0] += IL * 18 * rotationAtAnchor * c * l;
+        load[1] += IL *10* rotationAtAnchor * c  * l*l;
+
+
+        if (Math.Abs(c * moment) > 0.5 * Math.Abs(load[1]))
+        {
+            bool expected = true;
+        }
+    }
+
+    private double GetAnchorRotation(ProcessParameters process, double midlengths, double midHeight)
+    { //θ_0 = u4 / H = j·α·ΔT · W / (2H)
+
+        return process.LayerThickness*process.totalShrinkage * 0.5 *midlengths/midHeight;
+
     }
 
     public void AddMoment(CantileverRep cantilever, ref double[] load, double young, double shrinkage,

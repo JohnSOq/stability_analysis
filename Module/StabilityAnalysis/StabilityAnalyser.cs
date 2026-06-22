@@ -24,14 +24,16 @@ namespace StabilityAnalysis
 
 
 
-            List<LayerStabilityAnalysisResult> stabilityResults = new List<LayerStabilityAnalysisResult>();
-            for (int i = 0; i < layers.Count; i++)
+            LayerStabilityAnalysisResult[] stabilityResults = new LayerStabilityAnalysisResult[layers.Count];
+            Parallel.For(0, layers.Count, i =>
             {
                 int firstLyer = Math.Max(0, i - MaxRank);
-                stabilityResults.Add(ComputeStabilityForLayer(ClipperLayers.GetRange(firstLyer, i - firstLyer + 1),process));
-            }
+                stabilityResults[i]=(ComputeStabilityForLayer(ClipperLayers.GetRange(firstLyer, i - firstLyer + 1),
+                    process));
+                Console.WriteLine(stabilityResults.Where(r=>r!=null).Count());
+            });
 
-            return stabilityResults;
+            return stabilityResults.ToList();
         }
 
         private LayerStabilityAnalysisResult ComputeStabilityForLayer(List<Paths64> layers,ProcessParameters process)
@@ -45,16 +47,21 @@ namespace StabilityAnalysis
                 {
                     //compute center of segment and inwards normal direction
                     var nexId = (i + 1) % path.Count;
-                    if (GetAnalysisPoint(path, i, nexId, out var segmentCenter,  out var inwardNormal,0.3))
+
+                    GetAnalysisPoint(path, i, nexId, out var segmentCenter, out var inwardNormal, 0.3,1);
+                    foreach (var origin in segmentCenter)
                     {
-                        var ray = rayCaster.CreateRayCastAllDirections(segmentCenter, inwardNormal, layers, MaxRank,20,20);
+                        if (origin.X > 100/Accuracy)
+                        {
+                            bool thisOne=true;
+                        }
+                        var rays = rayCaster.CreateRayCastAllDirections(origin, inwardNormal, layers, MaxRank,20,20);
                         CantileverCreator cantileverCreator = new CantileverCreator();
-                        var cantilevers = ray.Select(r =>
-                            cantileverCreator.CreateCantileverFromRay(r, process)).ToList();
+                        var cantilevers = cantileverCreator.CreateMidConnectedCantilevers(rays, process);
                         RayCantileverAnalyser analyser = new RayCantileverAnalyser();
                         double deformation = analyser.ComputeDeflection(cantilevers, process);
 
-                        stabilityValues.Add(ComputeStability(segmentCenter, deformation, ray[0]));
+                        stabilityValues.Add(ComputeStability(origin, deformation, rays));
                     }
                 }
             }
@@ -62,48 +69,60 @@ namespace StabilityAnalysis
             return new LayerStabilityAnalysisResult(stabilityValues);
         }
 
-        private SegmentStability ComputeStability(Point64 origin,double deformation, ContourRayCastMM mainRay)
+        private SegmentStability ComputeStability(Point64 origin,double deformation, List<ContourRayCastMM> rays)
         {
+            var mainRay = rays[0];
             int originRank = mainRay.DistancesForRanks.FindIndex(d => d > 0) + 1;
             if (mainRay.DistancesForRanks.All(d => d == 0))
                 originRank = MaxRank + 1;
 
+            double shortestAnchorDistance = rays.Min(r => r.DistancesForRanks.Last());
+
+            if (shortestAnchorDistance > mainRay.DistancesForRanks.Last())
+            {
+                bool howhow = true;
+            }
+
+            double inwardDistanceToAnchor = mainRay.DistancesForRanks.Last();
+
             Point2D center = new Point2D() { X = origin.X * Accuracy, Y = origin.Y * Accuracy };
 
-            StabilityValues stabilityValues = new StabilityValues(mainRay.DistancesForRanks.Last(), mainRay.DistanceToContour, originRank,deformation);
+
+
+            StabilityValues stabilityValues = new StabilityValues(shortestAnchorDistance, mainRay.DistanceToContour, originRank,deformation,mainRay.DistancesForRanks.Last());
             return new SegmentStability(center, stabilityValues);
         }
-
-        private SegmentStability ComputeStability(ContourRayCastMM ray)
-        {
-            int originRank = ray.DistancesForRanks.FindIndex(d => d >0)+1;
-            if (ray.DistancesForRanks.All(d => d == 0))
-                originRank = MaxRank + 1;
-
-
-            StabilityValues stabilityValues = new StabilityValues(ray.DistancesForRanks.Last(),ray.DistanceToContour,originRank,0);
-            return new SegmentStability(ray.Center, stabilityValues);
-        }
-
-        private static bool GetAnalysisPoint(Path64 path, int i, int nexId, out Point64 origin,out Point64 inwardNormal, double offset)
+        
+        private static void GetAnalysisPoint(Path64 path, int i, int nexId, out List<Point64> origins,out Point64 inwardNormal, double offset, double spacing)
         {
             if (Clipper.DistanceSqr(path[i], path[nexId]) < 3)
             {
-                origin = new Point64();
+                origins = new List<Point64>();
                 inwardNormal = new Point64();
-                return false;
+                return;
             }
 
-            Point64 segmentCenter = new Point64((path[i].X + path[nexId].X) / 2, (path[i].Y + path[nexId].Y) / 2);
-            Point64 normalDirection = new Point64(path[i].Y - path[nexId].Y, path[nexId].X - path[i].X);
+            double sdx  = path[nexId].X - path[i].X;
+            double sdy = path[nexId].Y - path[i].Y;
+            double segmentLength = Math.Sqrt(sdx * sdx + sdy * sdy);
 
+            int rayCount = (int)Math.Max(1,Math.Round(segmentLength* Accuracy / spacing));
+
+            double segmentStep = segmentLength / rayCount;
+            origins = new List<Point64>();
+            Point64 normalDirection = new Point64(path[i].Y - path[nexId].Y, path[nexId].X - path[i].X);
             double dx = normalDirection.X;
             double dy = normalDirection.Y;
             double length = Math.Sqrt(dx * dx + dy * dy) * Accuracy;
             inwardNormal = new Point64(normalDirection, 1.0 / length);
             var step = new Point64(normalDirection, offset / length);
-            origin = segmentCenter+step;
-            return true;
+
+            for (int j = 0; j < rayCount; j++)
+            {
+                double s = (j+1.0) / (rayCount+1.0);
+                Point64 origin = new Point64(path[i].X+s* sdx, path[i].Y+s*sdy);
+                origins.Add(origin+step);
+            }
         }
 
 
@@ -174,17 +193,25 @@ namespace StabilityAnalysis
 
 public class CantileverRep
 {
-    public CantileverRep(double length, double thicknessTip, double thicknessAnchor, double angleFromMain)
+    public CantileverRep(double downfacingLengths, double thicknessTip, double thicknessAnchor, double angleFromMain, double midLengths, double thicknessMid)
     {
-        Length = length;
+        DownfacingLengths = downfacingLengths;
         this.thicknessTip = thicknessTip;
         this.thicknessAnchor = thicknessAnchor;
         this.angleFromMain = angleFromMain;
+        MidLengths = midLengths;
+        this.thicknessMid = thicknessMid;
+        if (midLengths < 0)
+        {
+            bool wait = true;
+        }
     }
 
-    public double Length;
+    public double DownfacingLengths;
+    public double MidLengths;
     public double thicknessTip;
     public double thicknessAnchor;
+    public double thicknessMid;
     public double angleFromMain;
 }
 
@@ -193,16 +220,26 @@ public class CantileverCreator
     public CantileverRep CreateCantileverFromRay(ContourRayCastMM ray, ProcessParameters process)
     {
         double distanceMid = Math.Max(0.2,ray.DistancesForRanks.Last());
+        double nonDownfaceLengths = 0.5 * (ray.DistanceToContour - distanceMid);
 
-        double totalToMidDistanceRatio = ray.DistanceToContour/distanceMid;
-        double lengthIncrease = Math.Min(2, totalToMidDistanceRatio);
-
-        double cantileverTotalLength = distanceMid*lengthIncrease;
         int rank = ray.DistancesForRanks.FindIndex(d => d > 0);
-        double thicknessTip = process.LayerThickness* rank+ process.MeltPoolDepth;
-        double thicknessAnchor = process.LayerThickness * ray.DistancesForRanks.Count + process.MeltPoolDepth;
+        double thicknessTip = process.LayerThickness* (rank-1)+ process.MeltPoolDepth;
+        double thicknessAnchor = process.LayerThickness * (ray.DistancesForRanks.Count-1) + process.MeltPoolDepth;
 
-        return new CantileverRep(cantileverTotalLength, thicknessTip, thicknessAnchor, ray.angleFromInwardRad);
+        return new CantileverRep(distanceMid, thicknessTip, thicknessAnchor, ray.angleFromInwardRad,nonDownfaceLengths,thicknessAnchor*2);
+    }
+
+    public List<CantileverRep> CreateMidConnectedCantilevers(List<ContourRayCastMM> rays, ProcessParameters process)
+    {
+        List<CantileverRep> cantilevers = new List<CantileverRep>();
+        foreach (var ray in rays)
+        {
+            if (ray.DistancesForRanks.Last() < 1000)
+            {
+                cantilevers.Add(CreateCantileverFromRay(ray,process));
+            }
+        }
+        return cantilevers;
     }
 }
 

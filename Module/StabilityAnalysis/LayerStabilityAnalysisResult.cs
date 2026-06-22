@@ -22,14 +22,16 @@ public class SegmentStability
 
 public class StabilityValues
 {
-    public StabilityValues(double distanceToAnchor, double distanceToContour, int originRank, double zDeformation)
+    public StabilityValues(double distanceToAnchor, double distanceToContour, int originRank, double zDeformation, double inwardDistanceToAnchor)
     {
         DistanceToAnchor = distanceToAnchor;
         DistanceToContour = distanceToContour;
         OriginRank = originRank;
         ZDeformation = zDeformation;
+        InwardDistanceToAnchor = inwardDistanceToAnchor;
     }
     public double DistanceToAnchor { get; }
+    public double InwardDistanceToAnchor { get; }
     public double DistanceToContour { get; }
     public int OriginRank { get; }
     public double ZDeformation { get; }

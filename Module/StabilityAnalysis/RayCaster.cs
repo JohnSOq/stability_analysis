@@ -22,7 +22,7 @@ public class RayCaster
             var normal = RotateNormal(inwardNormal, i * angleStep);
             var maximumRay = new Point64(normal, maxRayLengths);
             
-            rays.Add(CreateContourRayCast(origin, maximumRay, layers, maxRank, i * angleStep));
+            rays.Add(CreateContourRayCast2(origin, maximumRay, layers, maxRank, i * angleStep));
             
         }
 
@@ -34,12 +34,12 @@ public class RayCaster
     {
         double cosa = Math.Cos(angleRad);
         double sina = Math.Sin(angleRad);
-        return new Point64(originalDirection.X * cosa, originalDirection.Y * sina);
+        return new Point64(originalDirection.X * cosa - originalDirection.Y*sina, originalDirection.Y * cosa+originalDirection.X*sina);
     }
 
 
-    private ContourRayCastMM CreateContourRayCast(Point64 origin, Point64 maxRayDirection, List<Paths64> layers,
-        int maxRank,double angle)
+    private ContourRayCastMM CreateContourRayCast2(Point64 origin, Point64 maxRayDirection, List<Paths64> layers,
+        int maxRank, double angle)
     {
         var originalRay = new Path64(new List<Point64>()
             { origin, new Point64(origin.X + maxRayDirection.X, origin.Y + maxRayDirection.Y) });
@@ -52,25 +52,20 @@ public class RayCaster
         Paths64 closedSolution = new Paths64();
         Paths64 openSolution = new Paths64();
         clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, openSolution);
-        if (!openSolution.Any())
-        {
-            bool why = true;
-        }
 
         Point64 currentRayEnd;
+
         bool shouldbetrue = GetConnectedPath(openSolution, origin, out currentRayEnd);
-        double distance2Contour = Math.Sqrt(Clipper.DistanceSqr(currentRayEnd,origin))* Clipper2MMSCale;
-        if (distance2Contour == 0)
-        {
-            bool howcome = true;
-        }
+        double distance2Contour = Math.Sqrt(Clipper.DistanceSqr(currentRayEnd, origin)) * Clipper2MMSCale;
 
         // go through previous layers (last to first) and compute intersection. the point closes to the origin is the point where the ray would reach higher rank
         List<double> RankDistances = new List<double>(); //index 0 = distance to end of rank 1
+        double lastRankDistance = double.MaxValue;
+        double highestRankLengths = 0;
         for (int i = 0; i < layers.Count - 1; i++)
         {
             clipper = new Clipper64();
-            clipper.AddOpenSubject(new Path64(new List<Point64>(){origin,currentRayEnd}));
+            clipper.AddOpenSubject(new Path64(new List<Point64>() { origin, currentRayEnd }));
             clipper.AddClip(layers[i]);
             clipper.Execute(ClipType.Difference, FillRule.NonZero, closedSolution, openSolution);
 
@@ -83,9 +78,23 @@ public class RayCaster
                 RankDistances.InsertRange(0, new double[remainingRanks]);
                 break;
             }
-            else
+            else // there is a ray segment outside thi layer and we have a distance>0 to it.
             {
-                RankDistances.Insert(0, Math.Sqrt(Clipper.DistanceSqr(origin, currentRayEnd)) * Clipper2MMSCale);
+                double distanceRayEnd = Math.Sqrt(Clipper.DistanceSqr(origin, currentRayEnd)) * Clipper2MMSCale;
+                if (distanceRayEnd < distance2Contour)
+                {
+                    var dist2Rank = distanceRayEnd ;
+                    RankDistances.Insert(0, dist2Rank);
+                    lastRankDistance = dist2Rank;
+                    if (i == 0)
+                    {
+
+                    }
+                }
+                else
+                {
+                    RankDistances.Insert(0, lastRankDistance);
+                }
             }
         }
 
