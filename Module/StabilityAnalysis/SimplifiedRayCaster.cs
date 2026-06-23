@@ -32,7 +32,7 @@ public class SimplifiedRayCaster
         
         origin = testPoint; 
         //Step 1: check whether this particular point has rank <= maxRankForAnalysis
-        bool OriginNeedsAnalysis = IsPointOutsideContour(origin, FullyStableContour);
+        bool OriginNeedsAnalysis = IsPointOutsideContour(origin, MidLayer);
 
         if(!OriginNeedsAnalysis)
         {
@@ -78,6 +78,10 @@ public class SimplifiedRayCaster
                 double midSectionLength = distance2Contour - distance2Mid;
 
                 var thicknessAtAnchorPoint = midRank * process.LayerThickness + process.MeltPoolDepth;
+                //add contour offset
+                distance2Mid += contourOffset;
+                distance2Contour += contourOffset;
+
                 cantilevers.Add(new CantileverRep(distance2Mid, process.MeltPoolDepth, thicknessAtAnchorPoint,
                     i * angleStep, midSectionLength, 2 * thicknessAtAnchorPoint));
                 shortestMidDistance = Math.Min(shortestMidDistance, distance2Mid);
