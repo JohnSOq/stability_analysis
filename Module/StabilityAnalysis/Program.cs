@@ -1,6 +1,11 @@
 ﻿using System.Diagnostics;
 using StabilityAnalysis;
 
+ClipperTests tests = new ClipperTests();
+tests.RunTest();
+
+
+
 if (args.Length <2)
 {
     Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder>");
@@ -13,7 +18,7 @@ ProcessParameters process = new ProcessParameters
 {
     LayerThickness = 0.06,
     MeltPoolDepth = 0.3,
-    totalShrinkage = 0.013
+    totalShrinkage = -0.013
 };
 
 Console.WriteLine("computation started");
@@ -33,4 +38,3 @@ for (int i = 0; i < result.Count; i++)
     string file = args[1] + "\\layer" + i+".csv";
     exporter.ExportToCSV(result[i],file);
 }
-

@@ -12,7 +12,7 @@ public class RayCaster
     }
 
     public List<ContourRayCastMM> CreateRayCastAllDirections(Point64 origin, Point64 inwardNormal, List<Paths64> layers,
-        int maxRank, double maxRayLengths, int rayCount)
+        int maxDownFaceRank, double maxRayLengths, int rayCount)
     {
         double angleStep = Math.PI* 2 / rayCount;
 
@@ -22,7 +22,7 @@ public class RayCaster
             var normal = RotateNormal(inwardNormal, i * angleStep);
             var maximumRay = new Point64(normal, maxRayLengths);
             
-            rays.Add(CreateContourRayCast2(origin, maximumRay, layers, maxRank, i * angleStep));
+            rays.Add(CreateContourRayCast2(origin, maximumRay, layers, maxDownFaceRank, i * angleStep));
             
         }
 
@@ -38,8 +38,8 @@ public class RayCaster
     }
 
 
-    private ContourRayCastMM CreateContourRayCast2(Point64 origin, Point64 maxRayDirection, List<Paths64> layers,
-        int maxRank, double angle)
+    private ContourRayCastMM CreateContourRayCast2(Point64 origin, Point64 maxRayDirection, List<Paths64> previousLayers,
+        int maxDownFaceRank, double angle)
     {
         var originalRay = new Path64(new List<Point64>()
             { origin, new Point64(origin.X + maxRayDirection.X, origin.Y + maxRayDirection.Y) });
@@ -48,7 +48,7 @@ public class RayCaster
         Clipper64 clipper = new Clipper64();
 
         clipper.AddOpenSubject(originalRay);
-        clipper.AddClip(layers.Last());
+        clipper.AddClip(previousLayers.Last());
         Paths64 closedSolution = new Paths64();
         Paths64 openSolution = new Paths64();
         clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, openSolution);
@@ -59,55 +59,53 @@ public class RayCaster
         double distance2Contour = Math.Sqrt(Clipper.DistanceSqr(currentRayEnd, origin)) * Clipper2MMSCale;
 
         // go through previous layers (last to first) and compute intersection. the point closes to the origin is the point where the ray would reach higher rank
-        List<double> RankDistances = new List<double>(); //index 0 = distance to end of rank 1
+        Dictionary<int,double> RankDistances = new Dictionary<int,double>(); //index 0 = distance to end of rank 1
         double lastRankDistance = double.MaxValue;
         double highestRankLengths = 0;
-        for (int i = 0; i < layers.Count - 1; i++)
+        for (int i = 0; i < previousLayers.Count - 1; i++)
         {
+            int rank = previousLayers.Count - i;
             clipper = new Clipper64();
             clipper.AddOpenSubject(new Path64(new List<Point64>() { origin, currentRayEnd }));
-            clipper.AddClip(layers[i]);
+            clipper.AddClip(previousLayers[i]);
             clipper.Execute(ClipType.Difference, FillRule.NonZero, closedSolution, openSolution);
 
             bool connectedRayExists = GetConnectedPath(openSolution, origin, out currentRayEnd);
 
             if (!connectedRayExists)
             {
-                //ray is fully contained in the layer, so we can stop and set distance 0 for this and all following ranks
-                int remainingRanks = layers.Count - 1 - i;
-                RankDistances.InsertRange(0, new double[remainingRanks]);
+                //ray is fully contained in the layer, so we can stop and set distance 0 for this and all the smaller ranks
+                for (int j = rank-1; j > 0; j--)
+                {
+                    RankDistances[j] = 0;
+                }
                 break;
             }
-            else // there is a ray segment outside thi layer and we have a distance>0 to it.
+            else // there is a ray segment outside this layer and we have a distance>0 to it.
             {
                 double distanceRayEnd = Math.Sqrt(Clipper.DistanceSqr(origin, currentRayEnd)) * Clipper2MMSCale;
                 if (distanceRayEnd < distance2Contour)
                 {
                     var dist2Rank = distanceRayEnd ;
-                    RankDistances.Insert(0, dist2Rank);
+                    RankDistances[rank] = dist2Rank;
                     lastRankDistance = dist2Rank;
-                    if (i == 0)
-                    {
-
-                    }
                 }
                 else
                 {
-                    RankDistances.Insert(0, lastRankDistance);
+                    RankDistances[rank] = lastRankDistance;
                 }
             }
         }
 
         // add remaining higher ranks in case there are fewer layers than analysed ranks (in first layers)
-        double maxRankDistance = RankDistances.Any() ? RankDistances.Last() : 0;
-        for (int i = layers.Count; i < maxRank; i++)
+        int maxRankInLayers = previousLayers.Count-1;
+        double maxRankDistance = RankDistances.Any() ? RankDistances[maxRankInLayers+1] : 0;
+        for (int i = maxRankInLayers; i < maxDownFaceRank+1; i++)
         {
-            RankDistances.Add(maxRankDistance);
+            RankDistances[i+1] = maxRankDistance;
         }
-
-
         Point2D originMM = new Point2D(origin.X * Clipper2MMSCale, origin.Y * Clipper2MMSCale);
-
+        
         return new ContourRayCastMM(RankDistances, distance2Contour, originMM, angle);
     }
 

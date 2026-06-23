@@ -78,10 +78,7 @@ public class RayCantileverAnalyser
         load[1] += IL *10* rotationAtAnchor * c  * l*l;
 
 
-        if (Math.Abs(c * moment) > 0.5 * Math.Abs(load[1]))
-        {
-            bool expected = true;
-        }
+        
     }
 
     private double GetAnchorRotation(ProcessParameters process, double midlengths, double midHeight)
