@@ -12,20 +12,31 @@ public class SimplifiedRayCaster
     }
 
     public RayCastAnalysisResult ComputeAnchoredDownfaceCantilevers(Point64 origin, Point64 inwardNormal,Paths64 TopLayer, Paths64 MidLayer, Paths64 FullyStableContour,
-        int maxDownFaceRank, double maxRayLengths, int rayCount, int midRank, ProcessParameters process)
+        int maxDownFaceRank, double maxRayLengths, int rayCount, int midRank, ProcessParameters process, double contourOffset)
     {
-        //Step 0: check we are actually inside top layer
-        bool outsideTopLayer = IsPointOutsideContour(origin, TopLayer);
-        if (outsideTopLayer)
-            return new RayCastAnalysisResult(new List<CantileverRep>(), false, true, 0, 0,0);
+        //Step 0: Find point inside contour
+        bool pointOutside = true;
+        int reductionCount = 0;
+        Point64 testPoint;
+        do
+        {
+            testPoint = origin + new Point64(inwardNormal, contourOffset);
+            pointOutside = IsPointOutsideContour(testPoint, TopLayer);
+            contourOffset *= 0.66;
+            reductionCount++;
+
+        } while (pointOutside&&reductionCount<5);
+
+        if (pointOutside)
+            return new RayCastAnalysisResult(new List<CantileverRep>(), false, true, 0, 0,0, origin);
         
-        
+        origin = testPoint; 
         //Step 1: check whether this particular point has rank <= maxRankForAnalysis
         bool OriginNeedsAnalysis = IsPointOutsideContour(origin, FullyStableContour);
 
         if(!OriginNeedsAnalysis)
         {
-            return new RayCastAnalysisResult(new List<CantileverRep>(), true, false, 0, 0,0);
+            return new RayCastAnalysisResult(new List<CantileverRep>(), true, false, 0, 0,0, origin);
         }
 
 
@@ -72,6 +83,12 @@ public class SimplifiedRayCaster
                 shortestMidDistance = Math.Min(shortestMidDistance, distance2Mid);
             }
 
+            if (distance2Mid < 0.0001)
+            {
+                bool how = true;
+            }
+
+
             if (i == 0)
             {
                 firstCnotourDistance = distance2Contour;
@@ -79,7 +96,7 @@ public class SimplifiedRayCaster
             }
         }
 
-        return new RayCastAnalysisResult(cantilevers, false, false, firstCnotourDistance, firstMidDistance,shortestMidDistance);
+        return new RayCastAnalysisResult(cantilevers, false, false, firstCnotourDistance, firstMidDistance,shortestMidDistance, origin);
     }
 
     bool GetConnectedPath(Paths64 pathes, Point64 origin, out Point64 endPoint)

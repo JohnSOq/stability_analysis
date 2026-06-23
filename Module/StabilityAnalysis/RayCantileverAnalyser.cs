@@ -68,7 +68,7 @@ public class RayCantileverAnalyser
         double moment =  process.LayerThickness  * process.totalShrinkage * 0.5 * hA * oneMinusb * P / J;
         load[1] += c * moment;
 
-
+        /*
         //additional moment and force term from deformatin of mid region
         //Δf_i = EI_i/L_i² · [ 18·θ_0·c_i  ]
         //                    [ 10·θ_0·c_i·L ]
@@ -76,6 +76,7 @@ public class RayCantileverAnalyser
         double rotationAtAnchor = GetAnchorRotation(process, cantilever.MidLengths, cantilever.thicknessMid);
         load[0] += IL * 18 * rotationAtAnchor * c * l;
         load[1] += IL *10* rotationAtAnchor * c  * l*l;
+        */
 
 
         
