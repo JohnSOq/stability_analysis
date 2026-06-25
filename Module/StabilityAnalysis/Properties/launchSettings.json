@@ -3,7 +3,7 @@
     "StabilityAnalysis": {
       "commandName": "Project",
       "commandLineArgs": "layers.cli output",
-      "workingDirectory": "C:\\Users\\JohnWilfriedSchlasch\\NonSyncrhonized\\StabilityIndex\\GMPPU_test"
+      "workingDirectory": "C:\\Users\\JohnWilfriedSchlasch\\NonSyncrhonized\\StabilityIndex\\GMPPU_sample2"
     }
   }
 }

@@ -3,15 +3,25 @@
 public class RayCantileverAnalyser
 {
 
-    public double ComputeDeflection(List<CantileverRep> cantilevers, ProcessParameters process)
+
+
+
+    public double ComputeDeflection(List<CantileverRep> cantilevers, StabilityAnalysisSettings settings)
     {
+        //Step 1: check the maximum stable rank across all cantilevers and discarg cantilevers that do not include said rank
+        int maxRank = cantilevers.Max(c => c.StableRank);
+
+        var selectedCantilevers = cantilevers.Where(c => c.StableRank == maxRank).ToList();
+
+        //Step2: identify main cantilever directn
+        double systemRotation = GetMainCantileverDirection(selectedCantilevers);
 
         double[] globalStiffnessMatrix = new double[3];//K11, K12, K22
         double[] globalLoad = new double[2];
 
-        foreach (var cantileverRep in cantilevers)
+        foreach (var cantileverRep in selectedCantilevers)
         {
-            AddStiffnessAndLoad(cantileverRep,ref globalStiffnessMatrix,ref globalLoad, process);
+            AddStiffnessAndLoad(cantileverRep, ref globalStiffnessMatrix, systemRotation, ref globalLoad, settings);
         }
 
 
@@ -21,8 +31,34 @@ public class RayCantileverAnalyser
         return deflection;
     }
 
-    public void AddStiffnessAndLoad(CantileverRep cantilever, ref double[] matrix, ref double[] load, ProcessParameters process)
+    private double GetMainCantileverDirection(List<CantileverRep> cantilevers)
     {
+        double inwardAnchorDistance =
+            cantilevers[0].angleFromMain == 0 ? cantilevers[0].DownfacingLengths : double.MaxValue;
+        double shortestDistance = double.MaxValue;
+        int mainCantileverIndex = -1;
+        for (int i = 0; i < cantilevers.Count; i++)
+        {
+            if (cantilevers[i].DownfacingLengths < shortestDistance)
+            {
+                shortestDistance = cantilevers[i].DownfacingLengths;
+                mainCantileverIndex = i;
+            }
+        }
+
+        if (shortestDistance < 0.9 * inwardAnchorDistance)
+        {
+            return cantilevers[mainCantileverIndex].angleFromMain;
+        }
+        else
+        {
+            return 0;
+        }
+    }
+
+    public void AddStiffnessAndLoad(CantileverRep cantilever, ref double[] matrix,double systemRotation, ref double[] load, StabilityAnalysisSettings settings)
+    {
+        var process = settings.ProcessParameters;
         //Stiffness
         //I_i = w · h_i³ / 12
         //K_i   = EI_i/L_i³ · [ 12        -6L_i·c_i   ]
@@ -51,11 +87,11 @@ public class RayCantileverAnalyser
         //                   [ -6L_i·c_i  4L_i²  · c_i²    ]
 
 
-        double c = Math.Cos(cantilever.angleFromMain);
+        double c = Math.Cos(cantilever.angleFromMain-systemRotation);
 
 
         matrix[0] += IL *  12;
-        matrix[1]+= IL *  6 * l * c;
+        matrix[1]+= -IL *  6 * l * c;
         matrix[2] += IL *  4 * l * l * c * c;
 
 
@@ -68,15 +104,15 @@ public class RayCantileverAnalyser
         double moment =  process.LayerThickness  * process.totalShrinkage * 0.5 * hA * oneMinusb * P / J;
         load[1] += c * moment;
 
-        /*
+        
         //additional moment and force term from deformatin of mid region
         //Δf_i = EI_i/L_i² · [ 18·θ_0·c_i  ]
         //                    [ 10·θ_0·c_i·L ]
 
         double rotationAtAnchor = GetAnchorRotation(process, cantilever.MidLengths, cantilever.thicknessMid);
-        load[0] += IL * 18 * rotationAtAnchor * c * l;
-        load[1] += IL *10* rotationAtAnchor * c  * l*l;
-        */
+        load[0] += settings.MidDeformationScale* IL * 18 * rotationAtAnchor * c * l;
+        load[1] += settings.MidDeformationScale * IL *10* rotationAtAnchor * c  * l*l;
+        
 
 
         

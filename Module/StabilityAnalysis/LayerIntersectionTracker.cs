@@ -29,6 +29,22 @@ public class LayerIntersectionTracker
         return LayerBucket[index];
     }
 
+    public List<Paths64> GetPaddedLayerBucket()
+    {
+        if (LayerBucket.Count < MaxDownFaceRank)
+        {
+            List<Paths64> padding = new List<Paths64>();
+            for (int i = 0; i < MaxDownFaceRank-LayerBucket.Count; i++)
+            {
+                padding.Add(LayerBucket[0]);
+            }
+            return padding.Concat(LayerBucket).ToList();
+        }
+        else
+        {
+            return LayerBucket;
+        }
+    }
 
     public void UpdateBucket(Paths64 newLayer)
     {

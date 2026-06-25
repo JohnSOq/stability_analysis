@@ -18,13 +18,15 @@ ProcessParameters process = new ProcessParameters
 {
     LayerThickness = 0.06,
     MeltPoolDepth = 0.3,
-    totalShrinkage = -0.013
+    totalShrinkage = 0.013
 };
+StabilityAnalysisSettings settings = new StabilityAnalysisSettings(15,1,process,true);
+
 
 Console.WriteLine("computation started");
 Stopwatch watch = Stopwatch.StartNew();
 
-var result = analyser.ComputeStability(cliFile.Layers,process);
+var result = analyser.ComputeStability(cliFile.Layers,settings);
 watch.Stop();
 Console.WriteLine("compuation finished: "+watch.Elapsed);
 

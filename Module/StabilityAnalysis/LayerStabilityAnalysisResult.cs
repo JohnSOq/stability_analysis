@@ -39,4 +39,5 @@ public class StabilityValues
     public double ZDeformation { get; }
     public bool FullyStablePoint { get; }
     public bool TooThin { get; }
+    public int StableRank;
 }
