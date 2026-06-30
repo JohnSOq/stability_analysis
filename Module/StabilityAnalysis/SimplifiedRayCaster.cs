@@ -11,14 +11,24 @@ public class SimplifiedRayCaster
         Clipper2MMSCale = clipper2MmsCale;
     }
 
-    public RayCastAnalysisResult ComputeAnchoredDownfaceCantilevers(Point64 origin, Point64 inwardNormal, List<Paths64> PaddedLayerBucket,
-         double maxRayLengths, int rayCount, StabilityAnalysisSettings settings, double contourOffset, int relatedOuterContourIndex)
+    public RayCastResult ComputeRaysInAllDirections(Point64 origin, Point64 inwardNormal, List<Paths64> PaddedLayerBucket, LayerRegion layerRegion,
+         double maxRayLengths, int rayCount, StabilityAnalysisSettings settings, double contourOffset, int maxUnstableRank)
     {
         //Step 0: Find point inside contour
         bool pointOutside = true;
         int reductionCount = 0;
         Point64 testPoint;
         var TopLayer = PaddedLayerBucket.Last();
+
+        //Step 1: check whether this particular point has rank <= maxRankForAnalysis
+        var stableLayer = PaddedLayerBucket[PaddedLayerBucket.Count - 1 - maxUnstableRank];
+        testPoint = origin + new Point64(inwardNormal, 0.01);
+        bool OriginNeedsAnalysis = IsPointOutsideContour(testPoint, stableLayer);
+        if (!OriginNeedsAnalysis)
+        {
+            return new RayCastResult(new List<RayRep>(), true, false, 0, 0, 0, origin, 0);
+        }
+        
         do
         {
             testPoint = origin + new Point64(inwardNormal, contourOffset);
@@ -29,95 +39,92 @@ public class SimplifiedRayCaster
         } while (pointOutside&&reductionCount<5);
 
         if (pointOutside)
-            return new RayCastAnalysisResult(new List<CantileverRep>(), false, true, 0, 0,0, origin,0);
+            return new RayCastResult(new List<RayRep>(), false, true, 0, 0,0, origin,0);
         origin = testPoint; 
 
-        //Step 1: check whether this particular point has rank <= maxRankForAnalysis
-        var stableLayer = PaddedLayerBucket[0];
-        bool OriginNeedsAnalysis = IsPointOutsideContour(origin, stableLayer);
+        
 
-        if(!OriginNeedsAnalysis)
-        {
-            return new RayCastAnalysisResult(new List<CantileverRep>(), true, false, 0, 0,0, origin,0);
-        }
+        
         
         //Step 2: compute ray casts for all directions
-        List<CantileverRep> cantilevers = new List<CantileverRep>();
+        List<RayRep> rays = new List<RayRep>();
         double angleStep = Math.PI * 2 / rayCount;
         for (int i = 0; i < rayCount; i++)
         {
             var rayDirection = RotateNormal(inwardNormal, i * angleStep);
             var rayVector = new Point64(rayDirection, maxRayLengths);
-            var RayEnd = new Point64(origin.X+rayVector.X, origin.Y+rayVector.Y);
+            var RayEnd = new Point64(origin.X + rayVector.X, origin.Y + rayVector.Y);
 
             //Step 3: compute the lenths of the ray inside the top layer
-
-
             Clipper64 clipper = new Clipper64();
             Paths64 closedSolution = new Paths64();
-            Paths64 openSolution = new Paths64();
+            Paths64 rayInsideTopLayer = new Paths64();
 
             clipper.AddOpenSubject(new Path64(new List<Point64>() { origin, RayEnd }));
-            clipper.AddClip(TopLayer);
-            clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, openSolution);
-            GetConnectedPath(openSolution, origin, out var connectedRayEnd);
-            double distance2Contour = Math.Sqrt(Clipper.DistanceSqr(origin, connectedRayEnd)) * Clipper2MMSCale;
+            clipper.AddClip(layerRegion.ContourAndHoles);
+            clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, rayInsideTopLayer);
+            GetConnectedPath(rayInsideTopLayer, origin, out var connectedRayEnd);
+            double firstContourIntersection = Math.Sqrt(Clipper.DistanceSqr(origin, connectedRayEnd)) * Clipper2MMSCale;
+            double lastContourIntersection = GetfarthestPoint(rayInsideTopLayer, origin) * Clipper2MMSCale;
 
-            if (settings.UseGlobalMaxLength) //override distance to contour with the maximum distance possible in the outer contour of this region
-            {
-                clipper = new Clipper64();
-                clipper.AddOpenSubject(new Path64(new List<Point64>() { origin, RayEnd }));
-                clipper.AddClip(TopLayer[relatedOuterContourIndex]);
-                clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, openSolution);
-                distance2Contour = GetfarthestPoint(openSolution, origin) * Clipper2MMSCale;
-            }
-            
-            //Step 4: compute the ray until the highest available rank is reached in this direction. take the next layer if no intersection is found.
-            bool foundAnchorRank = false;
+
+
+            //Step 4: compute intersection with the highest rank layer
+            bool foundAnyMid = false;
+            bool foundConnectedMid = false;
             int stableIndex = -1;
-            Point64 stablePoint = new Point64();
-            while (!foundAnchorRank && stableIndex < PaddedLayerBucket.Count-1)
+            double closestMidIntersection = double.MaxValue;
+            while (!foundAnyMid&&stableIndex<PaddedLayerBucket.Count-1)
             {
                 stableIndex++;
                 stableLayer = PaddedLayerBucket[stableIndex];
                 clipper = new Clipper64();
-                clipper.AddOpenSubject(new Path64(new List<Point64>() { origin, connectedRayEnd }));
+                clipper.AddOpenSubject(rayInsideTopLayer);
                 clipper.AddClip(stableLayer);
+                Paths64 rayInsideMid = new Paths64();
+                clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, rayInsideMid);
+                foundAnyMid = GetClosestPath(rayInsideMid, origin, out var stablePoint);
 
-                clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, openSolution);
-                foundAnchorRank = GetClosestPath(openSolution, origin, out stablePoint);
+
+                if (foundAnyMid)
+                {
+                    //Check distance and compare to firstContourIntersection
+                    closestMidIntersection = Math.Sqrt(Clipper.DistanceSqr(origin, stablePoint)) * Clipper2MMSCale;
+                    foundConnectedMid = closestMidIntersection < firstContourIntersection;
+                }
             }
+
 
             int stableRank = PaddedLayerBucket.Count - stableIndex;
 
-
-            double distance2HighestRank = double.MaxValue;
-            if (foundAnchorRank) // Todo: handle case where no mid is reached anywhere...
+            if (foundConnectedMid) // Todo: handle case where no mid is reached anywhere...
             {
-                distance2HighestRank = Math.Sqrt(Clipper.DistanceSqr(origin, stablePoint)) * Clipper2MMSCale;
-                double midSectionLength = distance2Contour - distance2HighestRank;
-
-                var thicknessAtAnchorPoint = stableRank * settings.ProcessParameters.LayerThickness + settings.ProcessParameters.MeltPoolDepth;
-                //add contour offset
-                distance2HighestRank += contourOffset;
-
-                cantilevers.Add(new CantileverRep(distance2HighestRank, settings.ProcessParameters.MeltPoolDepth, thicknessAtAnchorPoint,
-                    i * angleStep, midSectionLength, thicknessAtAnchorPoint,stableRank));
+                rays.Add(new RayRep(lastContourIntersection, AngleFromDirection(rayDirection), firstContourIntersection,
+                    stableRank, closestMidIntersection, true));
             }
-
-            
+            else if (foundAnyMid)
+            {
+                //In in this case no higher rank than the origin was reached.
+                rays.Add(new RayRep(lastContourIntersection, AngleFromDirection(rayDirection), firstContourIntersection,
+                    stableRank, closestMidIntersection, false));
+            }
         }
 
         //Step 1: check the maximum stable rank across all cantilevers and discarg cantilevers that do not include said rank
-        int maxRank = cantilevers.Max(c => c.StableRank);
-
-        var selectedCantilevers = cantilevers.Where(c => c.StableRank == maxRank).ToList();
-        double firstMidDistance = selectedCantilevers[0].angleFromMain==0 ? selectedCantilevers[0].DownfacingLengths : double.MaxValue;
-        double inwardDistanceContour = cantilevers[0].MidLengths+ cantilevers[0].DownfacingLengths+contourOffset;
-        double shortestMidDistance = selectedCantilevers.Min(c => c.DownfacingLengths);
-
-        return new RayCastAnalysisResult(selectedCantilevers, false, false, inwardDistanceContour, firstMidDistance,shortestMidDistance, origin, maxRank);
+        int maxRank = rays.Max(c => c.MaxRank);
+        double firstMidDistance = rays[0].ClosestMaxRankIntersection;
+        double inwardDistanceContour = rays[0].ClosestContourIntersection;
+        double shortestMidDistance = rays.Where(r => r.MaxRank == maxRank).Min(r => r.ClosestMaxRankIntersection);
+        return new RayCastResult(rays, false, false, inwardDistanceContour, firstMidDistance,shortestMidDistance, origin, maxRank);
     }
+
+    // compute the rotation angle from direction (1,0) of a given direction vector
+    private double AngleFromDirection(Point64 direction)
+    {
+        return Math.Atan2(direction.Y, direction.X); 
+    }
+
+
 
     private double GetfarthestPoint(Paths64 pathes, Point64 origin)
     {
@@ -208,7 +215,7 @@ public class SimplifiedRayCaster
             if (pip == PointInPolygonResult.IsOn)
             {
                 // boundary policy: point is not outside
-                return true;
+                return false;
             }
 
             if (pip == PointInPolygonResult.IsInside)

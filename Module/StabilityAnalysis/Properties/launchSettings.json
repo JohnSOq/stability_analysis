@@ -3,7 +3,7 @@
     "StabilityAnalysis": {
       "commandName": "Project",
       "commandLineArgs": "layers.cli output",
-      "workingDirectory": "C:\\Users\\JohnWilfriedSchlasch\\NonSyncrhonized\\StabilityIndex\\GMPPU_sample2"
+      "workingDirectory": "C:\\Users\\JohnWilfriedSchlasch\\OneDrive - Oqton 3DXPERT US Corp\\Oqton Team - Simulation\\DevelopmentTopics\\NoSupport\\StabilityAnalysis\\TestDesigns\\15Tests\\DomeStuff"
     }
   }
 }

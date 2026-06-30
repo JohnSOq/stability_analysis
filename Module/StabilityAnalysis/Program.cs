@@ -20,7 +20,7 @@ ProcessParameters process = new ProcessParameters
     MeltPoolDepth = 0.3,
     totalShrinkage = 0.013
 };
-StabilityAnalysisSettings settings = new StabilityAnalysisSettings(15,1,process,true);
+StabilityAnalysisSettings settings = new StabilityAnalysisSettings(15,2,process,true);
 
 
 Console.WriteLine("computation started");
