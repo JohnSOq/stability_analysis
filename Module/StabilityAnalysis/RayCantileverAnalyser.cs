@@ -1,7 +1,103 @@
-﻿namespace StabilityAnalysis;
+﻿using System.Diagnostics;
+
+namespace StabilityAnalysis;
 
 public class RayCantileverAnalyser
 {
+
+    public double ComputeDeflection(SegmentedRayRep segmentedRay, StabilityAnalysisSettings settings)
+    {
+        //Step 1: rotation at Anchorpoint 
+        double lengthMid = segmentedRay.ClosestContourIntersection- segmentedRay.ClosestMaxRankIntersection;
+        double thicknessAnchorPoint = settings.ProcessParameters.MeltPoolDepth + segmentedRay.MaxRank * settings.ProcessParameters.LayerThickness;
+        double directionWeightAtAnchorPoint = factorizeShrinkage(segmentedRay.Orientation, segmentedRay.Segments[0].RaysFromSegmentCenter);
+        var anchorRotation = directionWeightAtAnchorPoint*GetAnchorRotation(settings.ProcessParameters, lengthMid, thicknessAnchorPoint);
+
+
+        List<(double deflections,double rotations)> tipDeflectionAndRotation = new List<(double deflections,double rotations)>(){(0, anchorRotation)};
+        List<double> cantileverLengths = new List<double>();
+
+        double lastThickness = thicknessAnchorPoint;
+        for (var index = 1; index < segmentedRay.Segments.Count; index++)
+        {
+            var segmentedRaySegment = segmentedRay.Segments[index];
+            var thicknessAtTip = settings.ProcessParameters.MeltPoolDepth +
+                                 segmentedRaySegment.approximateRank * settings.ProcessParameters.LayerThickness;
+
+            var directionWeightAtSegment = factorizeShrinkage(segmentedRay.Orientation, segmentedRay.Segments[index].RaysFromSegmentCenter);
+            var (deflection, rotation) = CoputeDeflectionAndRotationAtTip(lastThickness,
+                thicknessAtTip, directionWeightAtSegment,
+                segmentedRaySegment.distanceFromTip, settings.ProcessParameters);
+            tipDeflectionAndRotation.Add((deflection, rotation));
+            lastThickness = thicknessAtTip;
+            cantileverLengths.Add(segmentedRay.Segments[index-1].distanceFromTip - segmentedRaySegment.distanceFromTip);
+        }
+
+        double totalDeflection = ComputeTotalDeflectionOfTip(cantileverLengths, tipDeflectionAndRotation);
+        return totalDeflection;
+    }
+
+    private double factorizeShrinkage(double inwardOrientation, SingleLayerRayCastResult rayCasts)
+    {
+
+
+        if (rayCasts.Orientation2ClosesContourIntersection.Count == 0)
+            return 0.0; // neutral
+
+        double eps = 1e-12;
+
+        double num = rayCasts.Orientation2ClosesContourIntersection
+            .Sum(t => Math.Cos(t.Item1 - inwardOrientation) * t.Item2);
+
+        double den = rayCasts.Orientation2ClosesContourIntersection
+            .Sum(t => Math.Abs(Math.Cos(t.Item1 - inwardOrientation) * t.Item2));
+
+        if (den < eps)
+            return 0.0; // no directional signal
+
+        return num / den; // in [-1, 1]
+
+    }
+
+
+    private (double, double) CoputeDeflectionAndRotationAtTip(double thicknessAnchor, double thicknessTip,
+        double directionalFactor,double length, ProcessParameters process)
+    {
+        (var I_eff, var moment) = ComputeEffectieBendingStiffnessAndMoment(thicknessAnchor, thicknessTip, length, process, 0);
+
+        
+        double IL = I_eff / (length * length * length);
+        double m00 = IL * 12;
+        double m01 = -IL * 6 * length;
+        double m11 = IL * 4 * length * length ;
+        var factorizedMoment= directionalFactor*moment;
+
+        double det = m00 * m11 - m01 * m01;
+        double deflection = (-m01*factorizedMoment) / det;
+        double rotation = (m00 * factorizedMoment) / det;
+        return (deflection, rotation);
+    }
+
+
+    private double ComputeTotalDeflectionOfTip(List<double> cantileverLengths,
+        List<(double, double)> tipDeflectionAndRotation)
+    {
+        double displacecmentSum = 0;
+        double rotationSum = tipDeflectionAndRotation[0].Item2; //mid contribution
+
+        for (int i = 0; i < cantileverLengths.Count; i++)
+        {
+            double length = cantileverLengths[i];
+            var (deflection, rotation) = tipDeflectionAndRotation[i+1];
+            displacecmentSum += deflection+rotationSum*length;
+            rotationSum += rotation;
+        }
+
+        return displacecmentSum;
+    }
+
+
+
 
 
 
@@ -12,6 +108,9 @@ public class RayCantileverAnalyser
         
         //Step2: identify main cantilever directn
         FilterCantileversAndGetMainDirection(rays, settings, out var filteredRays, out var systemRotation);
+
+        if (filteredRays.Count == 0)
+            return 0;
 
         double[] globalStiffnessMatrix = new double[3];//K11, K12, K22
         double[] globalLoad = new double[2];
@@ -29,10 +128,8 @@ public class RayCantileverAnalyser
 
         double det = globalStiffnessMatrix[0] * globalStiffnessMatrix[2] - globalStiffnessMatrix[1] * globalStiffnessMatrix[1];
         double deflection = (globalLoad[0] * globalStiffnessMatrix[2] - globalLoad[1] * globalStiffnessMatrix[1]) / det;
-        if(double.IsNaN(deflection))
-        {
-            deflection = 0;
-        }
+        if (double.IsNaN(deflection) || double.IsInfinity(deflection))
+            return 0;
 
         return deflection;
     }
@@ -79,7 +176,7 @@ public class RayCantileverAnalyser
 
 
         //Stiffness
-       
+
         //K_i_global = R_i · K_local_i · R_i^T
         //K_i_global = EIL · [ 12        -6L_i · c_i       ]
         //                   [ -6L_i·c_i  4L_i²  · c_i²    ]
@@ -87,25 +184,8 @@ public class RayCantileverAnalyser
 
 
         //DOEs 1: Z-displacement, 2: Rotation at tip
-        double hA = thicknessAnchorPoint;
-        double hT = thicknessAtTip;
-        double I_A = hA * hA * hA / 12;
-        double l = cantilever.ClosestMaxRankIntersection;
-        double I_eff = I_A;
-
-        double mA = process.LayerThickness * process.totalShrinkage * 0.5 * hA;
-        double moment = mA;
-
-        if (hA > hT) //compute effective values for stiffness and moment
-        {
-            double beta = hT / hA;
-            double oneMinusb = 1.0 - beta;
-            double lnb = Math.Log(beta);
-            double J = 2 * beta - beta * beta / 2 - lnb - 1.5;
-            I_eff = I_A * oneMinusb * oneMinusb * oneMinusb / (12 * J);
-            double P = beta - lnb - 1;
-             moment = process.LayerThickness * process.totalShrinkage * 0.5 * hA * oneMinusb * P / J;
-        }
+       double l = cantilever.ClosestMaxRankIntersection;
+        (var I_eff, var moment) = ComputeEffectieBendingStiffnessAndMoment(thicknessAnchorPoint, thicknessAtTip, l, settings.ProcessParameters, cantilever.Orientation-systemRotation);
 
         double c = Math.Cos(cantilever.Orientation-systemRotation);
         double IL = I_eff / (l * l * l);
@@ -130,6 +210,31 @@ public class RayCantileverAnalyser
         
     }
 
+    private (double,double) ComputeEffectieBendingStiffnessAndMoment(double thicknessAnchorPoint, double thicknessAtTip, double l, ProcessParameters process, double rotationFromSystem)
+    {
+
+        double hA = thicknessAnchorPoint;
+        double hT = thicknessAtTip;
+        double I_A = hA * hA * hA / 12;
+        double I_eff = I_A;
+
+        double mA = process.LayerThickness * process.totalShrinkage * 0.5 * hA;
+        double moment = mA;
+
+        if (hA > hT) //compute effective values for stiffness and moment
+        {
+            double beta = hT / hA;
+            double oneMinusb = 1.0 - beta;
+            double lnb = Math.Log(beta);
+            double J = 2 * beta - beta * beta / 2 - lnb - 1.5;
+            I_eff = I_A * oneMinusb * oneMinusb * oneMinusb / (12 * J);
+            double P = beta - lnb - 1;
+            moment = process.LayerThickness * process.totalShrinkage * 0.5 * hA * oneMinusb * P / J;
+        }
+
+        return(I_eff, moment);
+    
+    }
     private double GetAnchorRotation(ProcessParameters process, double midlengths, double midHeight)
     { //θ_0 = u4 / H = j·α·ΔT · W / (2H)
 

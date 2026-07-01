@@ -1,10 +1,6 @@
 ﻿using System.Diagnostics;
 using StabilityAnalysis;
 
-ClipperTests tests = new ClipperTests();
-tests.RunTest();
-
-
 
 if (args.Length <2)
 {

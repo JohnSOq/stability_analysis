@@ -22,7 +22,7 @@ public class SegmentStability
 
 public class StabilityValues
 {
-    public StabilityValues(double distanceToAnchor, double distanceToContour, int originRank, double zDeformation, double inwardDistanceToAnchor, bool fullyStablePoint, bool tooThin)
+    public StabilityValues(double distanceToAnchor, double distanceToContour, int originRank, double zDeformation, double inwardDistanceToAnchor, bool fullyStablePoint, bool tooThin, bool unsupported)
     {
         DistanceToAnchor = distanceToAnchor;
         DistanceToContour = distanceToContour;
@@ -31,6 +31,7 @@ public class StabilityValues
         InwardDistanceToAnchor = inwardDistanceToAnchor;
         FullyStablePoint = fullyStablePoint;
         TooThin = tooThin;
+        Unsupported = unsupported;
     }
     public double DistanceToAnchor { get; }
     public double InwardDistanceToAnchor { get; }
@@ -39,5 +40,6 @@ public class StabilityValues
     public double ZDeformation { get; }
     public bool FullyStablePoint { get; }
     public bool TooThin { get; }
+    public bool Unsupported { get; }
     public int StableRank;
 }
