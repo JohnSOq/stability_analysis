@@ -25,12 +25,13 @@ public class RayCantileverAnalyser
                                  segmentedRaySegment.approximateRank * settings.ProcessParameters.LayerThickness;
 
             var directionWeightAtSegment = factorizeShrinkage(segmentedRay.Orientation, segmentedRay.Segments[index].RaysFromSegmentCenter);
+            double segmentLength = segmentedRay.Segments[index - 1].distanceFromTip - segmentedRaySegment.distanceFromTip;
             var (deflection, rotation) = CoputeDeflectionAndRotationAtTip(lastThickness,
                 thicknessAtTip, directionWeightAtSegment,
-                segmentedRaySegment.distanceFromTip, settings.ProcessParameters);
+                segmentLength, settings.ProcessParameters);
             tipDeflectionAndRotation.Add((deflection, rotation));
             lastThickness = thicknessAtTip;
-            cantileverLengths.Add(segmentedRay.Segments[index-1].distanceFromTip - segmentedRaySegment.distanceFromTip);
+            cantileverLengths.Add(segmentLength);
         }
 
         double totalDeflection = ComputeTotalDeflectionOfTip(cantileverLengths, tipDeflectionAndRotation);
@@ -85,7 +86,7 @@ public class RayCantileverAnalyser
         double displacecmentSum = 0;
         double rotationSum = tipDeflectionAndRotation[0].Item2; //mid contribution
 
-        for (int i = 0; i < cantileverLengths.Count; i++)
+        for (int i = 0; i < cantileverLengths.Count; i++) //go through all actual cantilevers (we have one addition entry in tipDeflectionAndRotation from the base rotation
         {
             double length = cantileverLengths[i];
             var (deflection, rotation) = tipDeflectionAndRotation[i+1];
@@ -102,7 +103,7 @@ public class RayCantileverAnalyser
 
 
 
-    public double ComputeDeflection(List<RayRep> rays, StabilityAnalysisSettings settings)
+    public double ComputeDeflection(List<MidRayRep> rays, StabilityAnalysisSettings settings)
     {
         //Step 1: check the maximum stable rank across all cantilevers and discarg cantilevers that do not include said rank
         
@@ -136,14 +137,14 @@ public class RayCantileverAnalyser
 
     //Check the intersected maximum rank in all directions, filter out all rays which never intersect with that rank
     // from the admitted rays, identify the orientation with the smallest distance to that rank.
-    private void FilterCantileversAndGetMainDirection(List<RayRep> rays, StabilityAnalysisSettings setting, out List<RayRep> filteredRays, out double mainOrientation)
+    private void FilterCantileversAndGetMainDirection(List<MidRayRep> rays, StabilityAnalysisSettings setting, out List<MidRayRep> filteredRays, out double mainOrientation)
     {
         var prefilteredRays = rays.Where(r => r.DirectionConnectionToMid || !setting.OnlyUseMidConnectedRays).ToList(); //if only rays with direct connection to mid are allowed, filter out the rest
         int maxRank = prefilteredRays.Max(r => r.MaxRank);
         
         double shortestDistance = double.MaxValue;
         mainOrientation = -1;
-        filteredRays = new List<RayRep>();
+        filteredRays = new List<MidRayRep>();
         foreach (var ray in prefilteredRays)
         {
             if (ray.MaxRank == maxRank)
@@ -156,7 +157,7 @@ public class RayCantileverAnalyser
         }
     }
 
-    public void AddStiffnessAndLoad(RayRep cantilever, ref double[] matrix,double systemRotation, ref double[] load, StabilityAnalysisSettings settings)
+    public void AddStiffnessAndLoad(MidRayRep cantilever, ref double[] matrix,double systemRotation, ref double[] load, StabilityAnalysisSettings settings)
     {
         var process = settings.ProcessParameters;
 

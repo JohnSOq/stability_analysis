@@ -17,7 +17,7 @@ namespace StabilityAnalysis
         public static readonly double Accuracy = 0.001;
         public static readonly int MaxRankDownFace = 16; //we will look at MaxRankDownFace+1 layers. the very first layer is the contour of the mid region...
         public static readonly int MaxUnstableRank = 5;
-
+        SimplifiedRayCaster _rayCaster = new SimplifiedRayCaster(Accuracy);
         public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings)
         {
 
@@ -100,7 +100,7 @@ namespace StabilityAnalysis
 
         private LayerStabilityAnalysisResult ComputeSegmentedCantileverStabilityForLayer(List<Paths64> layers, StabilityAnalysisSettings settings, int layerIndex)
         {
-            SimplifiedRayCaster rayCaster = new SimplifiedRayCaster(Accuracy);
+            
 
             var topLayerRegions = LayerRegion.CreateConnectionRegions(layers.Last());
             List<SegmentStability> stabilityValues = new List<SegmentStability>();
@@ -129,29 +129,41 @@ namespace StabilityAnalysis
                 for (int i = 0; i < rays.Count; i++)
 
                 {
-                    if (layerIndex == 31&&i==21)
+                    if (layerIndex == 41 && i == 22)
                     {
-                        bool debugTOP = true;
+                        bool debugPoint = true;
                     }
+
+                    
                     //Step 1: compute the main ray (currently in inwards direction
                     var (origin, inwardNormal) = rays[i];
-                    var angle = Math.Atan2(inwardNormal.Y, inwardNormal.X);
-                    RayRep ray = rayCaster.ComputeRay(origin, layers, topLayerRegion, 200, angle);
-                    if (ray.ClosestMaxRankIntersection > 0.1)
+                    
+                    var closeToContourRays = _rayCaster.ComputeRankedRaysInAllDirections(origin,inwardNormal,layers,topLayerRegion,200,40,settings,0.3,5);
+
+
+                    if (closeToContourRays.FullyStablePoint || closeToContourRays.TooThin ||
+                        closeToContourRays.Unsupported)
                     {
-                        // Step 2: compute Rays on subsegments of the ray
-                        SegmentedRayRep segmentedRay =
-                            rayCaster.ComputeSegmentedRayRep(origin, ray, 1, topLayerRegion, 40, 200);
-                        RayCantileverAnalyser analyser = new RayCantileverAnalyser();
-                        double deflection = analyser.ComputeDeflection(segmentedRay, settings);
-                        stabilityRegionValues[i] = ComputeStability(origin, deflection, ray.ClosestMaxRankIntersection,
-                            ray.ClosestContourIntersection, ray.ClosestMaxRankIntersection);
+                        double deformetion = 0;
+                        if (closeToContourRays.Unsupported)
+                            deformetion = 100;
+
+                        stabilityRegionValues[i] = ComputeStability(origin, deformetion, closeToContourRays.shortestDistanceStable,
+                            closeToContourRays.inwardDistanceContour, closeToContourRays.inwardDistanceStable);
                     }
                     else
                     {
-                        stabilityRegionValues[i] = ComputeStability(origin, 0, ray.ClosestMaxRankIntersection,
-                            ray.ClosestContourIntersection, ray.ClosestMaxRankIntersection);
+                        double inwardDirection = Math.Atan2(inwardNormal.Y, inwardNormal.X);
+                        // Step 2: compute Rays on subsegments of the ray
+                        SegmentedRayRep segmentedRay =
+                            _rayCaster.ComputeSegmentedRayRep(closeToContourRays, 1, layers, topLayerRegion, 40, 200, inwardDirection);
+                        RayCantileverAnalyser analyser = new RayCantileverAnalyser();
+                        double deflection = analyser.ComputeDeflection(segmentedRay, settings);
+                        stabilityRegionValues[i] = ComputeStability(origin, deflection, segmentedRay.ClosestMaxRankIntersection,
+                            segmentedRay.ClosestContourIntersection, segmentedRay.ClosestMaxRankIntersection);
+
                     }
+
                 }//);
                 stabilityValues.AddRange(stabilityRegionValues);
             }
@@ -161,8 +173,6 @@ namespace StabilityAnalysis
 
             return new LayerStabilityAnalysisResult(stabilityValues.ToList());
         }
-
-        
 
 
 
@@ -327,7 +337,7 @@ public class ProcessParameters
 
 public class RankedRayCastResult
 {
-    public List<RayRep> Rays;
+    public List<MidRayRep> Rays;
     public  bool FullyStablePoint;
     public  bool TooThin;
     public bool Unsupported;
@@ -336,8 +346,9 @@ public class RankedRayCastResult
     public double shortestDistanceStable;
     public Point64 rayCastOrigin;
     public int StableRank;
+    public double offSetFromContour;
 
-    public RankedRayCastResult(List<RayRep> rays, bool fullyStablePoint, bool tooThin, double inwardDistanceContour, double inwardDistanceStable, double shortestDistanceStable, Point64 rayCastOrigin, int stableRank, bool unsupported)
+    public RankedRayCastResult(List<MidRayRep> rays, bool fullyStablePoint, bool tooThin, double inwardDistanceContour, double inwardDistanceStable, double shortestDistanceStable, Point64 rayCastOrigin, int stableRank, bool unsupported, double offSetFromContour)
     {
         Rays = rays;
         FullyStablePoint = fullyStablePoint;
@@ -348,6 +359,7 @@ public class RankedRayCastResult
         this.rayCastOrigin = rayCastOrigin;
         StableRank = stableRank;
         Unsupported = unsupported;
+        this.offSetFromContour = offSetFromContour;
     }
 }
 
