@@ -1,4 +1,5 @@
-﻿using StabilityAnalysis;
+﻿using Clipper2Lib;
+using StabilityAnalysis;
 
 /// <summary>
 /// representation of a ray which analyses distance to mid and distance to contour only.
@@ -20,6 +21,18 @@ public class MidRayRep
         this.MaxRank = maxRank;
         ClosestMaxRankIntersection = closestMaxRankIntersection;
         DirectionConnectionToMid = directionConnectionToMid;
+    }
+}
+
+public class FactorizedMidRayRep : MidRayRep
+{
+    public double FactorizationAtMid;
+    public double FactorizationDownCenter;
+
+    public FactorizedMidRayRep(MidRayRep baseRayRep, double factorizationAtMid, double factorizationDownCenter) : base(baseRayRep.FarthestDistanceInComponent, baseRayRep.Orientation, baseRayRep.ClosestContourIntersection, baseRayRep.MaxRank, baseRayRep.ClosestMaxRankIntersection, baseRayRep.DirectionConnectionToMid)
+    {
+        FactorizationAtMid = factorizationAtMid;
+        FactorizationDownCenter = factorizationDownCenter;
     }
 }
 
@@ -53,7 +66,7 @@ public class FullRankRayRep
 
 public class SegmentedRayRep
 {
-    private Point2D Origin;
+    public Point2D Origin;
     public double ClosestMaxRankIntersection;
     public double ClosestContourIntersection;
     public List<RaySegment> Segments;
@@ -83,4 +96,26 @@ public class RaySegment
         this.approximateRank = approximateRank;
         RaysFromSegmentCenter = raysFromSegmentCenter;
     }
+}
+
+
+
+public class RankedSegmentedRayRep
+{
+    public Point64 TipPosition;
+    public double MaxRankDistance;
+    public int MaxRank;
+    public double MaxRankRegionLength;
+
+
+
+
+}
+
+public class RankedSegment
+{
+    public int Rank;
+    public double DistanceFromTip;
+
+
 }

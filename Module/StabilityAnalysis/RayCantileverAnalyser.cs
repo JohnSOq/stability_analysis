@@ -4,7 +4,7 @@ namespace StabilityAnalysis;
 
 public class RayCantileverAnalyser
 {
-
+    #region segmented cantilever
     public double ComputeDeflection(SegmentedRayRep segmentedRay, StabilityAnalysisSettings settings)
     {
         //Step 1: rotation at Anchorpoint 
@@ -97,12 +97,12 @@ public class RayCantileverAnalyser
         return displacecmentSum;
     }
 
+    #endregion
 
 
 
 
-
-
+    #region simple cantilever spider
     public double ComputeDeflection(List<MidRayRep> rays, StabilityAnalysisSettings settings)
     {
         //Step 1: check the maximum stable rank across all cantilevers and discarg cantilevers that do not include said rank
@@ -242,15 +242,105 @@ public class RayCantileverAnalyser
         return process.LayerThickness*process.totalShrinkage * 0.5 *midlengths/midHeight;
 
     }
+    #endregion
 
-    public void AddMoment(CantileverRep cantilever, ref double[] load, double young, double shrinkage,
-        double layerthickness)
+
+    #region cantilever spider with factorization
+    public double ComputeDeflection(FactorizedRankedRayCastResult rays, StabilityAnalysisSettings settings)
     {
-        double averageThickness = (cantilever.thicknessAnchor + cantilever.thicknessTip) / 2.0;
-        double moment = young*layerthickness* shrinkage *averageThickness * 0.5;
-        double c = Math.Cos(cantilever.angleFromMain);
-        load[1]+=c* moment;
+        double[] globalStiffnessMatrix = new double[6];//K11, K12, K13,K22, K23, K33
+        double[] globalRHS = new double[3];
+
+        foreach (var cantileverRep in rays.Rays)
+        {
+            AddStiffnessAndRHS(cantileverRep, settings, rays.StableRank, ref globalStiffnessMatrix, ref globalRHS);
+        }
+        return Solve3x3Symmetric(globalStiffnessMatrix, globalRHS);
+
     }
+
+    public static double Solve3x3Symmetric(double[] K, double[] F)
+    {
+        double k00 = K[0], k01 = K[1], k02 = K[2];
+        double k11 = K[3], k12 = K[4];
+        double k22 = K[5];
+
+        double f0 = F[0], f1 = F[1], f2 = F[2];
+
+        // Cofactors of the symmetric matrix (used both for det and adjugate)
+        double c00 = k11 * k22 - k12 * k12;
+        double c01 = k12 * k02 - k01 * k22;   // = -(k01*k22 - k12*k02)
+        double c02 = k01 * k12 - k11 * k02;
+
+        double det = k00 * c00 + k01 * c01 + k02 * c02;
+
+        const double eps = 1e-14;
+        if (Math.Abs(det) < eps)
+        {
+            return 0;
+        }
+
+        double invDet = 1.0 / det;
+
+        // x = K^{-1} * F, using symmetric adjugate (cofactor) matrix
+        double deflection = (c00 * f0 + c01 * f1 + c02 * f2) * invDet;
+
+        return deflection;
+    }
+
+
+    private void AddStiffnessAndRHS(FactorizedMidRayRep ray, StabilityAnalysisSettings settings, int stableRank,ref double[] globalStiffness,ref double[] globalLoad)
+    {
+       
+        //compute bending stiffness
+        double h_eff = 0.5 * (settings.ProcessParameters.MeltPoolDepth + settings.ProcessParameters.LayerThickness);
+        double lDown = ray.ClosestMaxRankIntersection;
+        var I_eff = h_eff * h_eff * h_eff / 12;
+        var a = 12 * I_eff / (lDown * lDown * lDown);
+        double b = 6 * I_eff / (lDown * lDown);
+        double d = 4 * I_eff / lDown;
+
+        //add local stiffness to global stiffness matrix
+        double c = Math.Cos(ray.Orientation);
+        double s = Math.Sin(ray.Orientation);
+        globalStiffness[0] = a;
+        globalStiffness[1] = -b*s;
+        globalStiffness[2] = b * c;
+        globalStiffness[3] = d * s * s;
+        globalStiffness[4] = -s * c * d;
+        globalStiffness[5]=d*c*c;
+
+        // shrinkage moment
+        double m_eff = ray.FactorizationDownCenter* settings.ProcessParameters.LayerThickness * settings.ProcessParameters.totalShrinkage * 0.5 * h_eff;
+        double localForce = 0;
+        double localTipMoment = -m_eff;
+
+
+        //compute rotation at cantilever base
+        var midLength = ray.FarthestDistanceInComponent - ray.ClosestMaxRankIntersection;
+        var midThickness = settings.ProcessParameters.MeltPoolDepth + stableRank * settings.ProcessParameters.LayerThickness;
+        double anchorRotation = -GetAnchorRotation(settings.ProcessParameters, midLength, midThickness)*ray.FactorizationAtMid; //negative rotation = tip goes up
+        double localTipForce = -6* I_eff * anchorRotation / (lDown * lDown) ;
+        double localTipMomentFromAnchor = -2 * I_eff * anchorRotation / lDown;
+        localTipMoment += localTipMomentFromAnchor;
+
+        //rotate local load to global system
+        globalLoad[0] = localTipForce;
+        globalLoad[1] = -s * localTipMoment;
+        globalLoad[2] = c * localTipMoment;
+    }
+
+
+
+
+
+
+
+
+
+    #endregion
+
+
 
 
 
