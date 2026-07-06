@@ -319,15 +319,15 @@ public class SimplifiedRayCaster
     }
 
 
-    public SingleLayerRayCastResult ComputSingleLayerRayCastInAllDirections(Point64 origin, LayerRegion layerRegion,
+    public SingleLayerRayCastResult ComputSingleLayerRayCastInAllDirections(Point64 origin, Paths64 layerRegion,
         int rayCount, double maxRayLength)
     {
         double angleStep = Math.PI * 2 / rayCount;
         int ClipperUnitLength = (int)Math.Round(1.0 / Clipper2MMSCale);
-        List<(double,double)> orientation2contourDistance = new List<(double,double)> ();
+        List<(double, double)> orientation2contourDistance = new List<(double, double)>();
         for (int i = 0; i < rayCount; i++)
         {
-            var rayDirection = RotateNormal(new Point64(ClipperUnitLength,0), i * angleStep);
+            var rayDirection = RotateNormal(new Point64(ClipperUnitLength, 0), i * angleStep);
             var rayVector = new Point64(rayDirection, maxRayLength);
             var RayEnd = new Point64(origin.X + rayVector.X, origin.Y + rayVector.Y);
             Clipper64 clipper = new Clipper64();
@@ -335,15 +335,21 @@ public class SimplifiedRayCaster
             Paths64 rayInsideTopLayer = new Paths64();
 
             clipper.AddOpenSubject(new Path64(new List<Point64>() { origin, RayEnd }));
-            clipper.AddClip(layerRegion.ContourAndHoles);
+            clipper.AddClip(layerRegion);
             clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, rayInsideTopLayer);
             GetConnectedPath(rayInsideTopLayer, origin, out var connectedRayEnd);
             double firstContourIntersection = Math.Sqrt(Clipper.DistanceSqr(origin, connectedRayEnd)) * Clipper2MMSCale;
-            orientation2contourDistance.Add((i*angleStep,firstContourIntersection));
+            orientation2contourDistance.Add((i * angleStep, firstContourIntersection));
         }
 
         return new SingleLayerRayCastResult(orientation2contourDistance);
 
+    }
+
+    public SingleLayerRayCastResult ComputSingleLayerRayCastInAllDirections(Point64 origin, LayerRegion layerRegion,
+        int rayCount, double maxRayLength)
+    {
+        return ComputSingleLayerRayCastInAllDirections(origin, layerRegion.ContourAndHoles, rayCount, maxRayLength);
     }
 
 
@@ -513,7 +519,7 @@ public class SimplifiedRayCaster
 
 
     public FactorizedRankedRayCastResult FactorizeRankedRayCastResut(RankedRayCastResult originalResult,
-        LayerRegion layerRegion, int rayCount, double maxRayLength)
+        LayerRegion layerRegion, Paths64 maxRankContour, int rayCount, double maxRayLength, double contourOffset)
     {
         List<FactorizedMidRayRep> factorizedRays = new List<FactorizedMidRayRep>();
 
@@ -521,13 +527,15 @@ public class SimplifiedRayCaster
         {
             var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), originalResultRay.Orientation);
             //center of down facing point
-            var centerPoint = originalResult.rayCastOrigin+new Point64(rayDirection, 0.5*originalResultRay.ClosestMaxRankIntersection);
+            var centerDistanceFromOrigin =
+                Math.Max(0, 0.5 * originalResultRay.ClosestMaxRankIntersection - contourOffset);
+            var centerPoint = originalResult.rayCastOrigin+new Point64(rayDirection, centerDistanceFromOrigin);
             var centerResult = ComputSingleLayerRayCastInAllDirections(centerPoint, layerRegion, rayCount, maxRayLength);
             double centerFactor = factorizeShrinkage(originalResultRay.Orientation, centerResult);
 
             //mid intersection
-            var midIntersectionPoint = originalResult.rayCastOrigin + new Point64(rayDirection, originalResultRay.ClosestMaxRankIntersection);
-            var midIntersectionResult = ComputSingleLayerRayCastInAllDirections(midIntersectionPoint, layerRegion, rayCount, maxRayLength);
+            var midIntersectionPoint = originalResult.rayCastOrigin + new Point64(rayDirection, originalResultRay.ClosestMaxRankIntersection+0.05);
+            var midIntersectionResult = ComputSingleLayerRayCastInAllDirections(midIntersectionPoint, maxRankContour, rayCount, maxRayLength);
             double midIntersectionfactor = factorizeShrinkage(originalResultRay.Orientation, midIntersectionResult);
 
             factorizedRays.Add(new FactorizedMidRayRep(originalResultRay,midIntersectionfactor,centerFactor));

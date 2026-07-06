@@ -68,9 +68,8 @@ namespace StabilityAnalysis
 
                 SegmentStability[] stabilityRegionValues = new SegmentStability[rays.Count];
 
-                Parallel.For(0,rays.Count, i =>
-                //for (int i = 0; i < rays.Count; i++)
-
+                //Parallel.For(0,rays.Count, i =>
+                for (int i = 0; i < rays.Count; i++)
                 {
                     var (origin, inwardNormal) = rays[i];
                     var analysisPoint = rayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint(origin, inwardNormal, layers, topLayerRegion, 0.2, MaxUnstableRank, out bool fullyStablePoint, out bool structureTooThin);
@@ -91,7 +90,7 @@ namespace StabilityAnalysis
                     }
 
                     pointCount++;
-                });
+                }//);
                 stabilityValues.AddRange(stabilityRegionValues);
             }
 
@@ -199,12 +198,12 @@ namespace StabilityAnalysis
 
                 SegmentStability[] stabilityRegionValues = new SegmentStability[rays.Count];
 
-                //Parallel.For(0, rays.Count, i =>
-                for (int i = 0; i < rays.Count; i++)
+                Parallel.For(0, rays.Count, i =>
+                //for (int i = 0; i < rays.Count; i++)
 
                 {
                     int globalIndex = stabilityValues.Count + i;
-                    if (layerIndex == 11 && globalIndex == 223)
+                    if (layerIndex == 20 && (globalIndex == 125||globalIndex==504))
                     {
                         bool debugPoint = true;
                     }
@@ -223,12 +222,19 @@ namespace StabilityAnalysis
                         var rankedRaysAtTip = _rayCaster.ComputeRankedRaysInAllDirections(analysisPoint, layers, topLayerRegion, 200, 40, settings);
                         int maxRank = rankedRaysAtTip.StableRank;
                         var raysForCantilevers = rankedRaysAtTip.Rays.Where(r => r.MaxRank == maxRank);
-                        var selectedRaysAtTip = new RankedRayCastResult(raysForCantilevers.ToList(), analysisPoint, maxRank);
-                        var factorizedRays = _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, 40, 200);
+                        //debug: use shortest mid Dist ray only
+                        //double minDistMaxRank = raysForCantilevers.Min(r => r.ClosestMaxRankIntersection);
+                        //var singleRay = raysForCantilevers.First(r => r.ClosestMaxRankIntersection < minDistMaxRank+0.001);
+
+                        var selectedRaysAtTip = new RankedRayCastResult(raysForCantilevers.ToList(), analysisPoint, maxRank);//new RankedRayCastResult(new List<MidRayRep>() { singleRay }, analysisPoint, maxRank);//
+
+                        var maxRankContour = layers[layers.Count - maxRank];
+                        var contourOffset = Clipper.DistanceSqr(analysisPoint,origin) * Accuracy;
+                        var factorizedRays = _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, maxRankContour, 40, 200, contourOffset);
                         RayCantileverAnalyser analyser = new RayCantileverAnalyser();
                         double deflection = analyser.ComputeDeflection(factorizedRays, settings);
 
-                        stabilityRegionValues[i] = ComputeStability(analysisPoint, deflection, factorizedRays.Rays.Min(r => r.ClosestMaxRankIntersection), 0, 0);
+                        stabilityRegionValues[i] = ComputeStability(origin, deflection, factorizedRays.Rays.Min(r => r.ClosestMaxRankIntersection), 0, 0);
 
                     }
 
@@ -236,7 +242,7 @@ namespace StabilityAnalysis
 
 
 
-                }//);
+                });
                 stabilityValues.AddRange(stabilityRegionValues);
             }
 

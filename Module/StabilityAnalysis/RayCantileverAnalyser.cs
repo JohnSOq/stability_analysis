@@ -293,22 +293,29 @@ public class RayCantileverAnalyser
     {
        
         //compute bending stiffness
-        double h_eff = 0.5 * (settings.ProcessParameters.MeltPoolDepth + settings.ProcessParameters.LayerThickness);
+        double h_eff = 0.5 * (settings.ProcessParameters.MeltPoolDepth + 0.5* stableRank * settings.ProcessParameters.LayerThickness);
         double lDown = ray.ClosestMaxRankIntersection;
         var I_eff = h_eff * h_eff * h_eff / 12;
         var a = 12 * I_eff / (lDown * lDown * lDown);
         double b = 6 * I_eff / (lDown * lDown);
         double d = 4 * I_eff / lDown;
 
+        //torsion stiffness
+        double nu = 0.3;  // add this if not already present
+        double J_eff = RectTorsionConstant(h_eff, settings.ProcessParameters.MeltPoolDepth);
+        double g = J_eff / (2.0 * (1.0 + nu) * lDown);
+
+
+
         //add local stiffness to global stiffness matrix
         double c = Math.Cos(ray.Orientation);
         double s = Math.Sin(ray.Orientation);
-        globalStiffness[0] = a;
-        globalStiffness[1] = -b*s;
-        globalStiffness[2] = b * c;
-        globalStiffness[3] = d * s * s;
-        globalStiffness[4] = -s * c * d;
-        globalStiffness[5]=d*c*c;
+        globalStiffness[0] += a;
+        globalStiffness[1] += -b*s;
+        globalStiffness[2] += b * c;
+        globalStiffness[3] += g * c * c + d * s * s;
+        globalStiffness[4] += s * c * (g - d);
+        globalStiffness[5] += g * s * s + d * c * c;
 
         // shrinkage moment
         double m_eff = ray.FactorizationDownCenter* settings.ProcessParameters.LayerThickness * settings.ProcessParameters.totalShrinkage * 0.5 * h_eff;
@@ -319,18 +326,23 @@ public class RayCantileverAnalyser
         //compute rotation at cantilever base
         var midLength = ray.FarthestDistanceInComponent - ray.ClosestMaxRankIntersection;
         var midThickness = settings.ProcessParameters.MeltPoolDepth + stableRank * settings.ProcessParameters.LayerThickness;
-        double anchorRotation = -GetAnchorRotation(settings.ProcessParameters, midLength, midThickness)*ray.FactorizationAtMid; //negative rotation = tip goes up
+        double anchorRotation = -GetAnchorRotation(settings.ProcessParameters, midLength, midThickness)*ray.FactorizationAtMid*settings.MidDeformationScale; //negative rotation = tip goes up
         double localTipForce = -6* I_eff * anchorRotation / (lDown * lDown) ;
         double localTipMomentFromAnchor = -2 * I_eff * anchorRotation / lDown;
         localTipMoment += localTipMomentFromAnchor;
 
         //rotate local load to global system
-        globalLoad[0] = localTipForce;
-        globalLoad[1] = -s * localTipMoment;
-        globalLoad[2] = c * localTipMoment;
+        globalLoad[0] += localTipForce;
+        globalLoad[1] += -s * localTipMoment;
+        globalLoad[2] += c * localTipMoment;
     }
 
-
+    static double RectTorsionConstant(double h, double t = 1.0)
+    {
+        double aSide = Math.Max(h, t), bSide = Math.Min(h, t);
+        return aSide * bSide * bSide * bSide *
+               (1.0 / 3.0 - 0.21 * (bSide / aSide) * (1.0 - Math.Pow(bSide, 4) / (12.0 * Math.Pow(aSide, 4))));
+    }
 
 
 
