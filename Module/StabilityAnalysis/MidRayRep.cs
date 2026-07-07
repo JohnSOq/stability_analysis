@@ -11,14 +11,14 @@ public class MidRayRep
     public bool DirectionConnectionToMid;
     public double Orientation;
     public double ClosestContourIntersection;
-    public int MaxRank;
+    public double MaxDepth;
 
-    public MidRayRep(double farthestDistanceInComponent, double orientation, double closestContourIntersection, int maxRank, double closestMaxRankIntersection, bool directionConnectionToMid)
+    public MidRayRep(double farthestDistanceInComponent, double orientation, double closestContourIntersection, double maxDepth, double closestMaxRankIntersection, bool directionConnectionToMid)
     {
         FarthestDistanceInComponent = farthestDistanceInComponent;
         Orientation = orientation;
         ClosestContourIntersection = closestContourIntersection;
-        this.MaxRank = maxRank;
+        MaxDepth = maxDepth;
         ClosestMaxRankIntersection = closestMaxRankIntersection;
         DirectionConnectionToMid = directionConnectionToMid;
     }
@@ -29,7 +29,7 @@ public class FactorizedMidRayRep : MidRayRep
     public double FactorizationAtMid;
     public double FactorizationDownCenter;
 
-    public FactorizedMidRayRep(MidRayRep baseRayRep, double factorizationAtMid, double factorizationDownCenter) : base(baseRayRep.FarthestDistanceInComponent, baseRayRep.Orientation, baseRayRep.ClosestContourIntersection, baseRayRep.MaxRank, baseRayRep.ClosestMaxRankIntersection, baseRayRep.DirectionConnectionToMid)
+    public FactorizedMidRayRep(MidRayRep baseRayRep, double factorizationAtMid, double factorizationDownCenter) : base(baseRayRep.FarthestDistanceInComponent, baseRayRep.Orientation, baseRayRep.ClosestContourIntersection, baseRayRep.MaxDepth, baseRayRep.ClosestMaxRankIntersection, baseRayRep.DirectionConnectionToMid)
     {
         FactorizationAtMid = factorizationAtMid;
         FactorizationDownCenter = factorizationDownCenter;

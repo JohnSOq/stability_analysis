@@ -17,10 +17,13 @@ public class SimplifiedRayCaster
 
 
     public Point64 CheckRankOfPointAndComputeOfsettedAnalysisPoint(Point64 contourPoint, Point64 inwardNormal,
-        List<Paths64> PaddedLayerBucket, LayerRegion layerRegion, double contourOffset, int maxUnstableRank, out bool fullyStablePoint,out bool structureTooThin)
+        List<(double, Paths64)> depthLayers, LayerRegion layerRegion, double contourOffset, double maxUnstableDept, out bool fullyStablePoint,out bool structureTooThin)
     {
         Point64 testPoint;
-        var stableLayer = PaddedLayerBucket[PaddedLayerBucket.Count - 1 - maxUnstableRank];
+
+
+
+        var stableLayer = depthLayers.First(t=>t.Item1<maxUnstableDept).Item2;
         testPoint = contourPoint + new Point64(inwardNormal, 0.01); //apply minimum offset to avoid numerical issues
         bool OriginNeedsAnalysis = IsPointOutsideContour(testPoint, stableLayer);
         if (!OriginNeedsAnalysis)
@@ -56,7 +59,7 @@ public class SimplifiedRayCaster
     }
 
 
-    public RankedRayCastResult ComputeRankedRaysInAllDirections(Point64 analysisPoint, List<Paths64> PaddedLayerBucket, LayerRegion layerRegion,
+    public RankedRayCastResult ComputeRankedRaysInAllDirections(Point64 analysisPoint, List<(double, Paths64)> depthLayers, LayerRegion layerRegion,
          double maxRayLengths, int rayCount, StabilityAnalysisSettings settings)
     {
         //Step 2: compute ray casts for all directions
@@ -64,11 +67,11 @@ public class SimplifiedRayCaster
         double angleStep = Math.PI * 2 / rayCount;
         for (int i = 0; i < rayCount; i++)
         {
-            var ray =ComputeRay(analysisPoint,  PaddedLayerBucket, layerRegion, maxRayLengths, i * angleStep);
+            var ray =ComputeRay(analysisPoint,  depthLayers, layerRegion, maxRayLengths, i * angleStep);
             if(ray!=null)
                 rays.Add(ray);
         }
-        int maxRank = rays.Max(c => c.MaxRank);
+        double maxDepth = rays.Max(c => c.MaxDepth);
 
         if (rays.Count == 0)
         {
@@ -76,7 +79,7 @@ public class SimplifiedRayCaster
                 rays, analysisPoint, 1);
         }
 
-        return new RankedRayCastResult(rays, analysisPoint, maxRank);
+        return new RankedRayCastResult(rays, analysisPoint, maxDepth);
     }
 
     public bool FindMainStressDirection(Point64 contourPoint, double inwardOrientation, List<Paths64> PaddedLayerBucket, LayerRegion layerRegion,
@@ -139,7 +142,7 @@ public class SimplifiedRayCaster
 
 
 
-    public MidRayRep ComputeRay(Point64 origin,  List<Paths64> PaddedLayerBucket, LayerRegion layerRegion,
+    public MidRayRep ComputeRay(Point64 origin,  List<(double, Paths64)> depthLayers, LayerRegion layerRegion,
         double maxRayLengths, double angle)
     {
         var rayDirection = RotateNormal(new Point64(MM2ClipperScale,0), angle);
@@ -166,10 +169,10 @@ public class SimplifiedRayCaster
         int stableIndex = -1;
         double closestMidIntersection = double.MaxValue;
 
-        while (!foundAnyMid&&stableIndex<PaddedLayerBucket.Count-1)
+        while (!foundAnyMid&&stableIndex<depthLayers.Count-1)
         {
             stableIndex++;
-            var stableLayer = PaddedLayerBucket[stableIndex];
+            var stableLayer = depthLayers[stableIndex].Item2;
             clipper = new Clipper64();
             clipper.AddOpenSubject(new Path64(){origin,connectedRayEnd});
             clipper.AddClip(stableLayer);
@@ -186,24 +189,25 @@ public class SimplifiedRayCaster
             }
         }
         
-
-        int stableRank = PaddedLayerBucket.Count - stableIndex;
+        
 
         MidRayRep raypRep = null;
         if (foundConnectedMid || foundAnyMid)
         {
             if (foundConnectedMid) // Todo: handle case where no mid is reached anywhere...
             {
+                double reachedDepth = depthLayers[stableIndex].Item1;
                 raypRep = new MidRayRep(lastContourIntersection, angle,
                     firstContourIntersection,
-                    stableRank, closestMidIntersection, true);
+                    reachedDepth, closestMidIntersection, true);
             }
             else
             {
+                
                 //In in this case no higher rank than the origin was reached.
                 raypRep = new MidRayRep(lastContourIntersection,angle,
                     firstContourIntersection,
-                    stableRank, closestMidIntersection, false);
+                    0, closestMidIntersection, false);
             }
         }
 
@@ -527,10 +531,9 @@ public class SimplifiedRayCaster
         {
             var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), originalResultRay.Orientation);
             //center of down facing point
-            var centerDistanceFromOrigin =
-                Math.Max(0, 0.5 * originalResultRay.ClosestMaxRankIntersection - contourOffset);
-            var centerPoint = originalResult.rayCastOrigin+new Point64(rayDirection, centerDistanceFromOrigin);
-            var centerResult = ComputSingleLayerRayCastInAllDirections(centerPoint, layerRegion, rayCount, maxRayLength);
+            //var centerDistanceFromOrigin =Math.Max(0, 0.5 * originalResultRay.ClosestMaxRankIntersection - contourOffset);
+            //var centerPoint = originalResult.rayCastOrigin+new Point64(rayDirection, centerDistanceFromOrigin);
+            var centerResult = ComputSingleLayerRayCastInAllDirections(originalResult.rayCastOrigin, layerRegion, rayCount, maxRayLength);
             double centerFactor = factorizeShrinkage(originalResultRay.Orientation, centerResult);
 
             //mid intersection
@@ -540,7 +543,7 @@ public class SimplifiedRayCaster
 
             factorizedRays.Add(new FactorizedMidRayRep(originalResultRay,midIntersectionfactor,centerFactor));
         }
-        return new FactorizedRankedRayCastResult(factorizedRays, originalResult.rayCastOrigin, originalResult.StableRank);
+        return new FactorizedRankedRayCastResult(factorizedRays, originalResult.rayCastOrigin, originalResult.StableDepth);
     }
 
     private double factorizeShrinkage(double inwardOrientation, SingleLayerRayCastResult rayCasts)

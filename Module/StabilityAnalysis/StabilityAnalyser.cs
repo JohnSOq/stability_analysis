@@ -24,16 +24,16 @@ namespace StabilityAnalysis
 
             List<Paths64> ClipperLayers = layers.Select(l => CreateClipperPaths(l)).ToList();
 
-            LayerIntersectionTracker intersectionTracker = new LayerIntersectionTracker(MaxRankDownFace);
+            LayerIntersectionTracker intersectionTracker = new LayerIntersectionTracker(0.96, new List<(double, double)> { (0.5, 0.059)});
 
             LayerStabilityAnalysisResult[] stabilityResults = new LayerStabilityAnalysisResult[layers.Count];
             stabilityResults[0] = new LayerStabilityAnalysisResult(new List<SegmentStability>()); //first layer is always stable
-            intersectionTracker.UpdateBucket(ClipperLayers[0]);
+            intersectionTracker.InitBucket(ClipperLayers[0], settings.ProcessParameters.LayerThickness);
             
             for (int i = 1; i < layers.Count; i++)
             {
-                intersectionTracker.UpdateBucket(ClipperLayers[i]);
-                var relevantLayers = intersectionTracker.GetPaddedLayerBucket();
+                intersectionTracker.UpdateBucket(ClipperLayers[i], settings.ProcessParameters.LayerThickness);
+                var relevantLayers = intersectionTracker.GetDepthLayerBucket();
                 stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeSegmentedCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeCantileverSpiderStabilityForLayer(relevantLayers, settings, i);
                 Console.WriteLine(stabilityResults.Where(r=>r!=null).Count());
 
@@ -44,142 +44,10 @@ namespace StabilityAnalysis
 
             return stabilityResults.ToList();
         }
-
-        private LayerStabilityAnalysisResult ComputeCantileverSpiderStabilityForLayer(List<Paths64> layers,StabilityAnalysisSettings settings, int layerIndex)
-        {
-            SimplifiedRayCaster rayCaster = new SimplifiedRayCaster(Accuracy);
-            
-            var topLayerRegions = LayerRegion.CreateConnectionRegions(layers.Last());
-            List<SegmentStability> stabilityValues = new List<SegmentStability>();
-
-            int pointCount = 0;
-
-            foreach (LayerRegion topLayerRegion in topLayerRegions)
-            {
-                List<(Point64 rayCenter, Point64 rayDirection)> rays =
-                    new List<(Point64 rayCenter, Point64 rayDirection)>();
-                foreach (var path in topLayerRegion.ContourAndHoles)    
-                {
-                    for (int i = 0; i < path.Count - 1; i++) //go through all segments of the contour
-                    {
-                        //compute center of segment and inwards normal direction
-
-                        GetAnalysisPoints(path, i, out var segmentCenters, 0, 1);
-                        var pointDirectionContour = segmentCenters.Select(c => (c.Item1, c.Item2));
-                        rays.AddRange(pointDirectionContour);
-                    }
-                }
-
-                SegmentStability[] stabilityRegionValues = new SegmentStability[rays.Count];
-
-                //Parallel.For(0,rays.Count, i =>
-                for (int i = 0; i < rays.Count; i++)
-                {
-                    var (origin, inwardNormal) = rays[i];
-                    var analysisPoint = rayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint(origin, inwardNormal, layers, topLayerRegion, 0.2, MaxUnstableRank, out bool fullyStablePoint, out bool structureTooThin);
-                    
-
-                    if (fullyStablePoint || structureTooThin)
-                    {
-                        stabilityRegionValues[i] = new SegmentStability(
-                            new Point2D(origin.X * Accuracy, origin.Y * Accuracy),
-                            new StabilityValues(0, 0, 0, 0, 0, fullyStablePoint, structureTooThin, false));
-                    }
-                    else
-                    {
-                        RankedRayCastResult RayCastResult = rayCaster.ComputeRankedRaysInAllDirections(analysisPoint, layers, topLayerRegion, 200, 40, settings);
-                        RayCantileverAnalyser analyser = new RayCantileverAnalyser();
-                        double deformation = analyser.ComputeDeflection(RayCastResult.Rays, settings);
-                        stabilityRegionValues[i] = ComputeStability(analysisPoint, deformation, 0,0,0);
-                    }
-
-                    pointCount++;
-                }//);
-                stabilityValues.AddRange(stabilityRegionValues);
-            }
-
-            
-
-            
-            return new LayerStabilityAnalysisResult(stabilityValues.ToList());
-        }
-
-        private LayerStabilityAnalysisResult ComputeSegmentedCantileverStabilityForLayer(List<Paths64> layers, StabilityAnalysisSettings settings, int layerIndex)
-        {
-            
-            var topLayerRegions = LayerRegion.CreateConnectionRegions(layers.Last());
-            List<SegmentStability> stabilityValues = new List<SegmentStability>();
-
-            int pointCount = 0;
-
-            foreach (LayerRegion topLayerRegion in topLayerRegions)
-            {
-                List<(Point64 rayCenter, Point64 rayDirection)> rays =
-                    new List<(Point64 rayCenter, Point64 rayDirection)>();
-                foreach (var path in topLayerRegion.ContourAndHoles)
-                {
-                    for (int i = 0; i < path.Count - 1; i++) //go through all segments of the contour
-                    {
-                        //compute center of segment and inwards normal direction
-
-                        GetAnalysisPoints(path, i, out var segmentCenters, 0, 1);
-                        var pointDirectionContour = segmentCenters.Select(c => (c.Item1, c.Item2));
-                        rays.AddRange(pointDirectionContour);
-                    }
-                }
-
-                SegmentStability[] stabilityRegionValues = new SegmentStability[rays.Count];
-
-                //Parallel.For(0, rays.Count, i =>
-                for (int i = 0; i < rays.Count; i++)
-
-                {
-                    int globalIndex = stabilityValues.Count + i;
-                    if (layerIndex == 11 && globalIndex == 223)
-                    {
-                        bool debugPoint = true;
-                    }
-
-                    
-                    //Step 1: compute the main ray (currently in inwards direction
-                    var (origin, inwardNormal) = rays[i];
-                    
-                        double inwardDirection = Math.Atan2(inwardNormal.Y, inwardNormal.X);
-                        // Step 2: compute Rays on subsegments of the ray
-                        SegmentedRayRep segmentedRay =
-                            _rayCaster.ComputeSegmentedRayRep(origin, 1, layers, topLayerRegion, 40, 200, inwardDirection,0.05);
-
-                        if (segmentedRay.ClosestMaxRankIntersection == 0)
-                        {
-
-                            var originmm=new Point2D() { X = origin.X * Accuracy, Y = origin.Y * Accuracy };
-                            stabilityRegionValues[i] = new SegmentStability(originmm, new StabilityValues(0, 0, 0, 0, 0, true, false, false));
-                        }
-                        else
-                        {
-                            RayCantileverAnalyser analyser = new RayCantileverAnalyser();
-                            double deflection = analyser.ComputeDeflection(segmentedRay, settings);
-                            if (double.IsNaN(deflection))
-                            {
-                                bool ho = true;
-                            }
-                            stabilityRegionValues[i] = ComputeStability(origin, deflection, segmentedRay.ClosestMaxRankIntersection,
-                                segmentedRay.ClosestContourIntersection, segmentedRay.ClosestMaxRankIntersection);
-                    }
-                }//);
-                stabilityValues.AddRange(stabilityRegionValues);
-            }
-
-
-
-
-            return new LayerStabilityAnalysisResult(stabilityValues.ToList());
-        }
-
-        private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<Paths64> layers, StabilityAnalysisSettings settings, int layerIndex)
+        private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double,Paths64)> depthLayers, StabilityAnalysisSettings settings, int layerIndex)
         {
 
-            var topLayerRegions = LayerRegion.CreateConnectionRegions(layers.Last());
+            var topLayerRegions = LayerRegion.CreateConnectionRegions(depthLayers.Last().Item2);
             List<SegmentStability> stabilityValues = new List<SegmentStability>();
 
             int pointCount = 0;
@@ -214,7 +82,7 @@ namespace StabilityAnalysis
 
                     // step 1 compute ofsetted analysis point.
                     var (origin, inwardNormal) = rays[i];
-                    var analysisPoint = _rayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint(origin, inwardNormal, layers, topLayerRegion, 0.3, 3, out bool fullyStablePoint, out bool structureTooThin);
+                    var analysisPoint = _rayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint(origin, inwardNormal, depthLayers, topLayerRegion, 0.3, 0.1, out bool fullyStablePoint, out bool structureTooThin);
                     if(fullyStablePoint)
                     {
                         stabilityRegionValues[i] = ComputeStability(analysisPoint, 0, 0, 0, 0);
@@ -223,20 +91,20 @@ namespace StabilityAnalysis
                     else
                     {
                         // step 2 compute rays at analysis point. rays connected to mid will serve as local cantilevers
-                        var rankedRaysAtTip = _rayCaster.ComputeRankedRaysInAllDirections(analysisPoint, layers, topLayerRegion, 200, 40, settings);
-                        int maxRank = rankedRaysAtTip.StableRank;
-                        var raysForCantilevers = rankedRaysAtTip.Rays.Where(r => r.MaxRank == maxRank);
+                        var rankedRaysAtTip = _rayCaster.ComputeRankedRaysInAllDirections(analysisPoint, depthLayers, topLayerRegion, 200, 40, settings);
+                        double maxDepth = rankedRaysAtTip.StableDepth;
+                        var raysForCantilevers = rankedRaysAtTip.Rays.Where(r => r.MaxDepth == maxDepth);
                         //debug: use shortest mid Dist ray only
                         //double minDistMaxRank = raysForCantilevers.Min(r => r.ClosestMaxRankIntersection);
                         //var singleRay = raysForCantilevers.First(r => r.ClosestMaxRankIntersection < minDistMaxRank+0.001);
 
-                        var selectedRaysAtTip = new RankedRayCastResult(raysForCantilevers.ToList(), analysisPoint, maxRank);//new RankedRayCastResult(new List<MidRayRep>() { singleRay }, analysisPoint, maxRank);//
+                        var selectedRaysAtTip = new RankedRayCastResult(raysForCantilevers.ToList(), analysisPoint, maxDepth);//new RankedRayCastResult(new List<MidRayRep>() { singleRay }, analysisPoint, maxRank);//
 
-                        var maxRankContour = layers[layers.Count - maxRank];
+                        var maxRankContour = depthLayers.First(t=>t.Item1<=maxDepth).Item2;
                         var contourOffset = Math.Sqrt(Clipper.DistanceSqr(analysisPoint,origin)) * Accuracy;
-                        var factorizedRays = _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, maxRankContour, 40, 200, contourOffset);
+                        var factorizedRays = _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, maxRankContour, 40, 200, 0);
                         RayCantileverAnalyser analyser = new RayCantileverAnalyser();
-                        double deflection = analyser.ComputeDeflection(factorizedRays, settings,0);
+                        double deflection = analyser.ComputeDeflection(factorizedRays, settings,contourOffset);
                         if (double.IsNaN(deflection))
                         {
                             bool fix = true;
@@ -427,13 +295,13 @@ public class RankedRayCastResult
 {
     public List<MidRayRep> Rays;
     public Point64 rayCastOrigin;
-    public int StableRank;
+    public double StableDepth;
 
-    public RankedRayCastResult(List<MidRayRep> rays, Point64 rayCastOrigin, int stableRank)
+    public RankedRayCastResult(List<MidRayRep> rays, Point64 rayCastOrigin, double stableDepth)
     {
         Rays = rays;
         this.rayCastOrigin = rayCastOrigin;
-        StableRank = stableRank;
+        StableDepth = stableDepth;
     }
 }
 
@@ -441,12 +309,12 @@ public class FactorizedRankedRayCastResult
 {
     public List<FactorizedMidRayRep> Rays;
     public Point64 rayCastOrigin;
-    public int StableRank;
-    public FactorizedRankedRayCastResult(List<FactorizedMidRayRep> rays, Point64 rayCastOrigin, int stableRank)
+    public double StableDepth;
+    public FactorizedRankedRayCastResult(List<FactorizedMidRayRep> rays, Point64 rayCastOrigin, double stableDepth)
     {
         Rays = rays;
         this.rayCastOrigin = rayCastOrigin;
-        StableRank = stableRank;
+        StableDepth = stableDepth;
     }
 }
 
