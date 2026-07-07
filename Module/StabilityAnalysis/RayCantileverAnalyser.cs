@@ -246,14 +246,14 @@ public class RayCantileverAnalyser
 
 
     #region cantilever spider with factorization
-    public double ComputeDeflection(FactorizedRankedRayCastResult rays, StabilityAnalysisSettings settings)
+    public double ComputeDeflection(FactorizedRankedRayCastResult rays, StabilityAnalysisSettings settings, double contourOffset)
     {
         double[] globalStiffnessMatrix = new double[6];//K11, K12, K13,K22, K23, K33
         double[] globalRHS = new double[3];
 
         foreach (var cantileverRep in rays.Rays)
         {
-            AddStiffnessAndRHS(cantileverRep, settings, rays.StableRank, ref globalStiffnessMatrix, ref globalRHS);
+            AddStiffnessAndRHS(cantileverRep, settings, rays.StableRank, ref globalStiffnessMatrix, ref globalRHS,contourOffset);
         }
         return Solve3x3Symmetric(globalStiffnessMatrix, globalRHS);
 
@@ -289,12 +289,12 @@ public class RayCantileverAnalyser
     }
 
 
-    private void AddStiffnessAndRHS(FactorizedMidRayRep ray, StabilityAnalysisSettings settings, int stableRank,ref double[] globalStiffness,ref double[] globalLoad)
+    private void AddStiffnessAndRHS(FactorizedMidRayRep ray, StabilityAnalysisSettings settings, int stableRank,ref double[] globalStiffness,ref double[] globalLoad,double contourOffset)
     {
        
         //compute bending stiffness
         double h_eff = 0.5 * (settings.ProcessParameters.MeltPoolDepth + 0.5* stableRank * settings.ProcessParameters.LayerThickness);
-        double lDown = ray.ClosestMaxRankIntersection;
+        double lDown = Math.Max( ray.ClosestMaxRankIntersection, contourOffset);
         var I_eff = h_eff * h_eff * h_eff / 12;
         var a = 12 * I_eff / (lDown * lDown * lDown);
         double b = 6 * I_eff / (lDown * lDown);

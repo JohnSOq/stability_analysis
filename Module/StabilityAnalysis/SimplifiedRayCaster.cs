@@ -182,10 +182,10 @@ public class SimplifiedRayCaster
             {
                 //Check distance and compare to firstContourIntersection
                 closestMidIntersection = Math.Sqrt(Clipper.DistanceSqr(origin, stablePoint)) * Clipper2MMSCale;
-                foundConnectedMid = closestMidIntersection < firstContourIntersection;
+                foundConnectedMid = closestMidIntersection < firstContourIntersection;                    
             }
         }
-
+        
 
         int stableRank = PaddedLayerBucket.Count - stableIndex;
 

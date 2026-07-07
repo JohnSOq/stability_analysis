@@ -19,7 +19,7 @@ namespace StabilityAnalysis
         public static readonly int MaxRankDownFace = 16; //we will look at MaxRankDownFace+1 layers. the very first layer is the contour of the mid region...
         public static readonly int MaxUnstableRank = 5;
         SimplifiedRayCaster _rayCaster = new SimplifiedRayCaster(Accuracy);
-        public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings)
+        public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings, string folder)
         {
 
             List<Paths64> ClipperLayers = layers.Select(l => CreateClipperPaths(l)).ToList();
@@ -29,14 +29,18 @@ namespace StabilityAnalysis
             LayerStabilityAnalysisResult[] stabilityResults = new LayerStabilityAnalysisResult[layers.Count];
             stabilityResults[0] = new LayerStabilityAnalysisResult(new List<SegmentStability>()); //first layer is always stable
             intersectionTracker.UpdateBucket(ClipperLayers[0]);
-            //Parallel.For(0, layers.Count, i =>
+            
             for (int i = 1; i < layers.Count; i++)
             {
                 intersectionTracker.UpdateBucket(ClipperLayers[i]);
                 var relevantLayers = intersectionTracker.GetPaddedLayerBucket();
                 stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeSegmentedCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeCantileverSpiderStabilityForLayer(relevantLayers, settings, i);
                 Console.WriteLine(stabilityResults.Where(r=>r!=null).Count());
-            }//);
+
+                ParaViewExporter exporter = new ParaViewExporter();
+                string file = folder + "\\layer" + i + ".csv";
+                exporter.ExportToCSV(stabilityResults[i], file);
+            }
 
             return stabilityResults.ToList();
         }
@@ -198,12 +202,12 @@ namespace StabilityAnalysis
 
                 SegmentStability[] stabilityRegionValues = new SegmentStability[rays.Count];
 
-                Parallel.For(0, rays.Count, i =>
+               Parallel.For(0, rays.Count, i =>
                 //for (int i = 0; i < rays.Count; i++)
 
                 {
                     int globalIndex = stabilityValues.Count + i;
-                    if (layerIndex == 20 && (globalIndex == 125||globalIndex==504))
+                    if (layerIndex == 33 && (globalIndex == 127))
                     {
                         bool debugPoint = true;
                     }
@@ -229,11 +233,14 @@ namespace StabilityAnalysis
                         var selectedRaysAtTip = new RankedRayCastResult(raysForCantilevers.ToList(), analysisPoint, maxRank);//new RankedRayCastResult(new List<MidRayRep>() { singleRay }, analysisPoint, maxRank);//
 
                         var maxRankContour = layers[layers.Count - maxRank];
-                        var contourOffset = Clipper.DistanceSqr(analysisPoint,origin) * Accuracy;
+                        var contourOffset = Math.Sqrt(Clipper.DistanceSqr(analysisPoint,origin)) * Accuracy;
                         var factorizedRays = _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, maxRankContour, 40, 200, contourOffset);
                         RayCantileverAnalyser analyser = new RayCantileverAnalyser();
-                        double deflection = analyser.ComputeDeflection(factorizedRays, settings);
-
+                        double deflection = analyser.ComputeDeflection(factorizedRays, settings,0);
+                        if (double.IsNaN(deflection))
+                        {
+                            bool fix = true;
+                        }
                         stabilityRegionValues[i] = ComputeStability(origin, deflection, factorizedRays.Rays.Min(r => r.ClosestMaxRankIntersection), 0, 0);
 
                     }

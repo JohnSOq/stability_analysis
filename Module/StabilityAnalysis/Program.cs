@@ -21,18 +21,12 @@ StabilityAnalysisSettings settings = new StabilityAnalysisSettings(15,2,process,
 
 Console.WriteLine("computation started");
 Stopwatch watch = Stopwatch.StartNew();
-
-var result = analyser.ComputeStability(cliFile.Layers,settings);
-watch.Stop();
-Console.WriteLine("compuation finished: "+watch.Elapsed);
-
 if (!Directory.Exists(args[1]))
 {
     Directory.CreateDirectory(args[1]);
 }
-ParaViewExporter exporter = new ParaViewExporter();
-for (int i = 0; i < result.Count; i++)
-{
-    string file = args[1] + "\\layer" + i+".csv";
-    exporter.ExportToCSV(result[i],file);
-}
+var result = analyser.ComputeStability(cliFile.Layers, settings, args[1]);
+watch.Stop();
+Console.WriteLine("compuation finished: "+watch.Elapsed);
+
+
