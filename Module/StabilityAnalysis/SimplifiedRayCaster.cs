@@ -197,17 +197,17 @@ public class SimplifiedRayCaster
             if (foundConnectedMid) // Todo: handle case where no mid is reached anywhere...
             {
                 double reachedDepth = depthLayers[stableIndex].Item1;
-                raypRep = new MidRayRep(lastContourIntersection, angle,
+                raypRep = new MidRayRep( angle,
                     firstContourIntersection,
-                    reachedDepth, closestMidIntersection, true);
+                    reachedDepth, closestMidIntersection);
             }
             else
             {
                 
                 //In in this case no higher rank than the origin was reached.
-                raypRep = new MidRayRep(lastContourIntersection,angle,
+                raypRep = new MidRayRep(angle,
                     firstContourIntersection,
-                    0, closestMidIntersection, false);
+                    0, closestMidIntersection);
             }
         }
 
@@ -537,7 +537,7 @@ public class SimplifiedRayCaster
             double centerFactor = factorizeShrinkage(originalResultRay.Orientation, centerResult);
 
             //mid intersection
-            var midIntersectionPoint = originalResult.rayCastOrigin + new Point64(rayDirection, originalResultRay.ClosestMaxRankIntersection+0.05);
+            var midIntersectionPoint = originalResult.rayCastOrigin + new Point64(rayDirection, originalResultRay.ClosestMaxDepthIntersection+0.05);
             var midIntersectionResult = ComputSingleLayerRayCastInAllDirections(midIntersectionPoint, maxRankContour, rayCount, maxRayLength);
             double midIntersectionfactor = factorizeShrinkage(originalResultRay.Orientation, midIntersectionResult);
 

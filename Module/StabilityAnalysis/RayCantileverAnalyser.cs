@@ -53,7 +53,7 @@ public class RayCantileverAnalyser
        
         //compute bending stiffness
         double h_eff = 0.5 * (settings.ProcessParameters.MeltPoolDepth + 0.5* layerDepth);
-        double lDown = Math.Max( ray.ClosestMaxRankIntersection, contourOffset);
+        double lDown = Math.Max( ray.ClosestMaxDepthIntersection, contourOffset);
         var I_eff = h_eff * h_eff * h_eff / 12;
         var a = 12 * I_eff / (lDown * lDown * lDown);
         double b = 6 * I_eff / (lDown * lDown);
@@ -83,7 +83,7 @@ public class RayCantileverAnalyser
 
 
         //compute rotation at cantilever base
-        var midLength = ray.FarthestDistanceInComponent - ray.ClosestMaxRankIntersection;
+        var midLength = ray.ClosestContourIntersection - ray.ClosestMaxDepthIntersection;
         var midThickness = settings.ProcessParameters.MeltPoolDepth + layerDepth;
         double anchorRotation = -GetAnchorRotation(settings.ProcessParameters, midLength, midThickness)*ray.FactorizationAtMid*settings.MidDeformationScale; //negative rotation = tip goes up
         double localTipForce = -6* I_eff * anchorRotation / (lDown * lDown) ;

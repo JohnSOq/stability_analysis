@@ -16,15 +16,13 @@ namespace StabilityAnalysis
     public class StabilityAnalyser
     {
         public static readonly double Accuracy = 0.001;
-        public static readonly int MaxRankDownFace = 16; //we will look at MaxRankDownFace+1 layers. the very first layer is the contour of the mid region...
-        public static readonly int MaxUnstableRank = 5;
         SimplifiedRayCaster _rayCaster = new SimplifiedRayCaster(Accuracy);
         public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings, string folder)
         {
 
             List<Paths64> ClipperLayers = layers.Select(l => CreateClipperPaths(l)).ToList();
 
-            LayerIntersectionTracker intersectionTracker = new LayerIntersectionTracker(0.96, new List<(double, double)> { (0.5, 0.059)});
+            LayerIntersectionTracker intersectionTracker = new LayerIntersectionTracker(2, new List<(double, double)> { (0.5, 0.059)});
 
             LayerStabilityAnalysisResult[] stabilityResults = new LayerStabilityAnalysisResult[layers.Count];
             stabilityResults[0] = new LayerStabilityAnalysisResult(new List<SegmentStability>()); //first layer is always stable
@@ -91,14 +89,14 @@ namespace StabilityAnalysis
                     else
                     {
                         // step 2 compute rays at analysis point. rays connected to mid will serve as local cantilevers
-                        var rankedRaysAtTip = _rayCaster.ComputeRankedRaysInAllDirections(analysisPoint, depthLayers, topLayerRegion, 200, 40, settings);
+                        RankedRayCastResult rankedRaysAtTip = _rayCaster.ComputeRankedRaysInAllDirections(analysisPoint, depthLayers, topLayerRegion, 200, 40, settings);
                         double maxDepth = rankedRaysAtTip.StableDepth;
                         var raysForCantilevers = rankedRaysAtTip.Rays.Where(r => r.MaxDepth == maxDepth);
                         //debug: use shortest mid Dist ray only
                         //double minDistMaxRank = raysForCantilevers.Min(r => r.ClosestMaxRankIntersection);
                         //var singleRay = raysForCantilevers.First(r => r.ClosestMaxRankIntersection < minDistMaxRank+0.001);
 
-                        var selectedRaysAtTip = new RankedRayCastResult(raysForCantilevers.ToList(), analysisPoint, maxDepth);//new RankedRayCastResult(new List<MidRayRep>() { singleRay }, analysisPoint, maxRank);//
+                        RankedRayCastResult selectedRaysAtTip = new RankedRayCastResult(raysForCantilevers.ToList(), analysisPoint, maxDepth);//new RankedRayCastResult(new List<MidRayRep>() { singleRay }, analysisPoint, maxRank);//
 
                         var maxRankContour = depthLayers.First(t=>t.Item1<=maxDepth).Item2;
                         var contourOffset = Math.Sqrt(Clipper.DistanceSqr(analysisPoint,origin)) * Accuracy;
@@ -109,7 +107,7 @@ namespace StabilityAnalysis
                         {
                             bool fix = true;
                         }
-                        stabilityRegionValues[i] = ComputeStability(origin, deflection, factorizedRays.Rays.Min(r => r.ClosestMaxRankIntersection), 0, 0);
+                        stabilityRegionValues[i] = ComputeStability(origin, deflection, factorizedRays.Rays.Min(r => r.ClosestMaxDepthIntersection), 0, 0);
 
                     }
 
