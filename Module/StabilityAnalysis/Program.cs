@@ -9,7 +9,8 @@ if (args.Length <2)
 }
 
 CliFile cliFile = CliImporter.Import(args[0]);
-StabilityAnalyser analyser = new StabilityAnalyser();
+//StabilityAnalyser analyser = new StabilityAnalyser();
+ParallelStabilityAnalyser analyser = new ParallelStabilityAnalyser();
 ProcessParameters process = new ProcessParameters
 {
     LayerThickness = 0.06,
