@@ -1,4 +1,4 @@
-﻿using Clipper2Lib;
+﻿using Clipper2ZLib;
 using Microsoft.VisualBasic;
 
 namespace StabilityAnalysis;
@@ -20,9 +20,7 @@ public class SimplifiedRayCaster
         List<(double, Paths64)> depthLayers, LayerRegion layerRegion, double contourOffset, double maxUnstableDept, out bool fullyStablePoint,out bool structureTooThin)
     {
         Point64 testPoint;
-
-
-
+        //check whether point is also inside stable layer
         var stableLayer = depthLayers.First(t=>t.Item1<maxUnstableDept).Item2;
         testPoint = contourPoint + new Point64(inwardNormal, 0.01); //apply minimum offset to avoid numerical issues
         bool OriginNeedsAnalysis = IsPointOutsideContour(testPoint, stableLayer);
@@ -33,6 +31,7 @@ public class SimplifiedRayCaster
             return contourPoint;
         }
 
+        //find a point with a small offset which is inside the contour
         bool pointOutside = true;
         int reductionCount = 0;
         do
@@ -45,7 +44,7 @@ public class SimplifiedRayCaster
 
         } while (pointOutside && reductionCount < 5);
 
-        if (pointOutside)
+        if (pointOutside) //just return the contour point, no offset possible
         {
             fullyStablePoint = false;
             structureTooThin = true;
@@ -62,7 +61,7 @@ public class SimplifiedRayCaster
     public RankedRayCastResult ComputeRankedRaysInAllDirections(Point64 analysisPoint, List<(double, Paths64)> depthLayers, LayerRegion layerRegion,
          double maxRayLengths, int rayCount, StabilityAnalysisSettings settings)
     {
-        //Step 2: compute ray casts for all directions
+        //compute ray casts for all directions
         List<MidRayRep> rays = new List<MidRayRep>();
         double angleStep = Math.PI * 2 / rayCount;
         for (int i = 0; i < rayCount; i++)

@@ -1,4 +1,4 @@
-﻿using Clipper2Lib;
+﻿using Clipper2ZLib;
 using StabilityAnalysis;
 using System;
 using System.Collections.Generic;
@@ -52,6 +52,7 @@ namespace StabilityAnalysis
 
             foreach (LayerRegion topLayerRegion in topLayerRegions)
             {
+                //Compute contour points and inner normal at those points
                 List<(Point64 rayCenter, Point64 rayDirection)> rays =
                     new List<(Point64 rayCenter, Point64 rayDirection)>();
                 foreach (var path in topLayerRegion.ContourAndHoles)
@@ -59,7 +60,6 @@ namespace StabilityAnalysis
                     for (int i = 0; i < path.Count - 1; i++) //go through all segments of the contour
                     {
                         //compute center of segment and inwards normal direction
-
                         GetAnalysisPoints(path, i, out var segmentCenters, 0, 1);
                         var pointDirectionContour = segmentCenters.Select(c => (c.Item1, c.Item2));
                         rays.AddRange(pointDirectionContour);
@@ -70,16 +70,9 @@ namespace StabilityAnalysis
 
                Parallel.For(0, rays.Count, i =>
                 //for (int i = 0; i < rays.Count; i++)
-
                 {
-                    int globalIndex = stabilityValues.Count + i;
-                    if (layerIndex == 33 && (globalIndex == 127))
-                    {
-                        bool debugPoint = true;
-                    }
-
-                    // step 1 compute ofsetted analysis point.
                     var (origin, inwardNormal) = rays[i];
+                    //preliminary analysis: check whether point needs analysis at all
                     var analysisPoint = _rayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint(origin, inwardNormal, depthLayers, topLayerRegion, 0.3, 0.1, out bool fullyStablePoint, out bool structureTooThin);
                     if(fullyStablePoint)
                     {
@@ -139,7 +132,7 @@ namespace StabilityAnalysis
             return new SegmentStability(center, stabilityValues);
         }
 
-
+        //compute analysis points for the i-th segment of the path, where the spacing between points is approximately spacing and there is an inward offset from the contour
         private static void GetAnalysisPoints(Path64 path, int i, out List<(Point64,Point64)> originsAndNormals,double offset, double spacing)
         {
             if (Clipper.DistanceSqr(path[i], path[i+1]) < 3)
@@ -170,12 +163,6 @@ namespace StabilityAnalysis
             }
 
             //final point is at end of segment (cornerpoint)
-
-            if (i == 261)
-            {
-                bool test = true;
-            }
-
             int indexNextSegmentEnd = (i + 2);
             if (indexNextSegmentEnd == path.Count)
                 indexNextSegmentEnd = 1; //in our case the last and the first point of a path are identical.
@@ -212,7 +199,6 @@ namespace StabilityAnalysis
 
     }
 }
-
 
 public class StabilityAnalysisSettings
 {
