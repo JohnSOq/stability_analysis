@@ -7,7 +7,7 @@ namespace StabilityAnalysis
 {
     public class ParaViewExporter
     {
-        public void ExportToCSV(LayerStabilityAnalysisResult result, string file)
+        public void ExportToCSV(LayerStabilityAnalysisResult result, string file, double height, bool append=false)
         {
             if (result == null)
             {
@@ -29,19 +29,21 @@ namespace StabilityAnalysis
             {
                 Directory.CreateDirectory(directory);
             }
+            bool newFile = !File.Exists(file);
+            using var writer = new StreamWriter(file, append, Encoding.UTF8);
 
-            using var writer = new StreamWriter(file, false, Encoding.UTF8);
-
-            var header = new List<string> { "CenterX", "CenterY" };
+            var header = new List<string> { "CenterX", "CenterY","CenterZ" };
             header.AddRange(stabilityProperties.Select(p => p.Name));
-            writer.WriteLine(string.Join(',', header));
+            if(newFile||!append)
+                writer.WriteLine(string.Join(',', header));
 
             foreach (var segment in result.Stabilies)
             {
                 var values = new List<string>
                 {
                     segment.Center.X.ToString(CultureInfo.InvariantCulture),
-                    segment.Center.Y.ToString(CultureInfo.InvariantCulture)
+                    segment.Center.Y.ToString(CultureInfo.InvariantCulture),
+                    height.ToString(CultureInfo.InvariantCulture)
                 };
 
                 foreach (var property in stabilityProperties)
@@ -53,10 +55,8 @@ namespace StabilityAnalysis
                 writer.WriteLine(string.Join(',', values));
             }
 
-
-
-
         }
+                
 
         private static string ToCsvCell(object? value)
         {

@@ -892,14 +892,29 @@ public class SimplifiedRayCaster
     // every call in the cheap regime while still saving the repeated clip-region setup the original
     // per-ray-per-Execute code paid every time.
     //
-    // The two call sites want different chunk sizes, because the blow-up is driven by how far the subject
-    // edges span rather than by ray count alone (measured on the real workload):
+    // The two call sites want different base sizes, because the blow-up is driven by how far the subject
+    // edges span rather than by ray count alone:
     //  - long rays (the maxRayLength-long contour/fan casts) degrade quickly, so they use small chunks;
     //  - the mid-layer search rays are already truncated to the contour exit point, so they stay cheap and
-    //    prefer larger chunks (fewer Execute calls, less repeated clip setup).
-    // Both values were tuned by sweeping the full 208-layer benchmark; results are unaffected by the choice.
+    //    prefer larger chunks (fewer Execute calls).
     private const int ChunkSizeLongRays = 40;
     private const int ChunkSizeShortRays = 200;
+
+    // ...and the right size also depends on how complex the clip region is, enough that no single value
+    // serves both ends. Each Execute pays a fixed cost that scales with the clip (even pre-processed), which
+    // favours fewer, larger calls; the superlinear sweep behaviour above favours smaller ones. Measured:
+    // on simple contours (tens of vertices) the base sizes are fastest, while on a real depth layer
+    // (~7,000 vertices) doubling them was ~14% faster - and applying those doubled sizes to the simple
+    // geometry was ~30% SLOWER. So scale with the clip rather than compromise on one value.
+    private const int ComplexClipVertexThreshold = 1000;
+
+    private static int ChunkSizeForClip(Paths64 clipContour, int baseChunkSize)
+    {
+        int vertices = 0;
+        foreach (var path in clipContour)
+            vertices += path.Count;
+        return vertices > ComplexClipVertexThreshold ? baseChunkSize * 2 : baseChunkSize;
+    }
 
     // Streams the chunked open-path solution for `rays` clipped against `clipContour`, invoking `onPath` once
     // per output segment together with the ray tag it came from. Streaming (rather than materialising a
@@ -911,15 +926,31 @@ public class SimplifiedRayCaster
     // (nested under that outer parallelism) was tried and measured slower - thread-pool oversubscription
     // outweighed the extra parallelism - so this stays sequential.
     private void StreamChunkedIntersections(Paths64 clipContour, IReadOnlyList<(long tag, Point64 origin, Point64 end)> rays,
-        int chunkSize, Action<long, Path64> onPath)
+        int baseChunkSize, Action<long, Path64> onPath)
     {
+        int chunkSize = ChunkSizeForClip(clipContour, baseChunkSize);
+
+        // Every chunk clips against the same region, and on real parts that region is big - a single depth
+        // layer here runs to several thousand vertices, which AddClip would re-digest on every Execute.
+        // ReuseableDataContainer64 pre-processes it once and each chunk attaches the prepared data instead.
+        // Only worth building when there is more than one chunk to amortise it over.
+        ReuseableDataContainer64? preparedClip = null;
+        if (rays.Count > chunkSize)
+        {
+            preparedClip = new ReuseableDataContainer64();
+            preparedClip.AddPaths(clipContour, PathType.Clip, false);
+        }
+
         for (int start = 0; start < rays.Count; start += chunkSize)
         {
             int count = Math.Min(chunkSize, rays.Count - start);
 
             var clipper = new Clipper64();
             clipper.ZCallback = PropagateOpenSubjectZ;
-            clipper.AddClip(clipContour);
+            if (preparedClip != null)
+                clipper.AddReuseableData(preparedClip);
+            else
+                clipper.AddClip(clipContour);
 
             var subjects = new Paths64(count);
             for (int i = 0; i < count; i++)

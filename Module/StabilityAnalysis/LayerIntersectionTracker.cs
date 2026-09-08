@@ -1,4 +1,5 @@
 ﻿using Clipper2ZLib;
+using System.Threading.Tasks;
 
 namespace StabilityAnalysis;
 
@@ -52,8 +53,14 @@ public class LayerIntersectionTracker
         }
             
         //Step 2: intersect all exisiting layers with the new layer.
-
-        for (int i = 0; i < LayerBucket.Count; i++)
+        // Each bucket entry is intersected against the same newLayer independently: the iterations share no
+        // state, so they run in parallel. On a real part this is the bulk of the tracker's cost (~35 bucket
+        // entries, each a full Clipper intersection of multi-thousand-vertex layers).
+        // Results go into a plain array rather than straight into LayerBucket, because List<T>'s indexer
+        // setter also bumps an internal version field - writing distinct indices would not corrupt the
+        // elements, but that shared counter would still be a data race.
+        var intersected = new Paths64[LayerBucket.Count];
+        Parallel.For(0, LayerBucket.Count, i =>
         {
             Clipper64 clipper = new Clipper64();
 
@@ -61,8 +68,11 @@ public class LayerIntersectionTracker
             clipper.AddClip(newLayer);
             Paths64 closedSolution = new Paths64();
             clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution);
-            LayerBucket[i] = closedSolution;
-        }
+            intersected[i] = closedSolution;
+        });
+
+        for (int i = 0; i < LayerBucket.Count; i++)
+            LayerBucket[i] = intersected[i];
 
         
         

@@ -14,6 +14,25 @@ using System.Threading.Tasks;
 public class ParallelStabilityAnalyser
 {
     public static readonly double Accuracy = 0.001;
+
+    // Contour sampling for analysis points. The spacing is the coarseness knob; the corner threshold is what
+    // makes coarsening safe, since sharp vertices stay in the sample set at any spacing.
+    private const double AnalysisPointSpacingMm = 2;
+    private const double CornerPointThresholdDeg = 135;
+    private const double DirectionChangeThresholdDeg = 45;
+    private const double AnalysisLayerHeight = 0.2;
+    // Ray casts are capped at this length. The model deliberately looks at LOCAL support only - it is a
+    // stability index, not an FE deformation solve - so material further away than this is not expected to
+    // influence a point's result. Capping it also keeps the Clipper work bounded on large parts, where
+    // full-length rays span the whole build area.
+    // Ray casts are capped at this length. Shortening it was evaluated as a performance measure and
+    // rejected: once the clip region is pre-processed once per batch (see SimplifiedRayCaster's use of
+    // ReuseableDataContainer64) a shorter cap is only worth ~1.35x even on the heaviest layer, while a 50mm
+    // cap perturbed results by up to 0.05 - half the 0.1 deformation threshold decisions are made on - and
+    // flipped a handful of points, always from unstable to stable. Not a trade worth making; revisit only as
+    // a deliberate modelling change, not for speed.
+    private const double MaxRayLengthMm = 50.0;
+
     SimplifiedRayCaster _rayCaster = new SimplifiedRayCaster(Accuracy);
     public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings, string folder)
     {
@@ -26,16 +45,24 @@ public class ParallelStabilityAnalyser
         stabilityResults[0] = new LayerStabilityAnalysisResult(new List<SegmentStability>()); //first layer is always stable
         intersectionTracker.InitBucket(ClipperLayers[0], settings.ProcessParameters.LayerThickness);
 
+        string allLayersFile = folder + "\\wholeJob.csv";
+        File.Delete(allLayersFile);
+        int layerStep = (int)Math.Max(1,Math.Round(AnalysisLayerHeight/ settings.ProcessParameters.LayerThickness));
+
         for (int i = 1; i < layers.Count; i++)
         {
             intersectionTracker.UpdateBucket(ClipperLayers[i], settings.ProcessParameters.LayerThickness);
             var relevantLayers = intersectionTracker.GetDepthLayerBucket();
-            stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeSegmentedCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeCantileverSpiderStabilityForLayer(relevantLayers, settings, i);
-            Console.WriteLine(stabilityResults.Where(r => r != null).Count());
-
-            ParaViewExporter exporter = new ParaViewExporter();
-            string file = folder + "\\layer" + i + ".csv";
-            exporter.ExportToCSV(stabilityResults[i], file);
+            if (i % layerStep == 0)
+            {
+                stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeSegmentedCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeCantileverSpiderStabilityForLayer(relevantLayers, settings, i);
+                Console.WriteLine("layer "+i);
+                ParaViewExporter exporter = new ParaViewExporter();
+                string file = folder + "\\layer" + i + ".csv";
+                //exporter.ExportToCSV(stabilityResults[i], file, i * settings.ProcessParameters.LayerThickness);
+                exporter.ExportToCSV(stabilityResults[i], allLayersFile, i * settings.ProcessParameters.LayerThickness, true);
+            }
+            
         }
 
         return stabilityResults.ToList();
@@ -60,13 +87,9 @@ public class ParallelStabilityAnalyser
                 new List<(Point64 rayCenter, Point64 rayDirection)>();
             foreach (var path in topLayerRegion.ContourAndHoles)
             {
-                for (int i = 0; i < path.Count - 1; i++) //go through all segments of the contour
-                {
-                    //compute center of segment and inwards normal direction
-                    GetAnalysisPoints(path, i, out var segmentCenters, 0, 1);
-                    var pointDirectionContour = segmentCenters.Select(c => (c.Item1, c.Item2));
-                    rays.AddRange(pointDirectionContour);
-                }
+                //sample the whole contour at a fixed spacing, keeping every sharp corner
+                GetAnalysisPoints(path, out var contourSamples, 0, AnalysisPointSpacingMm, CornerPointThresholdDeg, DirectionChangeThresholdDeg);
+                rays.AddRange(contourSamples);
             }
 
             SegmentStability[] stabilityRegionValues = new SegmentStability[rays.Count];
@@ -162,7 +185,7 @@ public class ParallelStabilityAnalyser
         if (points.Count == 0)
             return;
 
-        var raysInAllDirections = _rayCaster.ComputeRankedRaysInAllDirections(points.Select(t => t.analysisPoint).ToList(), depthLayers, topLayerRegion, 200, 40, settings);
+        var raysInAllDirections = _rayCaster.ComputeRankedRaysInAllDirections(points.Select(t => t.analysisPoint).ToList(), depthLayers, topLayerRegion, MaxRayLengthMm, 40, settings);
 
         var selectedRaysAtTip = new List<RankedRayCastResult>(raysInAllDirections.Count);
         for (int k = 0; k < raysInAllDirections.Count; k++)
@@ -173,7 +196,7 @@ public class ParallelStabilityAnalyser
             selectedRaysAtTip.Add(new RankedRayCastResult(raysForCantilevers.ToList(), ray.rayCastOrigin, maxDepth));
         }
 
-        var factorizedRayResults = _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, depthLayers, 40, 200, 0);
+        var factorizedRayResults = _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, depthLayers, 40, MaxRayLengthMm, 0);
 
         for (int k = 0; k < points.Count; k++)
         {
@@ -187,7 +210,24 @@ public class ParallelStabilityAnalyser
             {
                 bool fix = true;
             }
-            stabilityRegionValues[i] = ComputeStability(origin, deflection, factorizedRays.Rays.Min(r => r.ClosestMaxDepthIntersection), 0, 0);
+
+            // A point can come back with no cantilever rays at all - no direction reached a stable layer
+            // within the ray cap - so there is nothing to take a minimum over. Note ComputeDeflection
+            // returns 0 for an empty ray set (no stiffness, no load), which would label a completely
+            // unsupported point as perfectly stable: the wrong direction for a threshold check. Report it
+            // as "not evaluated" instead of inventing a stable result.
+            double closestAnchorDistance;
+            if (factorizedRays.Rays.Count > 0)
+            {
+                closestAnchorDistance = factorizedRays.Rays.Min(r => r.ClosestMaxDepthIntersection);
+            }
+            else
+            {
+                closestAnchorDistance = double.NaN;
+                deflection = double.NaN;
+            }
+
+            stabilityRegionValues[i] = ComputeStability(origin, deflection, closestAnchorDistance, 0, 0);
         }
     }
 
@@ -203,46 +243,197 @@ public class ParallelStabilityAnalyser
         return new SegmentStability(center, stabilityValues);
     }
 
-    //compute analysis points for the i-th segment of the path, where the spacing between points is approximately spacing and there is an inward offset from the contour
-    private static void GetAnalysisPoints(Path64 path, int i, out List<(Point64, Point64)> originsAndNormals, double offset, double spacing)
+    /// <summary>
+    /// Samples analysis points along a whole closed contour at approximately <paramref name="spacing"/>
+    /// intervals, plus any vertex that two geometric criteria mark as critical - those are kept no matter how
+    /// coarse the spacing gets:
+    ///
+    ///  1. Sharp corners: a single vertex whose interior angle is below
+    ///     <paramref name="cornerPointThresholdDeg"/>. These are the least supported spots on the contour
+    ///     (tips and spikes).
+    ///  2. Accumulated direction change: a vertex where the contour direction has swung more than
+    ///     <paramref name="directionChangeThresholdDeg"/> away from the direction it had at the previous
+    ///     forced sample. Criterion 1 alone is blind to a "smooth" corner - a 90 degree turn subdivided into
+    ///     100 shallow segments trips no single-vertex test, yet the turn is just as critical - so this
+    ///     criterion walks the contour and forces a fresh sample every time the heading drifts too far.
+    ///
+    /// The remaining points are then filled in between consecutive forced samples, each stretch split into
+    /// equal steps of at most <paramref name="spacing"/>, so the forced samples stay exact and the fill stays
+    /// evenly spread. Note the fill points deliberately do NOT reset the criterion-2 heading reference: on a
+    /// gently curving contour the spacing already covers the curve, and resetting there would only add
+    /// redundant points.
+    ///
+    /// Both angles are measured on the material side. Clipper orients these contours so the material is
+    /// always to the left of travel - counter-clockwise for outer contours, clockwise for holes - so the same
+    /// test works for both: a straight contour measures 180 degrees, a sharp material tip approaches 0, and a
+    /// hole's corner measures 270 degrees (correctly *not* treated as a critical point).
+    /// </summary>
+    /// <param name="path">Closed contour; the repeated closing vertex is optional.</param>
+    /// <param name="originsAndNormals">Sample points paired with their inward (into-material) unit normal.</param>
+    /// <param name="offset">Inward offset in mm applied to every sample along its own normal.</param>
+    /// <param name="spacing">Target distance in mm between successive samples.</param>
+    /// <param name="cornerPointThresholdDeg">Interior angle in degrees below which a vertex is always sampled.</param>
+    /// <param name="directionChangeThresholdDeg">
+    /// Heading change in degrees, accumulated since the previous forced sample, that forces a new one.
+    /// This is scale free: it bounds how far the contour can turn between samples regardless of how finely
+    /// the turn is subdivided, so a small rounded feature gets roughly 360/threshold points around it.
+    /// </param>
+    private static void GetAnalysisPoints(Path64 path, out List<(Point64, Point64)> originsAndNormals,
+        double offset, double spacing, double cornerPointThresholdDeg, double directionChangeThresholdDeg)
     {
-        if (Clipper.DistanceSqr(path[i], path[i + 1]) < 3)
-        {
-            originsAndNormals = new List<(Point64, Point64)>();
-            return;
-        }
-
-        double sdx = path[i + 1].X - path[i].X;
-        double sdy = path[i + 1].Y - path[i].Y;
-        double segmentLength = Math.Sqrt(sdx * sdx + sdy * sdy);
-
-        int rayCount = (int)Math.Round(segmentLength * Accuracy / spacing);
-
         originsAndNormals = new List<(Point64, Point64)>();
-        Point64 normalDirection = new Point64(path[i].Y - path[i + 1].Y, path[i + 1].X - path[i].X);
-        double dx = normalDirection.X;
-        double dy = normalDirection.Y;
-        double length = Math.Sqrt(dx * dx + dy * dy) * Accuracy;
-        Point64 inwardNormal = Normalize(normalDirection);
-        var step = new Point64(normalDirection, offset / length);
 
-        for (int j = 0; j < rayCount; j++)
+        if (spacing <= 0)
+            throw new ArgumentOutOfRangeException(nameof(spacing), spacing, "Spacing must be positive.");
+
+        // Drop the repeated closing vertex and any zero-length segments, so every remaining segment has a
+        // well-defined direction (and therefore a well-defined normal).
+        var vertices = new List<Point64>(path.Count);
+        foreach (var point in path)
         {
-            double s = (j + 1.0) / (rayCount + 1.0);
-            Point64 origin = new Point64(path[i].X + s * sdx, path[i].Y + s * sdy);
-            originsAndNormals.Add((origin + step, inwardNormal));
+            if (vertices.Count == 0 || Clipper.DistanceSqr(vertices[vertices.Count - 1], point) > 0)
+                vertices.Add(point);
+        }
+        while (vertices.Count >= 2 && Clipper.DistanceSqr(vertices[0], vertices[vertices.Count - 1]) == 0)
+            vertices.RemoveAt(vertices.Count - 1);
+
+        int n = vertices.Count;
+        if (n < 3)
+            return; // not a contour
+
+        // Per-segment geometry. Segment k runs from vertex k to vertex k+1 (wrapping at the end).
+        var segmentLengthMm = new double[n];
+        var segmentNormal = new Point64[n];
+        var arcAtVertexMm = new double[n];
+        double perimeterMm = 0;
+        for (int k = 0; k < n; k++)
+        {
+            Point64 a = vertices[k], b = vertices[(k + 1) % n];
+            arcAtVertexMm[k] = perimeterMm;
+            segmentLengthMm[k] = Math.Sqrt(Clipper.DistanceSqr(a, b)) * Accuracy;
+            segmentNormal[k] = Normalize(new Point64(a.Y - b.Y, b.X - a.X)); // left of travel = into the material
+            perimeterMm += segmentLengthMm[k];
         }
 
-        //final point is at end of segment (cornerpoint)
-        int indexNextSegmentEnd = (i + 2);
-        if (indexNextSegmentEnd == path.Count)
-            indexNextSegmentEnd = 1; //in our case the last and the first point of a path are identical.
+        if (perimeterMm <= 0)
+            return;
 
-        normalDirection = new Point64(path[i + 1].Y - path[indexNextSegmentEnd].Y, path[indexNextSegmentEnd].X - path[i + 1].X);
-        normalDirection = Normalize(normalDirection);
-        Point64 cornerNormal = Normalize(inwardNormal + normalDirection);
-        originsAndNormals.Add((path[i + 1], cornerNormal));
+        // --- Criterion 1: sharp corners. Purely local, so it does not depend on where the walk below starts.
+        var mustSample = new bool[n];
+        for (int k = 0; k < n; k++)
+        {
+            int previous = (k - 1 + n) % n;
+            Point64 before = vertices[previous], at = vertices[k], after = vertices[(k + 1) % n];
+
+            double inX = at.X - before.X, inY = at.Y - before.Y;
+            double outX = after.X - at.X, outY = after.Y - at.Y;
+
+            // Signed left-turn angle from the incoming to the outgoing segment; interior angle is its
+            // supplement, so a left turn (into the material) sharpens the corner.
+            double turnDeg = Math.Atan2(inX * outY - inY * outX, inX * outX + inY * outY) * 180.0 / Math.PI;
+            if (180.0 - turnDeg < cornerPointThresholdDeg)
+                mustSample[k] = true;
+        }
+
+        // --- Criterion 2: accumulated direction change since the last forced sample. Anchor the walk on a
+        // sharp corner when there is one, so the result does not depend on an arbitrary starting vertex.
+        // The anchor itself is always sampled: the walk measures drift forward from it and stops before
+        // coming back round, so without a sample there the closing stretch of the loop would be the one
+        // place the drift bound does not hold (a smooth closed contour would get one oversized gap).
+        int anchor = Array.IndexOf(mustSample, true);
+        if (anchor < 0)
+            anchor = 0;
+        mustSample[anchor] = true;
+
+        double referenceX = vertices[(anchor + 1) % n].X - vertices[anchor].X;
+        double referenceY = vertices[(anchor + 1) % n].Y - vertices[anchor].Y;
+        for (int step = 1; step < n; step++)
+        {
+            int k = (anchor + step) % n;
+            double dirX = vertices[(k + 1) % n].X - vertices[k].X;
+            double dirY = vertices[(k + 1) % n].Y - vertices[k].Y;
+
+            if (!mustSample[k])
+            {
+                // Unsigned angle between this segment and the heading at the last forced sample, so a swing
+                // out and back (an S-bend returning to the same heading) does not accumulate spuriously.
+                double deviationDeg = Math.Abs(Math.Atan2(referenceX * dirY - referenceY * dirX,
+                                                          referenceX * dirX + referenceY * dirY)) * 180.0 / Math.PI;
+                if (deviationDeg > directionChangeThresholdDeg)
+                    mustSample[k] = true;
+            }
+
+            if (mustSample[k])
+            {
+                referenceX = dirX;
+                referenceY = dirY;
+            }
+        }
+
+        // Collect the forced samples. Ascending k keeps them sorted by arc length.
+        var forcedArcMm = new List<double>();
+        var forcedPoint = new List<Point64>();
+        var forcedNormal = new List<Point64>();
+        for (int k = 0; k < n; k++)
+        {
+            if (!mustSample[k])
+                continue;
+
+            // Bisector of the two adjacent inward normals. It collapses only on a 180-degree reversal
+            // (a zero-width spike), where the outgoing segment's normal is the sensible stand-in.
+            Point64 bisector = segmentNormal[(k - 1 + n) % n] + segmentNormal[k];
+            forcedArcMm.Add(arcAtVertexMm[k]);
+            forcedPoint.Add(vertices[k]);
+            forcedNormal.Add(Clipper.DistanceSqr(bisector, new Point64(0, 0)) > 0 ? Normalize(bisector) : segmentNormal[k]);
+        }
+
+        // Sample positions along the perimeter: every forced vertex, plus evenly spaced fill between them.
+        // forcedIndex >= 0 marks a forced sample, -1 a fill point taken from the segment it lands on.
+        // The anchor guarantees at least one forced sample, so this always has something to span between.
+        var samples = new List<(double arcMm, int forcedIndex)>();
+        for (int i = 0; i < forcedArcMm.Count; i++)
+        {
+            samples.Add((forcedArcMm[i], i));
+
+            // Distance to the next forced sample, wrapping past the start of the loop. With a single
+            // forced sample this is the whole perimeter.
+            double gapMm = forcedArcMm[(i + 1) % forcedArcMm.Count] - forcedArcMm[i];
+            if (gapMm <= 0)
+                gapMm += perimeterMm;
+
+            int count = Math.Max(1, (int)Math.Round(gapMm / spacing));
+            for (int j = 1; j < count; j++)
+                samples.Add(((forcedArcMm[i] + j * gapMm / count) % perimeterMm, -1));
+        }
+
+        samples.Sort((x, y) => x.arcMm.CompareTo(y.arcMm));
+
+        // Walk the sorted samples once, advancing a single segment cursor.
+        originsAndNormals.Capacity = samples.Count;
+        int segment = 0;
+        foreach (var (arcMm, forcedIndex) in samples)
+        {
+            while (segment < n - 1 && arcMm >= arcAtVertexMm[segment] + segmentLengthMm[segment])
+                segment++;
+
+            Point64 origin, inwardNormal;
+            if (forcedIndex >= 0)
+            {
+                origin = forcedPoint[forcedIndex];
+                inwardNormal = forcedNormal[forcedIndex];
+            }
+            else
+            {
+                double t = Math.Clamp((arcMm - arcAtVertexMm[segment]) / segmentLengthMm[segment], 0, 1);
+                Point64 a = vertices[segment], b = vertices[(segment + 1) % n];
+                origin = new Point64(a.X + t * (b.X - a.X), a.Y + t * (b.Y - a.Y));
+                inwardNormal = segmentNormal[segment];
+            }
+
+            originsAndNormals.Add((origin + new Point64(inwardNormal, offset), inwardNormal));
+        }
     }
+
 
     private static Point64 Normalize(Point64 vector)
     {

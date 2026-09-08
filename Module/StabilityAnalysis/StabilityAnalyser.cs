@@ -37,7 +37,7 @@ namespace StabilityAnalysis
 
                 ParaViewExporter exporter = new ParaViewExporter();
                 string file = folder + "\\layer" + i + ".csv";
-                exporter.ExportToCSV(stabilityResults[i], file);
+                exporter.ExportToCSV(stabilityResults[i], file,0);
             }
 
             return stabilityResults.ToList();
