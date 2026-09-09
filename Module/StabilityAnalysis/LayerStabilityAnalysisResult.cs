@@ -11,13 +11,17 @@ public class LayerStabilityAnalysisResult
 
 public class SegmentStability
 {
-    public SegmentStability(Point2D center, StabilityValues stability)
+    public SegmentStability(Point2D center, StabilityValues stability, int regionIndex, int pointIndex)
     {
         Center = center;
         Stability = stability;
+        RegionIndex = regionIndex;
+        PointIndex = pointIndex;
     }
     public Point2D Center { get; }
     public StabilityValues Stability { get; }
+    public int RegionIndex;
+    public int PointIndex;
 }
 
 public class StabilityValues

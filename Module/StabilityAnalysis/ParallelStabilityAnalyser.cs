@@ -53,14 +53,14 @@ public class ParallelStabilityAnalyser
         {
             intersectionTracker.UpdateBucket(ClipperLayers[i], settings.ProcessParameters.LayerThickness);
             var relevantLayers = intersectionTracker.GetDepthLayerBucket();
-            if (i % layerStep == 0)
+            if (i==2526&&i>2500&&i<2600)//i % layerStep == 0&&
             {
                 stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeSegmentedCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeCantileverSpiderStabilityForLayer(relevantLayers, settings, i);
                 Console.WriteLine("layer "+i);
                 ParaViewExporter exporter = new ParaViewExporter();
                 string file = folder + "\\layer" + i + ".csv";
                 //exporter.ExportToCSV(stabilityResults[i], file, i * settings.ProcessParameters.LayerThickness);
-                exporter.ExportToCSV(stabilityResults[i], allLayersFile, i * settings.ProcessParameters.LayerThickness, true);
+                exporter.ExportToCSV(stabilityResults[i], allLayersFile, i * settings.ProcessParameters.LayerThickness,i, true);
             }
             
         }
@@ -76,34 +76,33 @@ public class ParallelStabilityAnalyser
         // ---- Phase 1 (per region, sequential): contour analysis points + the cheap "already fully stable"
         //      check. This is pointwise and cheap relative to the ray casting below. ----
         var perRegion = new List<(LayerRegion region,
-                                  List<(Point64 rayCenter, Point64 rayDirection)> rays,
+                                  List<(Point64 contourPoint, Point64 inwardNormal)> contourPoints,
                                   SegmentStability[] values,
-                                  List<(Point64 analysisPoint, int rayIndex)> analysisPoints)>(topLayerRegions.Count);
-
+                                  List<(Point64 analysisPoint, int contourPointIndex)> analysisPoints)>(topLayerRegions.Count);
         foreach (LayerRegion topLayerRegion in topLayerRegions)
         {
             //Compute contour points and inner normal at those points
-            List<(Point64 rayCenter, Point64 rayDirection)> rays =
-                new List<(Point64 rayCenter, Point64 rayDirection)>();
+            List<(Point64 contourPoint, Point64 inwardNormal)> contourPoints =
+                new List<(Point64 contourPoint, Point64 inwardNormal)>();
             foreach (var path in topLayerRegion.ContourAndHoles)
             {
                 //sample the whole contour at a fixed spacing, keeping every sharp corner
-                GetAnalysisPoints(path, out var contourSamples, 0, AnalysisPointSpacingMm, CornerPointThresholdDeg, DirectionChangeThresholdDeg);
-                rays.AddRange(contourSamples);
+                SampleContour(path, out var contourSamples, 0, AnalysisPointSpacingMm, CornerPointThresholdDeg, DirectionChangeThresholdDeg);
+                contourPoints.AddRange(contourSamples);
             }
 
-            SegmentStability[] stabilityRegionValues = new SegmentStability[rays.Count];
+            SegmentStability[] stabilityRegionValues = new SegmentStability[contourPoints.Count];
 
-            //preliminary per-ray check: rays that are already fully stable get resolved directly; everything
-            //else is collected (with its original ray index) so the ray casts can be batched across the set.
-            var analysisPoints = new List<(Point64 analysisPoint, int rayIndex)>();
-            for (int i = 0; i < rays.Count; i++)
+            //preliminary per-point check: points that are already fully stable get resolved directly; everything
+            //else is collected (with its original contour point index) so the ray casts can be batched across the set.
+            var analysisPoints = new List<(Point64 analysisPoint, int contourPointIndex)>();
+            for (int i = 0; i < contourPoints.Count; i++)
             {
-                var (origin, inwardNormal) = rays[i];
+                var (origin, inwardNormal) = contourPoints[i];
                 var analysisPoint = _rayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint(origin, inwardNormal, depthLayers, topLayerRegion, 0.3, 0.1, out bool fullyStablePoint, out bool structureTooThin);
                 if (fullyStablePoint)
                 {
-                    stabilityRegionValues[i] = ComputeStability(analysisPoint, 0, 0, 0, 0);
+                    stabilityRegionValues[i] = CreateSegmentStability(analysisPoint, 0, 0, 0, 0,topLayerRegion.Index,i);
                 }
                 else
                 {
@@ -111,7 +110,7 @@ public class ParallelStabilityAnalyser
                 }
             }
 
-            perRegion.Add((topLayerRegion, rays, stabilityRegionValues, analysisPoints));
+            perRegion.Add((topLayerRegion, contourPoints, stabilityRegionValues, analysisPoints));
         }
 
         // ---- Phase 2: the expensive batched ray casting (steps 2-5), for every region of this layer, run as
@@ -128,7 +127,7 @@ public class ParallelStabilityAnalyser
         //
         //      Round-robin partitioning (rather than contiguous slices) spreads spatially-adjacent points -
         //      which tend to share a StableDepth and similar workload - evenly across partitions.
-        var workItems = new List<(int regionIndex, List<(Point64 analysisPoint, int rayIndex)> points)>();
+        var workItems = new List<(int regionIndex, List<(Point64 analysisPoint, int contourPointIndex)> points)>();
         foreach (var (regionIndex, entry) in perRegion.Select((e, ix) => (ix, e)))
         {
             int count = entry.analysisPoints.Count;
@@ -156,11 +155,12 @@ public class ParallelStabilityAnalyser
         // partition being picked up last and leaving every other core idle while it finishes.
         workItems.Sort((a, b) => b.points.Count.CompareTo(a.points.Count));
 
-        Parallel.ForEach(workItems, item =>
+        //Parallel.ForEach(workItems, item =>
+        foreach(var item in workItems)
         {
             var entry = perRegion[item.regionIndex];
-            ProcessAnalysisPoints(item.points, entry.rays, depthLayers, entry.region, settings, analyser, entry.values);
-        });
+            ProcessAnalysisPoints(item.points, entry.contourPoints, depthLayers, entry.region, settings, analyser, entry.values,layerIndex);
+        }//);
 
         // ---- Phase 3: concatenate in region order (matches the original sequential region iteration). ----
         List<SegmentStability> stabilityValues = new List<SegmentStability>();
@@ -177,22 +177,27 @@ public class ParallelStabilityAnalyser
     // Steps 2-5 of ComputeSegmentedSpiderCantileverStabilityForLayer for one group of analysis points:
     // batched local-cantilever ray casts, filtering to the rays reaching each point's own max rank, batched
     // factorization, then deflection + stability per point written back into stabilityRegionValues (safe to
-    // call concurrently for disjoint point groups, since each point's rayIndex is unique within a region).
-    private void ProcessAnalysisPoints(List<(Point64 analysisPoint, int rayIndex)> points, List<(Point64 rayCenter, Point64 rayDirection)> rays,
+    // call concurrently for disjoint point groups, since each point's contourPointIndex is unique within a region).
+    private void ProcessAnalysisPoints(List<(Point64 analysisPoint, int contourPointIndex)> points, List<(Point64 contourPoint, Point64 inwardNormal)> contourPoints,
         List<(double, Paths64)> depthLayers, LayerRegion topLayerRegion, StabilityAnalysisSettings settings, RayCantileverAnalyser analyser,
-        SegmentStability[] stabilityRegionValues)
+        SegmentStability[] stabilityRegionValues, int layerIndex)
     {
         if (points.Count == 0)
             return;
 
-        var raysInAllDirections = _rayCaster.ComputeRankedRaysInAllDirections(points.Select(t => t.analysisPoint).ToList(), depthLayers, topLayerRegion, MaxRayLengthMm, 40, settings);
+        if (layerIndex == 30 && topLayerRegion.Index == 2 )
+        {
+            bool thisOne = true;
+        }
+
+        var raysInAllDirections = _rayCaster.ComputeRankedRaysInAllDirections(points.Select(t => t.analysisPoint).ToList(), depthLayers, topLayerRegion, MaxRayLengthMm, 40);
 
         var selectedRaysAtTip = new List<RankedRayCastResult>(raysInAllDirections.Count);
         for (int k = 0; k < raysInAllDirections.Count; k++)
         {
             RankedRayCastResult ray = raysInAllDirections[k];
             double maxDepth = ray.StableDepth;
-            var raysForCantilevers = ray.Rays.Where(r => r.MaxDepth == maxDepth);
+            var raysForCantilevers = ray.Rays.Where(r => r.MaxDepth == maxDepth);// || r.MaxDepthReachesContour);
             selectedRaysAtTip.Add(new RankedRayCastResult(raysForCantilevers.ToList(), ray.rayCastOrigin, maxDepth));
         }
 
@@ -201,7 +206,11 @@ public class ParallelStabilityAnalyser
         for (int k = 0; k < points.Count; k++)
         {
             var (analysisPoint, i) = points[k];
-            var (origin, _) = rays[i];
+            if (layerIndex == 30 && topLayerRegion.Index == 3 && i == 9)
+            {
+                bool thisOne = true;
+            }
+            var (origin, _) = contourPoints[i];
             var factorizedRays = factorizedRayResults[k];
 
             var contourOffset = Math.Sqrt(Clipper.DistanceSqr(analysisPoint, origin)) * Accuracy;
@@ -226,21 +235,25 @@ public class ParallelStabilityAnalyser
                 closestAnchorDistance = double.NaN;
                 deflection = double.NaN;
             }
+            if (layerIndex == 30 && topLayerRegion.Index == 3 && i == 9)
+            {
+                bool thisOne = true;
+            }
 
-            stabilityRegionValues[i] = ComputeStability(origin, deflection, closestAnchorDistance, 0, 0);
+            stabilityRegionValues[i] = CreateSegmentStability(origin, deflection, closestAnchorDistance, 0, 0, topLayerRegion.Index,i);
         }
     }
 
 
 
 
-    private SegmentStability ComputeStability(Point64 origin, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid)
+    private SegmentStability CreateSegmentStability(Point64 origin, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid, int regionIndex,int pointIndex)
     {
 
         Point2D center = new Point2D() { X = origin.X * Accuracy, Y = origin.Y * Accuracy };
 
         StabilityValues stabilityValues = new StabilityValues(shortestDistanceToMid, distanceToContour, 0, deformation, inwardDistanceToMid, false, false, false);
-        return new SegmentStability(center, stabilityValues);
+        return new SegmentStability(center, stabilityValues,regionIndex,pointIndex);
     }
 
     /// <summary>
@@ -278,7 +291,7 @@ public class ParallelStabilityAnalyser
     /// This is scale free: it bounds how far the contour can turn between samples regardless of how finely
     /// the turn is subdivided, so a small rounded feature gets roughly 360/threshold points around it.
     /// </param>
-    private static void GetAnalysisPoints(Path64 path, out List<(Point64, Point64)> originsAndNormals,
+    private static void SampleContour(Path64 path, out List<(Point64, Point64)> originsAndNormals,
         double offset, double spacing, double cornerPointThresholdDeg, double directionChangeThresholdDeg)
     {
         originsAndNormals = new List<(Point64, Point64)>();

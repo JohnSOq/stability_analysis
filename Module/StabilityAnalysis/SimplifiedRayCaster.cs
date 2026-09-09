@@ -15,7 +15,6 @@ public class SimplifiedRayCaster
     }
 
 
-
     public Point64 CheckRankOfPointAndComputeOfsettedAnalysisPoint(Point64 contourPoint, Point64 inwardNormal,
         List<(double, Paths64)> depthLayers, LayerRegion layerRegion, double contourOffset, double maxUnstableDept, out bool fullyStablePoint,out bool structureTooThin)
     {
@@ -58,49 +57,23 @@ public class SimplifiedRayCaster
     }
 
 
-    public RankedRayCastResult ComputeRankedRaysInAllDirections(Point64 analysisPoint, List<(double, Paths64)> depthLayers, LayerRegion layerRegion,
-         double maxRayLengths, int rayCount, StabilityAnalysisSettings settings)
-    {
-        //compute ray casts for all directions
-        List<MidRayRep> rays = new List<MidRayRep>();
-        double angleStep = Math.PI * 2 / rayCount;
-        for (int i = 0; i < rayCount; i++)
-        {
-            var ray =ComputeRay(analysisPoint,  depthLayers, layerRegion, maxRayLengths, i * angleStep);
-            if(ray!=null)
-                rays.Add(ray);
-        }
-        double maxDepth = rays.Max(c => c.MaxDepth);
-
-        if (rays.Count == 0)
-        {
-            return new RankedRayCastResult(
-                rays, analysisPoint, 1);
-        }
-
-        return new RankedRayCastResult(rays, analysisPoint, maxDepth);
-    }
-
     /// <summary>
-    /// Same as ComputeRankedRaysInAllDirections(Point64, ...), but for a batch of analysis points.
-    /// depthLayers and layerRegion are shared by all points (as in the single-point overload);
+    /// Casts a fan of rays from every analysis point. depthLayers and layerRegion are shared by all points;
     /// only the ray-cast origin varies per entry. The result at index i corresponds to analysisPoints[i].
     ///
-    /// Unlike the single-point overload (which calls ComputeRay per direction, i.e. a fresh Clipper64 and
-    /// Execute() per ray, per mid-layer probed), this overload batches every (point, direction) ray into a
-    /// handful of Clipper64.Execute calls total:
+    /// Every (point, direction) ray is batched into a handful of Clipper64.Execute calls:
     ///  - one Execute for the top-layer-contour intersection, across ALL points and ALL rays at once;
     ///  - one Execute per depth layer for the "find the nearest mid layer" search, across only the rays that
-    ///    are still unresolved at that depth (mirroring ComputeRay's early-exit-at-first-hit behaviour).
+    ///    are still unresolved at that depth, so each ray drops out once it gets its first hit.
     /// Total Execute calls is O(depthLayers.Count), independent of how many points/rays are being cast,
-    /// instead of O(pointCount * rayCount * depthLayers.Count) in the worst case.
+    /// instead of O(pointCount * rayCount * depthLayers.Count) for a ray-at-a-time implementation.
     ///
     /// To recover which output segment belongs to which (point, ray) pair after batching, every ray's
     /// endpoints are tagged with a unique id in Point64.Z (requires the Clipper2Z/USINGZ build), and a
     /// ZCallback propagates that id onto any newly created intersection point.
     /// </summary>
     public List<RankedRayCastResult> ComputeRankedRaysInAllDirections(List<Point64> analysisPoints, List<(double, Paths64)> depthLayers, LayerRegion layerRegion,
-         double maxRayLengths, int rayCount, StabilityAnalysisSettings settings)
+         double maxRayLengths, int rayCount)
     {
         int pointCount = analysisPoints.Count;
         var results = new List<RankedRayCastResult>(pointCount);
@@ -134,8 +107,8 @@ public class SimplifiedRayCaster
             }
         }
 
-        // Mirrors GetConnectedPath: the first output segment whose start coincides with the ray origin;
-        // rays with no such segment keep connectedEnd == origin (distance 0), exactly as before.
+        // The first output segment whose start coincides with the ray origin; rays with no such
+        // segment keep connectedEnd == origin, i.e. distance 0.
         for (int i = 0; i < rayTagCount; i++)
             connectedRayEnd[i] = rayOrigin[i];
         var topResolved = new bool[rayTagCount];
@@ -153,12 +126,10 @@ public class SimplifiedRayCaster
         for (int i = 0; i < rayTagCount; i++)
         {
             firstContourIntersection[i] = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[i], connectedRayEnd[i])) * Clipper2MMSCale;
-            // Note: the single-point ComputeRay also computes GetfarthestPoint(...) ("lastContourIntersection")
-            // here, but that value is never used to build the MidRayRep, so it's intentionally skipped.
         }
 
         // --- Step 2: batched mid-layer search. Process depth layers in order, dropping each ray out of the
-        // active set as soon as it gets its first hit - exactly mirroring ComputeRay's per-ray early exit. ---
+        // active set as soon as it gets its first hit. ---
         var midRayReps = new MidRayRep[rayTagCount];
         var stillActive = new HashSet<long>(Enumerable.Range(1, rayTagCount).Select(i => (long)i));
 
@@ -166,6 +137,7 @@ public class SimplifiedRayCaster
         var midFound = new bool[rayTagCount];
         var midClosestSqr = new double[rayTagCount];
         var midClosestPoint = new Point64[rayTagCount];
+        var midReachesContour = new bool[rayTagCount];
 
         for (int stableIndex = 0; stableIndex < depthLayers.Count && stillActive.Count > 0; stableIndex++)
         {
@@ -176,9 +148,12 @@ public class SimplifiedRayCaster
             {
                 midRays.Add((tag, rayOrigin[tag - 1], connectedRayEnd[tag - 1]));
                 midFound[tag - 1] = false;
+                midReachesContour[tag - 1] = false;
             }
 
-            // Mirrors GetClosestPath: of this ray's output segments, the one whose start is nearest the origin.
+            // Of this ray's output segments, take the one whose start is nearest the origin.
+            // The mid ray is already clipped to end at the top layer exit, so a segment touching that exit
+            // point means the depth region runs out to the contour rather than stopping short of it.
             StreamChunkedIntersections(stableLayer, midRays, ChunkSizeShortRays, (tag, path) =>
             {
                 int ix = (int)(tag - 1);
@@ -188,6 +163,12 @@ public class SimplifiedRayCaster
                     midFound[ix] = true;
                     midClosestSqr[ix] = dSqr;
                     midClosestPoint[ix] = path[0];
+                }
+
+                if (Clipper.DistanceSqr(path[1], connectedRayEnd[ix]) < ConnectedEndpointToleranceSqr ||
+                    Clipper.DistanceSqr(path[0], connectedRayEnd[ix]) < ConnectedEndpointToleranceSqr)
+                {
+                    midReachesContour[ix] = true;
                 }
             });
 
@@ -205,7 +186,7 @@ public class SimplifiedRayCaster
                 double angle = r * angleStep;
 
                 midRayReps[ix] = foundConnectedMid
-                    ? new MidRayRep(angle, firstContourIntersection[ix], depthLayers[stableIndex].Item1, closestMidIntersection)
+                    ? new MidRayRep(angle, firstContourIntersection[ix], depthLayers[stableIndex].Item1, closestMidIntersection, midReachesContour[ix])
                     : new MidRayRep(angle, firstContourIntersection[ix], 0, closestMidIntersection);
 
                 resolvedThisLayer.Add(tag);
@@ -252,417 +233,6 @@ public class SimplifiedRayCaster
     }
 
 
-
-
-
-
-    public bool FindMainStressDirection(Point64 contourPoint, double inwardOrientation, List<Paths64> PaddedLayerBucket, LayerRegion layerRegion,
-         double maxRayLengths, int rayCount,  double contourOffset,int rank, ref Point64 origin ,ref double mainDirection,bool weightByDistance)
-    {
-        //Step 0: Find point inside contour
-
-        mainDirection = inwardOrientation;
-
-        bool pointOutside = true;
-        int reductionCount = 0;
-        Point64 testPoint;
-
-        do
-        {
-            testPoint = contourPoint + RotateNormal(new Point64(contourOffset*MM2ClipperScale, 0), inwardOrientation) ;
-            pointOutside = IsPointOutsideContour(testPoint, layerRegion.ContourAndHoles);
-            if (pointOutside)
-                contourOffset *= 0.66;
-            reductionCount++;
-
-        } while (pointOutside && reductionCount < 5);
-
-        origin = testPoint;
-
-        if (pointOutside)
-            return false;
-
-        //Step 2: compute ray casts for all directions
-        double angleStep = Math.PI * 2 / rayCount;
-        List<(double,double)> directionsWithMidDistance = new List<(double,double)>();
-        for (int i = 0; i < rayCount; i++)
-        {
-            double midDist = GetDistToStableRank(origin, PaddedLayerBucket[PaddedLayerBucket.Count - rank], layerRegion, maxRayLengths, i * angleStep);
-            if(midDist>=0)
-                directionsWithMidDistance.Add((i * angleStep, midDist));
-        }
-
-        //Step 1: check the maximum stable rank across all cantilevers and discarg cantilevers that do not include said rank
-        
-
-        if (directionsWithMidDistance.Count == 0)
-        {
-            return false;
-        }
-        //average direction of the relevant rays
-
-        Point64 averageDirection = new Point64();
-
-        foreach (var directionDist in directionsWithMidDistance)
-        {
-            double scale = weightByDistance ? 1.0 / directionDist.Item2 : 1.0;
-            averageDirection += new Point64(RotateNormal(new Point64(MM2ClipperScale, 0), directionDist.Item1), scale);
-        }
-        
-        mainDirection = AngleFromDirection(averageDirection);
-        return true;
-    }
-
-
-
-
-    public MidRayRep ComputeRay(Point64 origin,  List<(double, Paths64)> depthLayers, LayerRegion layerRegion,
-        double maxRayLengths, double angle)
-    {
-        var rayDirection = RotateNormal(new Point64(MM2ClipperScale,0), angle);
-        var rayVector = new Point64(rayDirection, maxRayLengths);
-        var RayEnd = new Point64(origin.X + rayVector.X, origin.Y + rayVector.Y);
-
-        //Step 3: compute the lenths of the ray inside the top layer
-        Clipper64 clipper = new Clipper64();
-        Paths64 closedSolution = new Paths64();
-        Paths64 rayInsideTopLayer = new Paths64();
-
-        clipper.AddOpenSubject(new Path64(new List<Point64>() { origin, RayEnd }));
-        clipper.AddClip(layerRegion.ContourAndHoles);
-        clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, rayInsideTopLayer);
-        GetConnectedPath(rayInsideTopLayer, origin, out var connectedRayEnd);
-        double firstContourIntersection = Math.Sqrt(Clipper.DistanceSqr(origin, connectedRayEnd)) * Clipper2MMSCale;
-        double lastContourIntersection = GetfarthestPoint(rayInsideTopLayer, origin) * Clipper2MMSCale;
-        
-
-
-        //Step 4: compute intersection with the highest rank layer
-        bool foundAnyMid = false;
-        bool foundConnectedMid = false;
-        int stableIndex = -1;
-        double closestMidIntersection = double.MaxValue;
-
-        while (!foundAnyMid&&stableIndex<depthLayers.Count-1)
-        {
-            stableIndex++;
-            var stableLayer = depthLayers[stableIndex].Item2;
-            clipper = new Clipper64();
-            clipper.AddOpenSubject(new Path64(){origin,connectedRayEnd});
-            clipper.AddClip(stableLayer);
-            Paths64 rayInsideMid = new Paths64();
-            clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, rayInsideMid);
-            foundAnyMid = GetClosestPath(rayInsideMid, origin, out var stablePoint);
-
-
-            if (foundAnyMid)
-            {
-                //Check distance and compare to firstContourIntersection
-                closestMidIntersection = Math.Sqrt(Clipper.DistanceSqr(origin, stablePoint)) * Clipper2MMSCale;
-                foundConnectedMid = closestMidIntersection < firstContourIntersection;                    
-            }
-        }
-        
-        
-
-        MidRayRep raypRep = null;
-        if (foundConnectedMid || foundAnyMid)
-        {
-            if (foundConnectedMid) // Todo: handle case where no mid is reached anywhere...
-            {
-                double reachedDepth = depthLayers[stableIndex].Item1;
-                raypRep = new MidRayRep( angle,
-                    firstContourIntersection,
-                    reachedDepth, closestMidIntersection);
-            }
-            else
-            {
-                
-                //In in this case no higher rank than the origin was reached.
-                raypRep = new MidRayRep(angle,
-                    firstContourIntersection,
-                    0, closestMidIntersection);
-            }
-        }
-
-        return raypRep;
-    }
-
-
-    public double GetDistToStableRank(Point64 origin, Paths64 stableLayer, LayerRegion layerRegion,
-        double maxRayLengths, double angle)
-    {
-        var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), angle);
-        var rayVector = new Point64(rayDirection, maxRayLengths);
-        var RayEnd = new Point64(origin.X + rayVector.X, origin.Y + rayVector.Y);
-
-        //Step 3: compute the lenths of the ray inside the top layer
-        Clipper64 clipper = new Clipper64();
-        Paths64 closedSolution = new Paths64();
-        Paths64 rayInsideTopLayer = new Paths64();
-
-        clipper.AddOpenSubject(new Path64(new List<Point64>() { origin, RayEnd }));
-        clipper.AddClip(layerRegion.ContourAndHoles);
-        clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, rayInsideTopLayer);
-        GetConnectedPath(rayInsideTopLayer, origin, out var connectedRayEnd);
-        //Step 4: compute intersection with the highest rank layer
-        
-        bool foundAnyMid = false;
-        clipper = new Clipper64();
-        clipper.AddOpenSubject(new Path64(new List<Point64>() { origin, connectedRayEnd }));
-        clipper.AddClip(stableLayer);
-        Paths64 rayInsideMid = new Paths64();
-        clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, rayInsideMid);
-        foundAnyMid = GetClosestPath(rayInsideMid, origin, out var stablePoint);
-
-
-        if (foundAnyMid)
-        {
-            return Math.Sqrt(Clipper.DistanceSqr(origin, stablePoint)) * Clipper2MMSCale;
-        }
-        else
-        {
-            return -1;
-        }
-    }
-
-
-
-    public FullRankRayRep ComputeFullRankRay(Point64 origin, List<Paths64> PaddedLayerBucket, LayerRegion layerRegion,
-        double maxRayLengths, double angle)
-    {
-        var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), angle);
-        var rayVector = new Point64(rayDirection, maxRayLengths);
-        var RayEnd = new Point64(origin.X + rayVector.X, origin.Y + rayVector.Y);
-
-        //Step 1: compute the rank of the origin point. We rely on the fact that we are in the last layer.
-        int originRank = 1;
-        while (originRank < PaddedLayerBucket.Count)
-        {
-            int testRank = originRank + 1;
-            var testContour = PaddedLayerBucket[PaddedLayerBucket.Count- testRank]; //with rank 1 we need to check whether we are inside the second last layer
-
-            bool pointOutsideTestRank = IsPointOutsideContour(origin, testContour);
-            if (pointOutsideTestRank)
-            {
-                break;
-            }
-            originRank++;
-        }
-
-        //Step 3: compute the lenths of the ray inside the top layer
-        Clipper64 clipper = new Clipper64();
-        Paths64 closedSolution = new Paths64();
-        Paths64 rayInsideTopLayer = new Paths64();
-
-        clipper.AddOpenSubject(new Path64(new List<Point64>() { origin, RayEnd }));
-        clipper.AddClip(layerRegion.ContourAndHoles);
-        clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, rayInsideTopLayer);
-        GetConnectedPath(rayInsideTopLayer, origin, out var connectedRayEnd);
-        double firstContourIntersection = Math.Sqrt(Clipper.DistanceSqr(origin, connectedRayEnd)) * Clipper2MMSCale;
-        double lastContourIntersection = GetfarthestPoint(rayInsideTopLayer, origin) * Clipper2MMSCale;
-        
-
-        //Step 4: compute intersection with the highest rank layer
-        bool foundAnyMid = false;
-        bool foundConnectedMid = false;
-        int stableIndex = -1;
-        double closestMidIntersection = double.MaxValue;
-        Dictionary<int,double> rank2Distance = new Dictionary<int,double>();
-
-        while (stableIndex < PaddedLayerBucket.Count - originRank)
-        {
-            stableIndex++;
-            var stableLayer = PaddedLayerBucket[stableIndex];
-            clipper = new Clipper64();
-            clipper.AddOpenSubject(rayInsideTopLayer);
-            clipper.AddClip(stableLayer);
-            Paths64 rayInsideMid = new Paths64();
-            clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, rayInsideMid);
-            foundAnyMid = GetClosestPath(rayInsideMid, origin, out var stablePoint);
-            int rank = PaddedLayerBucket.Count - stableIndex;
-
-            if (foundAnyMid)
-            {
-                //Check distance and compare to firstContourIntersection
-                rank2Distance[rank] = Math.Sqrt(Clipper.DistanceSqr(origin, stablePoint)) * Clipper2MMSCale;
-            }
-        }
-
-        for (int i = 1; i <= originRank; i++)
-        {
-            rank2Distance[i] = 0;
-        }
-        return new FullRankRayRep(rank2Distance, angle, firstContourIntersection);
-    }
-
-
-    public SingleLayerRayCastResult ComputSingleLayerRayCastInAllDirections(Point64 origin, Paths64 layerRegion,
-        int rayCount, double maxRayLength)
-    {
-        double angleStep = Math.PI * 2 / rayCount;
-        int ClipperUnitLength = (int)Math.Round(1.0 / Clipper2MMSCale);
-        List<(double, double)> orientation2contourDistance = new List<(double, double)>();
-        for (int i = 0; i < rayCount; i++)
-        {
-            var rayDirection = RotateNormal(new Point64(ClipperUnitLength, 0), i * angleStep);
-            var rayVector = new Point64(rayDirection, maxRayLength);
-            var RayEnd = new Point64(origin.X + rayVector.X, origin.Y + rayVector.Y);
-            Clipper64 clipper = new Clipper64();
-            Paths64 closedSolution = new Paths64();
-            Paths64 rayInsideTopLayer = new Paths64();
-
-            clipper.AddOpenSubject(new Path64(new List<Point64>() { origin, RayEnd }));
-            clipper.AddClip(layerRegion);
-            clipper.Execute(ClipType.Intersection, FillRule.NonZero, closedSolution, rayInsideTopLayer);
-            GetConnectedPath(rayInsideTopLayer, origin, out var connectedRayEnd);
-            double firstContourIntersection = Math.Sqrt(Clipper.DistanceSqr(origin, connectedRayEnd)) * Clipper2MMSCale;
-            orientation2contourDistance.Add((i * angleStep, firstContourIntersection));
-        }
-
-        return new SingleLayerRayCastResult(orientation2contourDistance);
-
-    }
-
-    public SingleLayerRayCastResult ComputSingleLayerRayCastInAllDirections(Point64 origin, LayerRegion layerRegion,
-        int rayCount, double maxRayLength)
-    {
-        return ComputSingleLayerRayCastInAllDirections(origin, layerRegion.ContourAndHoles, rayCount, maxRayLength);
-    }
-
-
-    public SegmentedRayRep ComputeSegmentedRayRep(Point64 origin, int downFaceDivisions,List<Paths64> layers, LayerRegion layerRegion, int rayCount, double maxRayLength, double inwardDirection, double offset)
-    {
-
-
-        //Step 1: compute the main direction of the local cantilever. it should be something like the average direction in which mid intersection can be found...
-        bool foundGoodDirection = false;
-        int directionRank = layers.Count;
-        double mainDirection = inwardDirection;
-        var analysisPoint = origin;
-        while (!foundGoodDirection&&directionRank>1)
-        {
-            foundGoodDirection = FindMainStressDirection(origin, inwardDirection, layers, layerRegion, maxRayLength, rayCount,
-                offset,directionRank, ref analysisPoint, ref mainDirection,false);
-            directionRank--;
-        }
-
-
-
-
-        //Step 2: compute the full rank ray in the main direction
-        Point2D originmm = new Point2D(analysisPoint.X * Clipper2MMSCale, analysisPoint.Y * Clipper2MMSCale);
-        FullRankRayRep fullRankMainRay =
-            ComputeFullRankRay(analysisPoint, layers, layerRegion, maxRayLength, mainDirection);
-        int maxReachedRank = fullRankMainRay.RankToDistance.Keys.Max();
-        double distanceToMaxRank = fullRankMainRay.RankToDistance[maxReachedRank];
-
-        if (fullRankMainRay.OriginRank > 3)
-        {
-            return new SegmentedRayRep(originmm, 0,fullRankMainRay.ClosestContourIntersection,new List<RaySegment>(),maxReachedRank, mainDirection);
-        }
-
-
-
-        //segments should always be at the tip, et the anchor point and a variable number in beteen
-        List<RaySegment> segments = new List<RaySegment>();
-        var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), mainDirection);
-        for (int i = 0; i < downFaceDivisions + 2; i++)
-        {
-            double distanceFromTip =  i * distanceToMaxRank / (downFaceDivisions + 1.0);
-            Point64 analysisOrigin = analysisPoint+ new Point64(rayDirection, distanceFromTip);
-            var analysis = ComputSingleLayerRayCastInAllDirections(analysisOrigin, layerRegion, rayCount, maxRayLength);
-
-            double s = distanceFromTip / (distanceToMaxRank );
-            double approximateRank = s*maxReachedRank+(1.0-s)*fullRankMainRay.OriginRank;
-
-            segments.Insert(0, new RaySegment(distanceFromTip, approximateRank, analysis)); //the final ordering should be from anchor to tip
-
-        }
-
-        
-        return new SegmentedRayRep(originmm, distanceToMaxRank, fullRankMainRay.ClosestContourIntersection, segments,maxReachedRank, mainDirection);
-
-    }
-
-
-    // compute the rotation angle from direction (1,0) of a given direction vector
-    private double AngleFromDirection(Point64 direction)
-    {
-        return Math.Atan2(direction.Y, direction.X); 
-    }
-
-
-
-    private double GetfarthestPoint(Paths64 pathes, Point64 origin)
-    {
-        double maxDistance = 0;
-        foreach (var path in pathes)
-        {
-            double distance = Math.Sqrt(Math.Max(Clipper.DistanceSqr(path[0], origin), Clipper.DistanceSqr(path[1], origin)));
-            if (distance > maxDistance)
-            {
-                maxDistance = distance;
-            }
-        }
-        return maxDistance;
-    }
-
-    bool GetConnectedPath(Paths64 pathes, Point64 origin, out Point64 endPoint)
-    {
-        double equalityThresholdSquared = 2;
-
-        if (!pathes.Any()) //no solution, therfore distance =0
-        {
-            endPoint = origin;
-            return false;
-        }
-        else
-        {//find the path which is connected to origin.
-            foreach (var path in pathes)
-            {
-                double distance = Clipper.DistanceSqr(path[0], origin);
-                if (distance < equalityThresholdSquared)
-                {
-                    endPoint = path[1];
-                    return true;
-                }
-            }
-
-            endPoint = origin;
-            return false;
-        }
-    }
-
-    bool GetClosestPath(Paths64 paths, Point64 origin, out Point64 startPoint)
-    {
-        startPoint = new Point64();
-        if (!paths.Any())
-        {
-            return false;
-        } else if (paths.Count == 1)
-        {
-            startPoint = paths[0][0];
-            return true;
-        }
-        else
-        {
-            double minDistance = double.MaxValue;
-
-                foreach (var path in paths)
-                {
-                    double distance = Clipper.DistanceSqr(path[0], origin);
-                    if (distance < minDistance)
-                    {
-                        minDistance = distance;
-                        startPoint = path[0];
-                    }
-                }
-
-                return true;
-        }
-    }
-
     private Point64 RotateNormal(Point64 originalDirection, double angleRad)
     {
         double cosa = Math.Cos(angleRad);
@@ -694,31 +264,6 @@ public class SimplifiedRayCaster
         return (insideCount % 2) == 0;
     }
 
-
-
-    public FactorizedRankedRayCastResult FactorizeRankedRayCastResut(RankedRayCastResult originalResult,
-        LayerRegion layerRegion, Paths64 maxRankContour, int rayCount, double maxRayLength, double contourOffset)
-    {
-        List<FactorizedMidRayRep> factorizedRays = new List<FactorizedMidRayRep>();
-
-        foreach (var originalResultRay in originalResult.Rays)
-        {
-            var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), originalResultRay.Orientation);
-            //center of down facing point
-            //var centerDistanceFromOrigin =Math.Max(0, 0.5 * originalResultRay.ClosestMaxRankIntersection - contourOffset);
-            //var centerPoint = originalResult.rayCastOrigin+new Point64(rayDirection, centerDistanceFromOrigin);
-            var centerResult = ComputSingleLayerRayCastInAllDirections(originalResult.rayCastOrigin, layerRegion, rayCount, maxRayLength);
-            double centerFactor = factorizeShrinkage(originalResultRay.Orientation, centerResult);
-
-            //mid intersection
-            var midIntersectionPoint = originalResult.rayCastOrigin + new Point64(rayDirection, originalResultRay.ClosestMaxDepthIntersection+0.05);
-            var midIntersectionResult = ComputSingleLayerRayCastInAllDirections(midIntersectionPoint, maxRankContour, rayCount, maxRayLength);
-            double midIntersectionfactor = factorizeShrinkage(originalResultRay.Orientation, midIntersectionResult);
-
-            factorizedRays.Add(new FactorizedMidRayRep(originalResultRay,midIntersectionfactor,centerFactor));
-        }
-        return new FactorizedRankedRayCastResult(factorizedRays, originalResult.rayCastOrigin, originalResult.StableDepth);
-    }
 
     /// <summary>
     /// Same as FactorizeRankedRayCastResut(RankedRayCastResult, ...), but for a batch of ranked results.
@@ -855,8 +400,7 @@ public class SimplifiedRayCaster
     // to individual rays. Computes the same quantity ComputSingleLayerRayCastInAllDirections does per
     // direction, just batched across every (origin, direction) pair instead of one Execute per pair.
     // Returns first-contour-intersection distance in mm per ray, indexed by (tag - 1). Callers use contiguous
-    // tags 1..rays.Count. Rays with no segment starting at their origin keep distance 0, matching
-    // GetConnectedPath's "endPoint = origin" fallback.
+    // tags 1..rays.Count. Rays with no segment starting at their origin keep distance 0.
     private double[] BatchFirstContourIntersections(Paths64 clipContour, List<(long tag, Point64 origin, Point64 rayEnd)> rays)
     {
         var distances = new double[rays.Count];
@@ -883,7 +427,6 @@ public class SimplifiedRayCaster
     }
 
     // Squared distance (in clipper units) within which an output segment's start counts as "at the ray origin".
-    // Matches the threshold GetConnectedPath uses.
     private const double ConnectedEndpointToleranceSqr = 2;
 
     // Clipper2Z's Execute() scales badly (worse than quadratically, measured) with the number of separate
