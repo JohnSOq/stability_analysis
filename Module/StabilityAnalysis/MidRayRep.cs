@@ -19,6 +19,14 @@ public class MidRayRep
     /// </summary>
     public bool MaxDepthReachesContour;
 
+    /// <summary>
+    /// True when a continuous run of material connects this ray to the deepest anchor found at its analysis
+    /// point, established by walking down the un-intersected slices (see
+    /// SimplifiedRayCaster.ResolveAnchoringByDescent). Lets a ray on a tilted wall count as anchored even
+    /// though it never reached the deepest depth itself, while still rejecting a floating shelf.
+    /// </summary>
+    public bool AnchoredToGlobalMaxDepth;
+
     public MidRayRep( double orientation, double closestContourIntersection, double maxDepth, double closestMaxDepthIntersection, bool maxDepthReachesContour = false)
     {
         Orientation = orientation;

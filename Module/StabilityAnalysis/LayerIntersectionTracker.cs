@@ -10,16 +10,22 @@ public class LayerIntersectionTracker
     public double MaxDepth;
     private List<(double, double)> Depth2Resolution; //item 1: upper limit of the range where layers difference should be less than item2.
 
-
+    // The bucket entries are all intersected with the current top layer, so none of them can describe
+    // material that lies beyond the current contour. These are the same layers before any intersection,
+    // which is the only thing that can tell whether the part continues outwards further down.
+    private List<double> sliceDepths;
+    private List<Paths64> rawSlices;
 
     public LayerIntersectionTracker(double maxDepth,List<(double,double)> depth2Resolution)
     {
         MaxDepth = maxDepth;
         LayerBucket = new List<Paths64>();
         bucketDepths = new List<double>();
+        rawSlices = new List<Paths64>();
+        sliceDepths = new List<double>();
         Depth2Resolution = depth2Resolution;
     }
-    
+
     public List<(double,Paths64)> GetDepthLayerBucket()
     {
         List<(double, Paths64)> output = new List<(double,Paths64)>();
@@ -31,6 +37,18 @@ public class LayerIntersectionTracker
         return output;
     }
 
+    /// <summary>
+    /// The tracked layers as they were sliced, without any intersection, ordered deepest first (the last
+    /// entry is the current layer at depth 0) to match GetDepthLayerBucket.
+    /// </summary>
+    public List<(double depth, Paths64 slice)> GetRawSlices()
+    {
+        var output = new List<(double, Paths64)>(rawSlices.Count);
+        for (int i = 0; i < rawSlices.Count; i++)
+            output.Add((sliceDepths[i], rawSlices[i]));
+        return output;
+    }
+
     public void InitBucket(Paths64 initialLayer, double layerHeight)
     {
         int layers = (int)Math.Ceiling(MaxDepth/ layerHeight)+1;
@@ -38,6 +56,8 @@ public class LayerIntersectionTracker
         {
             LayerBucket.Insert(0, initialLayer);
             bucketDepths.Insert(0, i * layerHeight);
+            rawSlices.Insert(0, initialLayer);
+            sliceDepths.Insert(0, i * layerHeight);
         }
         RemoveCoarsenedLayers();
 
@@ -81,10 +101,21 @@ public class LayerIntersectionTracker
         {
             bucketDepths[i] += layerHeight;
         }
-        //Step 4: add the new layer to the bucket  
+        //Step 4: add the new layer to the bucket
         LayerBucket.Add(newLayer);
         bucketDepths.Add(0);
 
+        //Step 4b: same ageing for the un-intersected slices. No coarsening here: the connectivity walk
+        //steps down one layer at a time, so it needs every slice it can get.
+        if (sliceDepths.Count > 0 && sliceDepths[0] + layerHeight > MaxDepth)
+        {
+            rawSlices.RemoveAt(0);
+            sliceDepths.RemoveAt(0);
+        }
+        for (int i = 0; i < sliceDepths.Count; i++)
+            sliceDepths[i] += layerHeight;
+        rawSlices.Add(newLayer);
+        sliceDepths.Add(0);
 
         //Step 5: coarsen layer resolution
 

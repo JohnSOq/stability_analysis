@@ -33,6 +33,11 @@ public class ParallelStabilityAnalyser
     // a deliberate modelling change, not for speed.
     private const double MaxRayLengthMm = 50.0;
 
+    // Depth spacing of the slices probed when checking whether a ray connects downwards to its anchor.
+    // Finer costs more Clipper passes; coarser risks breaking the contact chain on a steeply tilted thin
+    // wall, where the wall shifts sideways by more than its own thickness between probed slices.
+    private const double ConnectivityLayerDistanceMm = 0.2;
+
     SimplifiedRayCaster _rayCaster = new SimplifiedRayCaster(Accuracy);
     public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings, string folder)
     {
@@ -53,9 +58,10 @@ public class ParallelStabilityAnalyser
         {
             intersectionTracker.UpdateBucket(ClipperLayers[i], settings.ProcessParameters.LayerThickness);
             var relevantLayers = intersectionTracker.GetDepthLayerBucket();
-            if (i==2526&&i>2500&&i<2600)//i % layerStep == 0&&
+            var rawSlices = intersectionTracker.GetRawSlices();
+            if (i==30)//i % layerStep == 0&&
             {
-                stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeSegmentedCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeCantileverSpiderStabilityForLayer(relevantLayers, settings, i);
+                stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(relevantLayers, rawSlices, settings, i);//ComputeSegmentedCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeCantileverSpiderStabilityForLayer(relevantLayers, settings, i);
                 Console.WriteLine("layer "+i);
                 ParaViewExporter exporter = new ParaViewExporter();
                 string file = folder + "\\layer" + i + ".csv";
@@ -67,7 +73,7 @@ public class ParallelStabilityAnalyser
 
         return stabilityResults.ToList();
     }
-    private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double, Paths64)> depthLayers, StabilityAnalysisSettings settings, int layerIndex)
+    private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double, Paths64)> depthLayers, List<(double depth, Paths64 slice)> rawSlices, StabilityAnalysisSettings settings, int layerIndex)
     {
 
         var topLayerRegions = LayerRegion.CreateConnectionRegions(depthLayers.Last().Item2);
@@ -159,7 +165,7 @@ public class ParallelStabilityAnalyser
         foreach(var item in workItems)
         {
             var entry = perRegion[item.regionIndex];
-            ProcessAnalysisPoints(item.points, entry.contourPoints, depthLayers, entry.region, settings, analyser, entry.values,layerIndex);
+            ProcessAnalysisPoints(item.points, entry.contourPoints, depthLayers, rawSlices, entry.region, settings, analyser, entry.values,layerIndex);
         }//);
 
         // ---- Phase 3: concatenate in region order (matches the original sequential region iteration). ----
@@ -179,25 +185,25 @@ public class ParallelStabilityAnalyser
     // factorization, then deflection + stability per point written back into stabilityRegionValues (safe to
     // call concurrently for disjoint point groups, since each point's contourPointIndex is unique within a region).
     private void ProcessAnalysisPoints(List<(Point64 analysisPoint, int contourPointIndex)> points, List<(Point64 contourPoint, Point64 inwardNormal)> contourPoints,
-        List<(double, Paths64)> depthLayers, LayerRegion topLayerRegion, StabilityAnalysisSettings settings, RayCantileverAnalyser analyser,
+        List<(double, Paths64)> depthLayers, List<(double depth, Paths64 slice)> rawSlices, LayerRegion topLayerRegion, StabilityAnalysisSettings settings, RayCantileverAnalyser analyser,
         SegmentStability[] stabilityRegionValues, int layerIndex)
     {
         if (points.Count == 0)
             return;
 
-        if (layerIndex == 30 && topLayerRegion.Index == 2 )
+        if (layerIndex == 30 && topLayerRegion.Index == 3 )
         {
             bool thisOne = true;
         }
 
-        var raysInAllDirections = _rayCaster.ComputeRankedRaysInAllDirections(points.Select(t => t.analysisPoint).ToList(), depthLayers, topLayerRegion, MaxRayLengthMm, 40);
+        var raysInAllDirections = _rayCaster.ComputeRankedRaysInAllDirections(points.Select(t => t.analysisPoint).ToList(), depthLayers, topLayerRegion, MaxRayLengthMm, 40, rawSlices, ConnectivityLayerDistanceMm);
 
         var selectedRaysAtTip = new List<RankedRayCastResult>(raysInAllDirections.Count);
         for (int k = 0; k < raysInAllDirections.Count; k++)
         {
             RankedRayCastResult ray = raysInAllDirections[k];
             double maxDepth = ray.StableDepth;
-            var raysForCantilevers = ray.Rays.Where(r => r.MaxDepth == maxDepth);// || r.MaxDepthReachesContour);
+            var raysForCantilevers = ray.Rays.Where(r => r.MaxDepth == maxDepth || r.AnchoredToGlobalMaxDepth);
             selectedRaysAtTip.Add(new RankedRayCastResult(raysForCantilevers.ToList(), ray.rayCastOrigin, maxDepth));
         }
 

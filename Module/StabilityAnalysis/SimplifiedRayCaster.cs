@@ -73,7 +73,7 @@ public class SimplifiedRayCaster
     /// ZCallback propagates that id onto any newly created intersection point.
     /// </summary>
     public List<RankedRayCastResult> ComputeRankedRaysInAllDirections(List<Point64> analysisPoints, List<(double, Paths64)> depthLayers, LayerRegion layerRegion,
-         double maxRayLengths, int rayCount)
+         double maxRayLengths, int rayCount, List<(double depth, Paths64 slice)> rawSlices = null, double connectivityLayerDistanceMm = 0)
     {
         int pointCount = analysisPoints.Count;
         var results = new List<RankedRayCastResult>(pointCount);
@@ -132,6 +132,7 @@ public class SimplifiedRayCaster
         // active set as soon as it gets its first hit. ---
         var midRayReps = new MidRayRep[rayTagCount];
         var stillActive = new HashSet<long>(Enumerable.Range(1, rayTagCount).Select(i => (long)i));
+        double reachesContourToleranceSqr = Math.Pow(DepthRegionReachesContourToleranceMm / Clipper2MMSCale, 2);
 
         // Reused across depth-layer iterations; only the still-active entries are reset each time.
         var midFound = new bool[rayTagCount];
@@ -165,8 +166,8 @@ public class SimplifiedRayCaster
                     midClosestPoint[ix] = path[0];
                 }
 
-                if (Clipper.DistanceSqr(path[1], connectedRayEnd[ix]) < ConnectedEndpointToleranceSqr ||
-                    Clipper.DistanceSqr(path[0], connectedRayEnd[ix]) < ConnectedEndpointToleranceSqr)
+                if (Clipper.DistanceSqr(path[1], connectedRayEnd[ix]) < reachesContourToleranceSqr ||
+                    Clipper.DistanceSqr(path[0], connectedRayEnd[ix]) < reachesContourToleranceSqr)
                 {
                     midReachesContour[ix] = true;
                 }
@@ -197,6 +198,7 @@ public class SimplifiedRayCaster
         }
 
         // --- Step 3: assemble one RankedRayCastResult per analysis point ---
+        var pointMaxDepth = new double[pointCount];
         for (int p = 0; p < pointCount; p++)
         {
             var rays = new List<MidRayRep>();
@@ -209,16 +211,186 @@ public class SimplifiedRayCaster
 
             if (rays.Count == 0)
             {
+                pointMaxDepth[p] = 1;
                 results.Add(new RankedRayCastResult(rays, analysisPoints[p], 1));
             }
             else
             {
                 double maxDepth = rays.Max(c => c.MaxDepth);
+                pointMaxDepth[p] = maxDepth;
                 results.Add(new RankedRayCastResult(rays, analysisPoints[p], maxDepth));
             }
         }
 
+        // --- Step 4: for rays that stopped short of their point's deepest anchor, decide whether they are
+        // nonetheless anchored, by walking down the slice stack. ---
+        ResolveAnchoringByDescent(midRayReps, rayOrigin, pointMaxDepth, rawSlices, rayCount, maxRayLengths, angleStep, connectivityLayerDistanceMm);
+
         return results;
+    }
+
+    /// <summary>
+    /// A ray that only reached a shallow depth can still be properly anchored: on a tilted wall the material
+    /// continues downwards and outwards, just not within the current contour. The depth bucket cannot show
+    /// this because every entry is intersected with the current layer, so this works on the un-intersected
+    /// slices instead.
+    ///
+    /// Starting from the stretch of the ray that lies inside the slice at the depth the ray reached, step one
+    /// layer deeper at a time and extend that stretch only through segments that actually overlap it. If the
+    /// stretch ever extends as far as where the ray enters the slice at the point's deepest anchor, there is
+    /// a continuous run of material from the ray out to that anchor and the ray counts as anchored. If the
+    /// overlap breaks first, the material ends - a floating shelf - and it does not.
+    ///
+    /// Only rays that reached the contour at a depth below their point's maximum are candidates, which on
+    /// real geometry is a small percentage, so the walk is cheap despite being iterative.
+    /// </summary>
+    private void ResolveAnchoringByDescent(MidRayRep[] midRayReps, Point64[] rayOrigin, double[] pointMaxDepth,
+        List<(double depth, Paths64 slice)> rawSlices, int rayCount, double maxRayLengths, double angleStep,
+        double connectivityLayerDistanceMm)
+    {
+        if (rawSlices == null || rawSlices.Count == 0)
+            return;
+
+        var candidates = new List<int>();
+        for (int ix = 0; ix < midRayReps.Length; ix++)
+        {
+            var rep = midRayReps[ix];
+            if (rep == null || !rep.MaxDepthReachesContour)
+                continue;
+            if (rep.MaxDepth <= 0 || rep.MaxDepth >= pointMaxDepth[ix / rayCount])
+                continue; // no depth reached, or already at the point's deepest anchor
+            candidates.Add(ix);
+        }
+        if (candidates.Count == 0)
+            return;
+
+        // Full-length rays: the anchoring material is outside the current contour, so the rays truncated at
+        // the contour exit in step 1 would never reach it.
+        Point64 FullRayEnd(int ix)
+        {
+            var direction = RotateNormal(new Point64(MM2ClipperScale, 0), (ix % rayCount) * angleStep);
+            var vector = new Point64(direction, maxRayLengths);
+            return new Point64(rayOrigin[ix].X + vector.X, rayOrigin[ix].Y + vector.Y);
+        }
+
+        // Where each candidate must get to: entry into the slice at its own point's deepest anchor.
+        var targetDistance = new double[midRayReps.Length];
+        foreach (var group in candidates.ToLookup(ix => pointMaxDepth[ix / rayCount]))
+        {
+            var targetSlice = SliceNearestDepth(rawSlices, group.Key);
+            var rays = group.Select(ix => ((long)ix + 1, rayOrigin[ix], FullRayEnd(ix))).ToList();
+            foreach (var ix in group)
+                targetDistance[ix] = double.PositiveInfinity;
+
+            StreamChunkedIntersections(targetSlice, rays, ChunkSizeLongRays, (tag, path) =>
+            {
+                int ix = (int)(tag - 1);
+                double entry = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[0])) * Clipper2MMSCale;
+                if (entry < targetDistance[ix])
+                    targetDistance[ix] = entry;
+            });
+        }
+
+        // Reach along each ray, seeded from the slice at the depth the ray itself reached.
+        var reach = new double[midRayReps.Length];
+        var walking = new HashSet<int>();
+        foreach (var group in candidates.ToLookup(ix => midRayReps[ix].MaxDepth))
+        {
+            var startSlice = SliceNearestDepth(rawSlices, group.Key);
+            var rays = group.Select(ix => ((long)ix + 1, rayOrigin[ix], FullRayEnd(ix))).ToList();
+
+            StreamChunkedIntersections(startSlice, rays, ChunkSizeLongRays, (tag, path) =>
+            {
+                int ix = (int)(tag - 1);
+                double entry = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[0])) * Clipper2MMSCale;
+                double exit = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[1])) * Clipper2MMSCale;
+                // the stretch the ray is actually on: the first segment at or beyond where it entered
+                if (entry <= midRayReps[ix].ClosestMaxDepthIntersection + SliceContactToleranceMm && exit > reach[ix])
+                    reach[ix] = exit;
+            });
+
+            foreach (var ix in group)
+            {
+                if (reach[ix] >= targetDistance[ix])
+                    midRayReps[ix].AnchoredToGlobalMaxDepth = true;
+                else if (reach[ix] > 0)
+                    walking.Add(ix);
+            }
+        }
+
+        // Step downwards, extending reach only through overlapping material. The step need not be every
+        // layer: connectivityLayerDistanceMm sets how far apart the probed slices are. Coarser is cheaper but
+        // can break the contact chain on a steeply tilted thin wall, where consecutive probed slices have
+        // shifted sideways further than the wall is thick. The deepest slice is always probed so the target
+        // depth is reachable.
+        foreach (int s in SliceVisitOrder(rawSlices, connectivityLayerDistanceMm))
+        {
+            if (walking.Count == 0)
+                break;
+            var (depth, slice) = rawSlices[s];
+            var stillWalking = walking.Where(ix => depth > midRayReps[ix].MaxDepth && depth <= pointMaxDepth[ix / rayCount]).ToList();
+            if (stillWalking.Count == 0)
+                continue;
+
+            var extended = new double[midRayReps.Length];
+            var rays = stillWalking.Select(ix => ((long)ix + 1, rayOrigin[ix], FullRayEnd(ix))).ToList();
+
+            StreamChunkedIntersections(slice, rays, ChunkSizeLongRays, (tag, path) =>
+            {
+                int ix = (int)(tag - 1);
+                double entry = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[0])) * Clipper2MMSCale;
+                double exit = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[1])) * Clipper2MMSCale;
+                if (entry <= reach[ix] + SliceContactToleranceMm && exit > extended[ix])
+                    extended[ix] = exit; // touches what we can already reach, so it extends it
+            });
+
+            foreach (var ix in stillWalking)
+            {
+                if (extended[ix] <= reach[ix])
+                {
+                    walking.Remove(ix); // material ended before connecting - floating shelf
+                    continue;
+                }
+                reach[ix] = extended[ix];
+                if (reach[ix] >= targetDistance[ix])
+                {
+                    midRayReps[ix].AnchoredToGlobalMaxDepth = true;
+                    walking.Remove(ix);
+                }
+            }
+        }
+    }
+
+    // Indices of the slices to probe, shallowest first, spaced at least the given distance apart. The
+    // deepest slice is always included. A non-positive distance probes every slice.
+    private static IEnumerable<int> SliceVisitOrder(List<(double depth, Paths64 slice)> rawSlices, double minSpacingMm)
+    {
+        double lastDepth = double.NegativeInfinity;
+        for (int s = rawSlices.Count - 1; s >= 0; s--)
+        {
+            if (s == 0 || minSpacingMm <= 0 || rawSlices[s].depth - lastDepth >= minSpacingMm - 1e-9)
+            {
+                lastDepth = rawSlices[s].depth;
+                yield return s;
+            }
+        }
+    }
+
+    // Slices are ordered deepest first; pick the one closest to the requested depth.
+    private static Paths64 SliceNearestDepth(List<(double depth, Paths64 slice)> rawSlices, double depth)
+    {
+        int best = 0;
+        double bestDelta = Math.Abs(rawSlices[0].depth - depth);
+        for (int i = 1; i < rawSlices.Count; i++)
+        {
+            double delta = Math.Abs(rawSlices[i].depth - depth);
+            if (delta < bestDelta)
+            {
+                bestDelta = delta;
+                best = i;
+            }
+        }
+        return rawSlices[best].slice;
     }
 
     // Propagates the ray-tag id (stored in Z on the open-subject endpoints) onto any new intersection point.
@@ -426,8 +598,20 @@ public class SimplifiedRayCaster
         return distances;
     }
 
+    // How close two stretches along a ray have to be to count as touching, in mm. Slice boundaries at
+    // consecutive depths meet exactly only in exact arithmetic, so contact needs a little slack.
+    private const double SliceContactToleranceMm = 0.01;
+
     // Squared distance (in clipper units) within which an output segment's start counts as "at the ray origin".
     private const double ConnectedEndpointToleranceSqr = 2;
+
+    // How close the reached-depth region has to get to the top layer contour to count as running out to it.
+    // Deliberately NOT ConnectedEndpointToleranceSqr: that one matches a segment start against the ray
+    // origin, an exact coincidence, whereas this compares two independently computed polygon boundaries.
+    // On a tilted wall the depth region recedes slightly with depth, so the two run together but miss by
+    // microns - measured over a layer, gaps cluster below ~5um or above ~100um with almost nothing in
+    // between, and this sits in that empty band.
+    private const double DepthRegionReachesContourToleranceMm = 0.01;
 
     // Clipper2Z's Execute() scales badly (worse than quadratically, measured) with the number of separate
     // open-subject paths intersected against a single clip region in one call - e.g. ~2us/ray at 100 rays per
