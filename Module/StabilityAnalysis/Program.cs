@@ -13,8 +13,8 @@ CliFile cliFile = CliImporter.Import(args[0]);
 ParallelStabilityAnalyser analyser = new ParallelStabilityAnalyser();
 ProcessParameters process = new ProcessParameters
 {
-    LayerThickness = 0.06,
-    MeltPoolDepth = 0.3,
+    PowderMeltPoolDepth = 0.3,
+    SolidMeltPoolDepths = 0.1,
     totalShrinkage = 0.013
 };
 StabilityAnalysisSettings settings = new StabilityAnalysisSettings(15,2,process,true);

@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Linq;
 
 namespace StabilityAnalysis;
 
@@ -33,6 +34,17 @@ public class RayCantileverAnalyser
 
         double det = k00 * c00 + k01 * c01 + k02 * c02;
 
+        // A non-finite determinant means the assembled system was already poisoned - typically an infinite
+        // stiffness from a zero-length cantilever. Note Math.Abs(det) < eps does NOT catch this: every
+        // comparison against NaN is false, so a NaN determinant would slip through and silently yield a NaN
+        // deflection. Report it rather than absorb it: the caller treats NaN as "not evaluated", and the
+        // warning makes the underlying geometry problem findable instead of quietly degrading results.
+        if (!double.IsFinite(det))
+        {
+            ReportNonFiniteSystem(K, F, det);
+            return double.NaN;
+        }
+
         const double eps = 1e-14;
         if (Math.Abs(det) < eps)
         {
@@ -48,12 +60,37 @@ public class RayCantileverAnalyser
     }
 
 
+    // Warnings are capped so a systematic problem cannot bury the console; the count keeps the scale visible.
+    private static int _nonFiniteSystemCount;
+    private const int MaxNonFiniteWarnings = 20;
+
+    private static void ReportNonFiniteSystem(double[] K, double[] F, double det)
+    {
+        int n = System.Threading.Interlocked.Increment(ref _nonFiniteSystemCount);
+        if (n > MaxNonFiniteWarnings)
+            return;
+        Console.WriteLine($"WARNING: non-finite stiffness system (#{n}), det={det}. " +
+                          $"K=[{string.Join(", ", K.Select(x => x.ToString("G6")))}] " +
+                          $"F=[{string.Join(", ", F.Select(x => x.ToString("G6")))}]. Deflection reported as NaN.");
+        if (n == MaxNonFiniteWarnings)
+            Console.WriteLine($"WARNING: further non-finite stiffness warnings suppressed; check the NaN count in the results.");
+    }
+
+    /// <summary>Number of points whose stiffness system came out non-finite. Should stay at zero.</summary>
+    public static int NonFiniteSystemCount => _nonFiniteSystemCount;
+
+    // A cantilever cannot be shorter than this. lDown is a free length that divides the bending stiffness,
+    // so zero gives infinite stiffness and poisons the whole assembled system. Below this the point is
+    // effectively sitting on its own anchor and the deflection is negligible anyway, so the floor changes
+    // nothing physical - it only removes the singularity.
+    private const double MinCantileverLengthMm = 0.001;
+
     private void AddStiffnessAndRHS(FactorizedMidRayRep ray, StabilityAnalysisSettings settings, double layerDepth,ref double[] globalStiffness,ref double[] globalLoad,double contourOffset)
     {
        
         //compute bending stiffness
-        double h_eff = 0.5 * (settings.ProcessParameters.MeltPoolDepth + 0.5* layerDepth);
-        double lDown = Math.Max( ray.ClosestMaxDepthIntersection, contourOffset);
+        double h_eff = 0.5 * (settings.ProcessParameters.PowderMeltPoolDepth + 0.5* layerDepth);
+        double lDown = Math.Max(Math.Max( ray.ClosestMaxDepthIntersection, contourOffset), MinCantileverLengthMm);
         var I_eff = h_eff * h_eff * h_eff / 12;
         var a = 12 * I_eff / (lDown * lDown * lDown);
         double b = 6 * I_eff / (lDown * lDown);
@@ -61,7 +98,7 @@ public class RayCantileverAnalyser
 
         //torsion stiffness
         double nu = 0.3;  // add this if not already present
-        double J_eff = RectTorsionConstant(h_eff, settings.ProcessParameters.MeltPoolDepth);
+        double J_eff = RectTorsionConstant(h_eff, settings.ProcessParameters.PowderMeltPoolDepth);
         double g = J_eff / (2.0 * (1.0 + nu) * lDown);
 
 
@@ -76,15 +113,18 @@ public class RayCantileverAnalyser
         globalStiffness[4] += s * c * (g - d);
         globalStiffness[5] += g * s * s + d * c * c;
 
-        // shrinkage moment
-        double m_eff = ray.FactorizationDownCenter* settings.ProcessParameters.LayerThickness * settings.ProcessParameters.totalShrinkage * 0.5 * h_eff;
+        // Shrinkage moment: the shrinkage force of the sheet that re-solidifies in this pass, acting at an
+        // eccentricity of half the effective section. Its thickness is SolidMeltPoolDepths, not the powder
+        // layer thickness - re-scanning a layer with no new powder adds zero layer thickness and still curls
+        // the part.
+        double m_eff = ray.FactorizationDownCenter* settings.ProcessParameters.SolidMeltPoolDepths * settings.ProcessParameters.totalShrinkage * 0.5 * h_eff;
         double localForce = 0;
         double localTipMoment = -m_eff;
 
 
         //compute rotation at cantilever base
         var midLength = ray.ClosestContourIntersection - ray.ClosestMaxDepthIntersection;
-        var midThickness = settings.ProcessParameters.MeltPoolDepth + layerDepth;
+        var midThickness = settings.ProcessParameters.PowderMeltPoolDepth + layerDepth;
         double anchorRotation = -GetAnchorRotation(settings.ProcessParameters, midLength, midThickness)*ray.FactorizationAtMid*settings.MidDeformationScale; //negative rotation = tip goes up
         double localTipForce = -6* I_eff * anchorRotation / (lDown * lDown) ;
         double localTipMomentFromAnchor = -2 * I_eff * anchorRotation / lDown;
@@ -107,7 +147,9 @@ public class RayCantileverAnalyser
     private double GetAnchorRotation(ProcessParameters process, double midlengths, double midHeight)
     { //θ_0 = u4 / H = j·α·ΔT · W / (2H)
 
-        return process.LayerThickness * process.totalShrinkage * 0.5 * midlengths / midHeight;
+        // Same re-solidifying sheet as the tip moment above, so the same thickness. Leaving the powder layer
+        // thickness here would keep the whole result proportional to it.
+        return process.SolidMeltPoolDepths * process.totalShrinkage * 0.5 * midlengths / midHeight;
 
     }
 

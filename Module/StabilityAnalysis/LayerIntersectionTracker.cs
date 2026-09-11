@@ -122,16 +122,24 @@ public class LayerIntersectionTracker
         RemoveCoarsenedLayers();
     }
 
+    // The walk runs from the deepest entry towards the current layer, and the current layer (last entry) is
+    // always kept. Walking the other way - anchoring on the current layer - looks equivalent but is not:
+    // a freshly added layer is then re-examined one layerHeight later, and whenever layerHeight is below the
+    // requested resolution it fails the test at that first re-examination and is deleted. Deletion here is
+    // permanent, so no layer ever survives long enough to join the ladder, the gap below the current layer
+    // grows without bound and the bucket drains to a single entry - which then makes every point look fully
+    // supported. Anchoring at the deep end instead lets a new layer age into the ladder: it is only dropped
+    // once an older neighbour already covers its depth.
     private void RemoveCoarsenedLayers()
     {
         bool[] coarsenFlags = new bool[LayerBucket.Count];
-        int lastNonRemovedIndex = LayerBucket.Count - 1;
-        for (int i = LayerBucket.Count-2; i>=0; i--)
+        int lastNonRemovedIndex = 0;
+        for (int i = 1; i < LayerBucket.Count - 1; i++)
         {
             double currentDepth = bucketDepths[i];
             double resolution = Depth2Resolution.Last().Item1>currentDepth ? Depth2Resolution.First(t=> t.Item1 >= currentDepth).Item2 : Depth2Resolution.Last().Item2;
 
-            double heightDiff = currentDepth-bucketDepths[lastNonRemovedIndex];
+            double heightDiff = bucketDepths[lastNonRemovedIndex]-currentDepth;
             if (heightDiff < resolution)
             {
                 coarsenFlags[i] = true;

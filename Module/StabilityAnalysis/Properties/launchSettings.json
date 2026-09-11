@@ -3,7 +3,7 @@
     "StabilityAnalysis": {
       "commandName": "Project",
       "commandLineArgs": "layers.cli output",
-      "workingDirectory": "C:\\Users\\JohnWilfriedSchlasch\\OneDrive - Oqton 3DXPERT US Corp\\Oqton Team - Simulation\\DevelopmentTopics\\NoSupport\\StabilityAnalysis\\TestDesigns\\AllTypes\\TiltedWall"
+      "workingDirectory": "C:\\Users\\JohnWilfriedSchlasch\\OneDrive - Oqton 3DXPERT US Corp\\Oqton Team - Simulation\\DevelopmentTopics\\NoSupport\\StabilityAnalysis\\TestDesigns\\AllTypes\\gmppu1"
     }
   }
 }

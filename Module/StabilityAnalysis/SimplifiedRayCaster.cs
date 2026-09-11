@@ -15,19 +15,56 @@ public class SimplifiedRayCaster
     }
 
 
+    /// <param name="stableProbeDepth">
+    /// Depth in mm the fully-stable test aims for. The tracked depth closest to it is used; nothing depends
+    /// on hitting it exactly, since the offset below is derived from the depth actually probed.
+    /// </param>
+    /// <param name="stableAngleDeg">
+    /// Wall angle in degrees from horizontal at or above which a point counts as fully stable. 90 accepts
+    /// only a vertical or inward-leaning wall, 45 the classic self-supporting limit.
+    /// </param>
     public Point64 CheckRankOfPointAndComputeOfsettedAnalysisPoint(Point64 contourPoint, Point64 inwardNormal,
-        List<(double, Paths64)> depthLayers, LayerRegion layerRegion, double contourOffset, double maxUnstableDept, out bool fullyStablePoint,out bool structureTooThin)
+        List<(double, Paths64)> depthLayers, LayerRegion layerRegion, double contourOffset, double stableProbeDepth,
+        double stableAngleDeg, out bool fullyStablePoint,out bool structureTooThin)
     {
         Point64 testPoint;
-        //check whether point is also inside stable layer
-        var stableLayer = depthLayers.First(t=>t.Item1<maxUnstableDept).Item2;
-        testPoint = contourPoint + new Point64(inwardNormal, 0.01); //apply minimum offset to avoid numerical issues
-        bool OriginNeedsAnalysis = IsPointOutsideContour(testPoint, stableLayer);
-        if (!OriginNeedsAnalysis)
+
+        // Fully stable means the material under this point falls away no steeper than stableAngleDeg. A wall
+        // at that angle has receded inwards by depth/tan(angle) once it is depth below the surface, so probe
+        // exactly there: if that point still sits on material, the real wall is at least as steep.
+        // Deriving the offset from the depth of the entry actually probed is what keeps the criterion
+        // independent of the layer height - the same wall passes or fails whether the nearest tracked depth
+        // is 0.18 or 0.21mm, because the required offset moves with it. Only a curved wall is sensitive to
+        // the probe depth at all, which is why picking the nearest entry rather than interpolating is enough.
+        double probeDepth = 0;
+        Paths64 probeLayer = null;
+        double smallestDeviation = double.MaxValue;
+        foreach (var (depth, layer) in depthLayers)
         {
-            fullyStablePoint = true;
-            structureTooThin = false;
-            return contourPoint;
+            if (depth <= 0)
+                continue; //the top layer itself carries no depth information
+
+            double deviation = Math.Abs(depth - stableProbeDepth);
+            if (deviation >= smallestDeviation)
+                continue;
+
+            smallestDeviation = deviation;
+            probeDepth = depth;
+            probeLayer = layer;
+        }
+
+        // No tracked depth below the surface: the tracker cannot answer the question, so send the point to
+        // the full analysis rather than declaring it stable on no evidence.
+        if (probeLayer != null)
+        {
+            double stableOffset = probeDepth / Math.Tan(stableAngleDeg * Math.PI / 180.0);
+            testPoint = contourPoint + new Point64(inwardNormal, stableOffset);
+            if (!IsPointOutsideContour(testPoint, probeLayer))
+            {
+                fullyStablePoint = true;
+                structureTooThin = false;
+                return contourPoint;
+            }
         }
 
         //find a point with a small offset which is inside the contour

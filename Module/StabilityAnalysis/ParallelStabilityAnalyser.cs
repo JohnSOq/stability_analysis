@@ -38,35 +38,56 @@ public class ParallelStabilityAnalyser
     // wall, where the wall shifts sideways by more than its own thickness between probed slices.
     private const double ConnectivityLayerDistanceMm = 0.2;
 
+    // A contour point needs no stability analysis at all when the material below it falls away no steeper
+    // than this angle, measured from horizontal - the classic self-supporting limit. The probe depth only
+    // selects which tracked layer the angle is measured against; the criterion itself is the angle, so it
+    // does not shift when the layer height changes which depths the tracker happens to hold.
+    private const double FullyStableWallAngleDeg = 45;
+    private const double FullyStableProbeDepthMm = 0.2;
+
+    // Contour segments shorter than this are merged away before sampling. Coordinates are quantised to 1um,
+    // so anything at that scale carries no reliable direction.
+    private const double MinContourSegmentLengthMm = 0.005;
+
     SimplifiedRayCaster _rayCaster = new SimplifiedRayCaster(Accuracy);
     public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings, string folder)
     {
 
         List<Paths64> ClipperLayers = layers.Select(l => CreateClipperPaths(l)).ToList();
 
+        // Layer thickness comes from the slices themselves rather than a process setting: it is the gap to
+        // the layer below, and for the first layer its own height above the plate. Taking it per layer means
+        // a build with varying thickness needs no special handling, and the tracker's depths stay exact
+        // instead of accumulating rounding from a repeated nominal step.
+        double[] layerThicknesses = new double[layers.Count];
+        for (int i = 0; i < layers.Count; i++)
+            layerThicknesses[i] = i == 0 ? layers[0].Height : layers[i].Height - layers[i - 1].Height;
+        if (layerThicknesses[0] <= 0 && layers.Count > 1)
+            layerThicknesses[0] = layerThicknesses[1]; //a first slice sitting on z=0 carries no height of its own
+
         LayerIntersectionTracker intersectionTracker = new LayerIntersectionTracker(2, new List<(double, double)> { (0.5, 0.059) });
 
         LayerStabilityAnalysisResult[] stabilityResults = new LayerStabilityAnalysisResult[layers.Count];
         stabilityResults[0] = new LayerStabilityAnalysisResult(new List<SegmentStability>()); //first layer is always stable
-        intersectionTracker.InitBucket(ClipperLayers[0], settings.ProcessParameters.LayerThickness);
+        intersectionTracker.InitBucket(ClipperLayers[0], layerThicknesses[0]);
 
         string allLayersFile = folder + "\\wholeJob.csv";
         File.Delete(allLayersFile);
-        int layerStep = (int)Math.Max(1,Math.Round(AnalysisLayerHeight/ settings.ProcessParameters.LayerThickness));
+        int layerStep = (int)Math.Max(1,Math.Round(AnalysisLayerHeight/ layerThicknesses[0]));
 
         for (int i = 1; i < layers.Count; i++)
         {
-            intersectionTracker.UpdateBucket(ClipperLayers[i], settings.ProcessParameters.LayerThickness);
+            intersectionTracker.UpdateBucket(ClipperLayers[i], layerThicknesses[i]);
             var relevantLayers = intersectionTracker.GetDepthLayerBucket();
             var rawSlices = intersectionTracker.GetRawSlices();
-            if (i==30)//i % layerStep == 0&&
+            if (i % layerStep == 0)//i % layerStep == 0&&
             {
                 stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(relevantLayers, rawSlices, settings, i);//ComputeSegmentedCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeCantileverSpiderStabilityForLayer(relevantLayers, settings, i);
                 Console.WriteLine("layer "+i);
                 ParaViewExporter exporter = new ParaViewExporter();
                 string file = folder + "\\layer" + i + ".csv";
-                //exporter.ExportToCSV(stabilityResults[i], file, i * settings.ProcessParameters.LayerThickness);
-                exporter.ExportToCSV(stabilityResults[i], allLayersFile, i * settings.ProcessParameters.LayerThickness,i, true);
+                //exporter.ExportToCSV(stabilityResults[i], file, layers[i].Height);
+                exporter.ExportToCSV(stabilityResults[i], allLayersFile, layers[i].Height,i, true);
             }
             
         }
@@ -105,7 +126,12 @@ public class ParallelStabilityAnalyser
             for (int i = 0; i < contourPoints.Count; i++)
             {
                 var (origin, inwardNormal) = contourPoints[i];
-                var analysisPoint = _rayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint(origin, inwardNormal, depthLayers, topLayerRegion, 0.3, 0.1, out bool fullyStablePoint, out bool structureTooThin);
+                if (topLayerRegion.Index == 0 && i == 234)
+                {
+                    bool unstable = true;
+                }
+
+                var analysisPoint = _rayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint(origin, inwardNormal, depthLayers, topLayerRegion, 0.3, FullyStableProbeDepthMm, FullyStableWallAngleDeg, out bool fullyStablePoint, out bool structureTooThin);
                 if (fullyStablePoint)
                 {
                     stabilityRegionValues[i] = CreateSegmentStability(analysisPoint, 0, 0, 0, 0,topLayerRegion.Index,i);
@@ -161,12 +187,12 @@ public class ParallelStabilityAnalyser
         // partition being picked up last and leaving every other core idle while it finishes.
         workItems.Sort((a, b) => b.points.Count.CompareTo(a.points.Count));
 
-        //Parallel.ForEach(workItems, item =>
-        foreach(var item in workItems)
+        Parallel.ForEach(workItems, item =>
+        //foreach(var item in workItems)
         {
             var entry = perRegion[item.regionIndex];
             ProcessAnalysisPoints(item.points, entry.contourPoints, depthLayers, rawSlices, entry.region, settings, analyser, entry.values,layerIndex);
-        }//);
+        });
 
         // ---- Phase 3: concatenate in region order (matches the original sequential region iteration). ----
         List<SegmentStability> stabilityValues = new List<SegmentStability>();
@@ -191,7 +217,7 @@ public class ParallelStabilityAnalyser
         if (points.Count == 0)
             return;
 
-        if (layerIndex == 30 && topLayerRegion.Index == 3 )
+        if (layerIndex == 2796 && topLayerRegion.Index == 1 )
         {
             bool thisOne = true;
         }
@@ -221,11 +247,7 @@ public class ParallelStabilityAnalyser
 
             var contourOffset = Math.Sqrt(Clipper.DistanceSqr(analysisPoint, origin)) * Accuracy;
             double deflection = analyser.ComputeDeflection(factorizedRays, settings, contourOffset);
-            if (double.IsNaN(deflection))
-            {
-                bool fix = true;
-            }
-
+            
             // A point can come back with no cantilever rays at all - no direction reached a stable layer
             // within the ray cap - so there is nothing to take a minimum over. Note ComputeDeflection
             // returns 0 for an empty ray set (no stiffness, no load), which would label a completely
@@ -305,15 +327,20 @@ public class ParallelStabilityAnalyser
         if (spacing <= 0)
             throw new ArgumentOutOfRangeException(nameof(spacing), spacing, "Spacing must be positive.");
 
-        // Drop the repeated closing vertex and any zero-length segments, so every remaining segment has a
-        // well-defined direction (and therefore a well-defined normal).
+        // Drop the repeated closing vertex and any segment too short to carry a meaningful direction.
+        // Slicing leaves behind micro-segments a single coordinate unit long; their direction is quantisation
+        // noise, and a vertex next to one gets a normal built from that noise. That produced normals pointing
+        // out of the region, which made the inward offset fail, which left a zero-length cantilever and an
+        // infinite stiffness downstream. Merging them away is the fix at source.
+        double minSegmentSqr = Math.Pow(MinContourSegmentLengthMm / Accuracy, 2);
         var vertices = new List<Point64>(path.Count);
         foreach (var point in path)
         {
-            if (vertices.Count == 0 || Clipper.DistanceSqr(vertices[vertices.Count - 1], point) > 0)
+            if (vertices.Count == 0 || Clipper.DistanceSqr(vertices[vertices.Count - 1], point) >= minSegmentSqr)
                 vertices.Add(point);
         }
-        while (vertices.Count >= 2 && Clipper.DistanceSqr(vertices[0], vertices[vertices.Count - 1]) == 0)
+        // the closing segment has to clear the same bar, otherwise the wrap-around direction is noise too
+        while (vertices.Count >= 2 && Clipper.DistanceSqr(vertices[0], vertices[vertices.Count - 1]) < minSegmentSqr)
             vertices.RemoveAt(vertices.Count - 1);
 
         int n = vertices.Count;
