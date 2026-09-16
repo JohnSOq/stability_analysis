@@ -20,7 +20,7 @@ public class ParallelStabilityAnalyser
     private const double AnalysisPointSpacingMm = 2;
     private const double CornerPointThresholdDeg = 135;
     private const double DirectionChangeThresholdDeg = 45;
-    private const double AnalysisLayerHeight = 0.2;
+    private const double AnalysisLayerHeight = 0.15;
     // Ray casts are capped at this length. The model deliberately looks at LOCAL support only - it is a
     // stability index, not an FE deformation solve - so material further away than this is not expected to
     // influence a point's result. Capping it also keeps the Clipper work bounded on large parts, where
@@ -53,7 +53,7 @@ public class ParallelStabilityAnalyser
     public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings, string folder)
     {
 
-        List<Paths64> ClipperLayers = layers.Select(l => CreateClipperPaths(l)).ToList();
+        List<Paths64> ClipperLayers = layers.Select(l => CreateClipperPaths(l, settings.SanitizeLayerGeometry)).ToList();
 
         // Layer thickness comes from the slices themselves rather than a process setting: it is the gap to
         // the layer below, and for the first layer its own height above the plate. Taking it per layer means
@@ -489,7 +489,7 @@ public class ParallelStabilityAnalyser
         return new Point64(vector, 1.0 / length);
     }
 
-    private Paths64 CreateClipperPaths(PolylineLayer layer)
+    private Paths64 CreateClipperPaths(PolylineLayer layer, bool sanitize)
     {
         List<Path64> paths = new List<Path64>();
         foreach (var layerPolyline in layer.Polylines)
@@ -502,7 +502,12 @@ public class ParallelStabilityAnalyser
 
             paths.Add(new Path64(points));
         }
-        return new Paths64(paths);
+
+        var layerPaths = new Paths64(paths);
+        // NonZero is what makes this a sanitization rather than a reinterpretation: overlapping outers merge
+        // into one filled region, which is the same convention every Clipper call in the analysis already
+        // uses. It also normalises orientation, so a hole only stays a hole if it is wound against its outer.
+        return sanitize ? Clipper.Union(layerPaths, FillRule.NonZero) : layerPaths;
     }
 
 }

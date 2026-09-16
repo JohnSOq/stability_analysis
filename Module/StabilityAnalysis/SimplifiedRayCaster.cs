@@ -310,22 +310,20 @@ public class SimplifiedRayCaster
             return new Point64(rayOrigin[ix].X + vector.X, rayOrigin[ix].Y + vector.Y);
         }
 
-        // Where each candidate must get to: entry into the slice at its own point's deepest anchor.
-        var targetDistance = new double[midRayReps.Length];
+        // The slice each candidate has to get down to: the one at its own point's deepest anchor. Reaching it
+        // is decided by the walk below and nothing else. An earlier version instead measured, on that slice
+        // alone, how far along the ray the deep material starts, and called the ray anchored as soon as its
+        // reach passed that distance. That is not a connectivity test: wherever the analysis point happened to
+        // sit above deep material - an overhang over a base, the very case this is meant to reject - the
+        // distance came out as zero and every candidate was anchored before the walk had taken a single step.
+        var targetSliceIndex = new int[midRayReps.Length];
+        var targetSlices = new HashSet<int>();
         foreach (var group in candidates.ToLookup(ix => pointMaxDepth[ix / rayCount]))
         {
-            var targetSlice = SliceNearestDepth(rawSlices, group.Key);
-            var rays = group.Select(ix => ((long)ix + 1, rayOrigin[ix], FullRayEnd(ix))).ToList();
+            int si = SliceIndexNearestDepth(rawSlices, group.Key);
+            targetSlices.Add(si);
             foreach (var ix in group)
-                targetDistance[ix] = double.PositiveInfinity;
-
-            StreamChunkedIntersections(targetSlice, rays, ChunkSizeLongRays, (tag, path) =>
-            {
-                int ix = (int)(tag - 1);
-                double entry = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[0])) * Clipper2MMSCale;
-                if (entry < targetDistance[ix])
-                    targetDistance[ix] = entry;
-            });
+                targetSliceIndex[ix] = si;
         }
 
         // Reach along each ray, seeded from the slice at the depth the ray itself reached.
@@ -346,11 +344,11 @@ public class SimplifiedRayCaster
                     reach[ix] = exit;
             });
 
+            // A candidate reached a depth above its point's deepest anchor, so it can never be anchored here
+            // at its own seed depth - it has to earn it by descending.
             foreach (var ix in group)
             {
-                if (reach[ix] >= targetDistance[ix])
-                    midRayReps[ix].AnchoredToGlobalMaxDepth = true;
-                else if (reach[ix] > 0)
+                if (reach[ix] > 0)
                     walking.Add(ix);
             }
         }
@@ -360,16 +358,20 @@ public class SimplifiedRayCaster
         // can break the contact chain on a steeply tilted thin wall, where consecutive probed slices have
         // shifted sideways further than the wall is thick. The deepest slice is always probed so the target
         // depth is reachable.
-        foreach (int s in SliceVisitOrder(rawSlices, connectivityLayerDistanceMm))
+        foreach (int s in SliceVisitOrder(rawSlices, connectivityLayerDistanceMm, targetSlices))
         {
             if (walking.Count == 0)
                 break;
             var (depth, slice) = rawSlices[s];
-            var stillWalking = walking.Where(ix => depth > midRayReps[ix].MaxDepth && depth <= pointMaxDepth[ix / rayCount]).ToList();
+            // Slices are ordered deepest first, so a ray is still on its way down while s is at or above its
+            // target index. Comparing indices rather than depths means the target slice is hit exactly, even
+            // when the probed depths do not land on it.
+            var stillWalking = walking.Where(ix => depth > midRayReps[ix].MaxDepth && s >= targetSliceIndex[ix]).ToList();
             if (stillWalking.Count == 0)
                 continue;
 
             var extended = new double[midRayReps.Length];
+            var touched = new bool[midRayReps.Length];
             var rays = stillWalking.Select(ix => ((long)ix + 1, rayOrigin[ix], FullRayEnd(ix))).ToList();
 
             StreamChunkedIntersections(slice, rays, ChunkSizeLongRays, (tag, path) =>
@@ -377,19 +379,26 @@ public class SimplifiedRayCaster
                 int ix = (int)(tag - 1);
                 double entry = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[0])) * Clipper2MMSCale;
                 double exit = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[1])) * Clipper2MMSCale;
-                if (entry <= reach[ix] + SliceContactToleranceMm && exit > extended[ix])
-                    extended[ix] = exit; // touches what we can already reach, so it extends it
+                if (entry > reach[ix] + SliceContactToleranceMm)
+                    return; // starts beyond what we can reach, so it is a separate piece of material
+
+                touched[ix] = true;
+                if (exit > extended[ix])
+                    extended[ix] = exit;
             });
 
             foreach (var ix in stillWalking)
             {
-                if (extended[ix] <= reach[ix])
+                // The chain continues as long as something at this depth overlaps it. It does not have to
+                // reach further out than before: a wall that leans inwards as it goes down is still one
+                // continuous piece of material, and demanding growth at every step would break it.
+                if (!touched[ix])
                 {
                     walking.Remove(ix); // material ended before connecting - floating shelf
                     continue;
                 }
                 reach[ix] = extended[ix];
-                if (reach[ix] >= targetDistance[ix])
+                if (s == targetSliceIndex[ix])
                 {
                     midRayReps[ix].AnchoredToGlobalMaxDepth = true;
                     walking.Remove(ix);
@@ -398,14 +407,17 @@ public class SimplifiedRayCaster
         }
     }
 
-    // Indices of the slices to probe, shallowest first, spaced at least the given distance apart. The
-    // deepest slice is always included. A non-positive distance probes every slice.
-    private static IEnumerable<int> SliceVisitOrder(List<(double depth, Paths64 slice)> rawSlices, double minSpacingMm)
+    // Indices of the slices to probe, shallowest first, spaced at least the given distance apart. The deepest
+    // slice and every slice in alwaysVisit are included whatever the spacing, so a ray's target depth is
+    // never skipped over. A non-positive distance probes every slice.
+    private static IEnumerable<int> SliceVisitOrder(List<(double depth, Paths64 slice)> rawSlices, double minSpacingMm,
+        ICollection<int> alwaysVisit = null)
     {
         double lastDepth = double.NegativeInfinity;
         for (int s = rawSlices.Count - 1; s >= 0; s--)
         {
-            if (s == 0 || minSpacingMm <= 0 || rawSlices[s].depth - lastDepth >= minSpacingMm - 1e-9)
+            if (s == 0 || minSpacingMm <= 0 || rawSlices[s].depth - lastDepth >= minSpacingMm - 1e-9
+                || (alwaysVisit != null && alwaysVisit.Contains(s)))
             {
                 lastDepth = rawSlices[s].depth;
                 yield return s;
@@ -413,8 +425,11 @@ public class SimplifiedRayCaster
         }
     }
 
-    // Slices are ordered deepest first; pick the one closest to the requested depth.
     private static Paths64 SliceNearestDepth(List<(double depth, Paths64 slice)> rawSlices, double depth)
+        => rawSlices[SliceIndexNearestDepth(rawSlices, depth)].slice;
+
+    // Slices are ordered deepest first; pick the one closest to the requested depth.
+    private static int SliceIndexNearestDepth(List<(double depth, Paths64 slice)> rawSlices, double depth)
     {
         int best = 0;
         double bestDelta = Math.Abs(rawSlices[0].depth - depth);
@@ -427,7 +442,7 @@ public class SimplifiedRayCaster
                 best = i;
             }
         }
-        return rawSlices[best].slice;
+        return best;
     }
 
     // Propagates the ray-tag id (stored in Z on the open-subject endpoints) onto any new intersection point.
