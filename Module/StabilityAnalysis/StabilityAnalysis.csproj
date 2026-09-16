@@ -6,6 +6,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Platforms>AnyCPU;x64</Platforms>
+    <!-- The analysis runs many layers concurrently and Clipper allocates a fresh solution for every
+         intersection, so the default workstation collector becomes the bottleneck: threads spend most of
+         their time waiting on it rather than computing. Server GC gives per-core heaps and collects in
+         parallel - worth 1.7x wall clock on a full part, more than any of the threading changes. -->
+    <ServerGarbageCollection>true</ServerGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>

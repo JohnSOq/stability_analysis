@@ -89,16 +89,37 @@ public class RayCantileverAnalyser
     {
        
         //compute bending stiffness
-        double h_eff = 0.5 * (settings.ProcessParameters.PowderMeltPoolDepth + 0.5* layerDepth);
-        double lDown = Math.Max(Math.Max( ray.ClosestMaxDepthIntersection, contourOffset), MinCantileverLengthMm);
-        var I_eff = h_eff * h_eff * h_eff / 12;
+        // Free length is the configured lever rather than wherever this ray happened to reach the probe
+        // depth - see StabilityAnalysisSettings.CantileverLeverLengthMm for why the latter fixes the ratio
+        // between two overhang angles regardless of how the section is modelled. It still cannot exceed the
+        // material actually there: past the contour the ray is over powder, so the span is whichever runs
+        // out first.
+        double lDown = Math.Min(settings.CantileverLeverLengthMm, ray.ClosestContourIntersection);
+        lDown = Math.Max(Math.Max(lDown, contourOffset), MinCantileverLengthMm);
+
+        // The ray measured one point of the taper - layerDepth reached at ClosestMaxDepthIntersection - so
+        // their ratio is its slope. Re-evaluating the section at the capped lever keeps the depth consistent
+        // with the span actually being used; without it the two would describe different geometry. Note this
+        // extrapolates rather than interpolates once the anchor sits inside the lever, i.e. above roughly
+        // 36 degrees at the default settings, where the slope beyond the measured point is an assumption.
+        double measuredAnchor = Math.Max(ray.ClosestMaxDepthIntersection, MinCantileverLengthMm);
+        double depthAtLever = layerDepth * lDown / measuredAnchor;
+
+        // The outer cantilever is tapered: at the free tip only the pass that just solidified is there, while
+        // at the anchored base the whole stable depth carries load. Both ends are stated explicitly rather
+        // than folded into one averaged depth, because the bending stiffness and the shrinkage load weight
+        // that taper differently.
+        double hTip = settings.ProcessParameters.PowderMeltPoolDepth;
+        double hBase = settings.ProcessParameters.PowderMeltPoolDepth + depthAtLever;
+        double hBend = TaperedEquivalentDepth(hBase, hTip);
+        var I_eff = hBend * hBend * hBend / 12;
         var a = 12 * I_eff / (lDown * lDown * lDown);
         double b = 6 * I_eff / (lDown * lDown);
         double d = 4 * I_eff / lDown;
 
         //torsion stiffness
         double nu = 0.3;  // add this if not already present
-        double J_eff = RectTorsionConstant(h_eff, settings.ProcessParameters.PowderMeltPoolDepth);
+        double J_eff = RectTorsionConstant(hBend, settings.ProcessParameters.PowderMeltPoolDepth);
         double g = J_eff / (2.0 * (1.0 + nu) * lDown);
 
 
@@ -113,11 +134,23 @@ public class RayCantileverAnalyser
         globalStiffness[4] += s * c * (g - d);
         globalStiffness[5] += g * s * s + d * c * c;
 
-        // Shrinkage moment: the shrinkage force of the sheet that re-solidifies in this pass, acting at an
-        // eccentricity of half the effective section. Its thickness is SolidMeltPoolDepths, not the powder
-        // layer thickness - re-scanning a layer with no new powder adds zero layer thickness and still curls
-        // the part.
-        double m_eff = ray.FactorizationDownCenter* settings.ProcessParameters.SolidMeltPoolDepths * settings.ProcessParameters.totalShrinkage * 0.5 * h_eff;
+        // Shrinkage moment: the shrinkage force of the sheet that re-solidifies in this pass, acting at its
+        // eccentricity from the neutral axis. Its thickness is SolidMeltPoolDepths, not the powder layer
+        // thickness - re-scanning a layer with no new powder adds zero layer thickness and still curls the
+        // part.
+        //
+        // The arm is the gap between where the force acts and what resists it: the sheet's own centroid sits
+        // half its thickness below the top surface, the neutral axis sits at mid-depth, so the arm is
+        // (h - SolidMeltPoolDepths)/2 rather than h/2. A section that is nothing but the re-melted sheet has
+        // no eccentricity and cannot curl at all; h/2 would hand it a moment anyway, and the difference is
+        // largest exactly at the thin overhang tips where stability is decided.
+        //
+        // Deliberately the plain mean depth and not hBend: the load is a distributed eigenstrain, whose tip
+        // deflection weights the span by (L-x) against 1/h(x)^2, not the (L-x)^2 against 1/h(x)^3 that sets
+        // the bending stiffness. The mean tracks the exact tapered integral to within ~15%; hBend does not.
+        double hLoad = 0.5 * (hTip + hBase);
+        double arm = 0.5 * Math.Max(hLoad - settings.ProcessParameters.SolidMeltPoolDepths, 0.0);
+        double m_eff = ray.FactorizationDownCenter* settings.ProcessParameters.SolidMeltPoolDepths * settings.ProcessParameters.totalShrinkage * arm;
         double localForce = 0;
         double localTipMoment = -m_eff;
 
@@ -134,6 +167,23 @@ public class RayCantileverAnalyser
         globalLoad[0] += localTipForce;
         globalLoad[1] += -s * localTipMoment;
         globalLoad[2] += c * localTipMoment;
+    }
+
+    /// <summary>
+    /// Equivalent uniform depth of a linearly tapered cantilever: the depth a prismatic beam would need to
+    /// reproduce the exact tip deflection of the tapered one. Bending compliance integrates (L-x)^2/h(x)^3,
+    /// so it is dominated by the root, and simply averaging the two end depths under-predicts the stiffness
+    /// by 30-40% at the tapers seen here.
+    /// </summary>
+    private static double TaperedEquivalentDepth(double hBase, double hTip)
+    {
+        double r = hTip / hBase;
+        double d = r - 1.0;
+        // J -> 1/3 as the taper vanishes, where the closed form is 0/0; fall back to its series there.
+        double J = Math.Abs(d) < 1e-3
+            ? 1.0 / 3.0 - 0.25 * d
+            : (1.5 + Math.Log(r) + 0.5 * r * r - 2.0 * r) / (d * d * d);
+        return hBase / Math.Cbrt(3.0 * J);
     }
 
     static double RectTorsionConstant(double h, double t = 1.0)

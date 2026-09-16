@@ -2,6 +2,7 @@
 using StabilityAnalysis;
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Collections.Specialized;
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.Design;
@@ -65,36 +66,73 @@ public class ParallelStabilityAnalyser
         if (layerThicknesses[0] <= 0 && layers.Count > 1)
             layerThicknesses[0] = layerThicknesses[1]; //a first slice sitting on z=0 carries no height of its own
 
-        LayerIntersectionTracker intersectionTracker = new LayerIntersectionTracker(2, new List<(double, double)> { (0.5, 0.059) });
+        var bucketBuilder = new LayerBucketBuilder(ClipperLayers, layerThicknesses, 2, new List<(double, double)> { (0.5, 0.059) });
 
         LayerStabilityAnalysisResult[] stabilityResults = new LayerStabilityAnalysisResult[layers.Count];
         stabilityResults[0] = new LayerStabilityAnalysisResult(new List<SegmentStability>()); //first layer is always stable
-        intersectionTracker.InitBucket(ClipperLayers[0], layerThicknesses[0]);
 
         string allLayersFile = folder + "\\wholeJob.csv";
         File.Delete(allLayersFile);
         int layerStep = (int)Math.Max(1,Math.Round(AnalysisLayerHeight/ layerThicknesses[0]));
 
+        var analysedLayers = new List<int>();
         for (int i = 1; i < layers.Count; i++)
         {
-            intersectionTracker.UpdateBucket(ClipperLayers[i], layerThicknesses[i]);
-            var relevantLayers = intersectionTracker.GetDepthLayerBucket();
-            var rawSlices = intersectionTracker.GetRawSlices();
-            if (i % layerStep == 0)//i % layerStep == 0&&
-            {
-                stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(relevantLayers, rawSlices, settings, i);//ComputeSegmentedCantileverStabilityForLayer(relevantLayers, settings, i);//ComputeCantileverSpiderStabilityForLayer(relevantLayers, settings, i);
-                Console.WriteLine("layer "+i);
-                ParaViewExporter exporter = new ParaViewExporter();
-                string file = folder + "\\layer" + i + ".csv";
-                //exporter.ExportToCSV(stabilityResults[i], file, layers[i].Height);
-                exporter.ExportToCSV(stabilityResults[i], allLayersFile, layers[i].Height,i, true);
-            }
-            
+            if (i % layerStep == 0)
+                analysedLayers.Add(i);
         }
 
+        // Each layer's bucket is built from scratch, so nothing ties one layer to the next and they can run
+        // in parallel. The work inside a layer then stays sequential - nesting the two only oversubscribes
+        // the pool. Below one layer per core that trade turns around, which is the case while developing
+        // against a handful of layers, so the inner loop keeps its parallelism there instead.
+        bool parallelAcrossLayers = analysedLayers.Count >= Environment.ProcessorCount;
+
+        // Progress is reported by count rather than by layer index: the layers finish out of order, so a
+        // layer number says nothing about how far along the job is.
+        int completed = 0;
+        int reportEvery = Math.Max(1, analysedLayers.Count / 40);
+        var progressWatch = System.Diagnostics.Stopwatch.StartNew();
+        Console.WriteLine($"analysing {analysedLayers.Count} of {layers.Count} layers (every {layerStep}), {(parallelAcrossLayers ? Environment.ProcessorCount + " at a time" : "one at a time")}");
+
+        void AnalyseLayer(int i)
+        {
+            var relevantLayers = bucketBuilder.BuildDepthLayerBucket(i);
+            var rawSlices = bucketBuilder.BuildRawSlices(i);
+            stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(relevantLayers, rawSlices, settings, i, !parallelAcrossLayers);
+
+            int done = System.Threading.Interlocked.Increment(ref completed);
+            if (done % reportEvery != 0 && done != analysedLayers.Count)
+                return;
+
+            double elapsed = progressWatch.Elapsed.TotalSeconds;
+            double remaining = elapsed / done * (analysedLayers.Count - done);
+            Console.WriteLine($"  {done,6}/{analysedLayers.Count} layers  {100.0 * done / analysedLayers.Count,5:F1}%" +
+                              $"   z {layers[i].Height,8:F2} mm   elapsed {FormatDuration(elapsed)}   remaining ~{FormatDuration(remaining)}");
+        }
+
+        // NoBuffering hands out one layer at a time. Parallel.ForEach given a list partitions it into
+        // contiguous ranges up front instead, and layer cost climbs steeply with build height, so a worker
+        // holding the deep end of the range was still going long after the workers holding the shallow end
+        // had finished - it cost more than half the available cores (7.8 of 20 rather than 16.9).
+        if (parallelAcrossLayers)
+            Parallel.ForEach(Partitioner.Create(analysedLayers, EnumerablePartitionerOptions.NoBuffering), AnalyseLayer);
+        else
+            foreach (int i in analysedLayers)
+                AnalyseLayer(i);
+
+        Console.WriteLine($"writing {allLayersFile} ...");
+
+        // Export once everything is computed: the layers no longer finish in order, and appending to the one
+        // file from several threads would interleave the rows.
+        ParaViewExporter exporter = new ParaViewExporter();
+        foreach (int i in analysedLayers)
+            exporter.ExportToCSV(stabilityResults[i], allLayersFile, layers[i].Height, i, true);
+
+        Console.WriteLine($"done: {analysedLayers.Count} layers in {FormatDuration(progressWatch.Elapsed.TotalSeconds)}");
         return stabilityResults.ToList();
     }
-    private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double, Paths64)> depthLayers, List<(double depth, Paths64 slice)> rawSlices, StabilityAnalysisSettings settings, int layerIndex)
+    private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double, Paths64)> depthLayers, List<(double depth, Paths64 slice)> rawSlices, StabilityAnalysisSettings settings, int layerIndex, bool parallelWithinLayer)
     {
 
         var topLayerRegions = LayerRegion.CreateConnectionRegions(depthLayers.Last().Item2);
@@ -187,12 +225,17 @@ public class ParallelStabilityAnalyser
         // partition being picked up last and leaving every other core idle while it finishes.
         workItems.Sort((a, b) => b.points.Count.CompareTo(a.points.Count));
 
-        Parallel.ForEach(workItems, item =>
-        //foreach(var item in workItems)
+        void RunWorkItem((int regionIndex, List<(Point64 analysisPoint, int contourPointIndex)> points) item)
         {
             var entry = perRegion[item.regionIndex];
             ProcessAnalysisPoints(item.points, entry.contourPoints, depthLayers, rawSlices, entry.region, settings, analyser, entry.values,layerIndex);
-        });
+        }
+
+        if (parallelWithinLayer)
+            Parallel.ForEach(workItems, RunWorkItem);
+        else
+            foreach (var item in workItems)
+                RunWorkItem(item);
 
         // ---- Phase 3: concatenate in region order (matches the original sequential region iteration). ----
         List<SegmentStability> stabilityValues = new List<SegmentStability>();
@@ -274,6 +317,12 @@ public class ParallelStabilityAnalyser
 
 
 
+
+    private static string FormatDuration(double seconds)
+    {
+        var t = TimeSpan.FromSeconds(seconds);
+        return t.TotalHours >= 1 ? $"{(int)t.TotalHours}h{t.Minutes:00}m" : $"{t.Minutes:00}:{t.Seconds:00}";
+    }
 
     private SegmentStability CreateSegmentStability(Point64 origin, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid, int regionIndex,int pointIndex)
     {
