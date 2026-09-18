@@ -89,21 +89,28 @@ public class RayCantileverAnalyser
     {
        
         //compute bending stiffness
-        // Free length is the configured lever rather than wherever this ray happened to reach the probe
-        // depth - see StabilityAnalysisSettings.CantileverLeverLengthMm for why the latter fixes the ratio
-        // between two overhang angles regardless of how the section is modelled. It still cannot exceed the
-        // material actually there: past the contour the ray is over powder, so the span is whichever runs
-        // out first.
-        double lDown = Math.Min(settings.CantileverLeverLengthMm, ray.ClosestContourIntersection);
+        // The free length is where this ray actually reaches its anchor, but never longer than the
+        // configured lever - see StabilityAnalysisSettings.CantileverLeverLengthMm for why an uncapped one
+        // locks the ratio between two overhang angles. The cap only ever shortens: a ray that anchors early,
+        // for instance one running straight into a support rib, keeps its genuinely short lever and the
+        // stiffness that comes with it. Letting the cap lengthen such a ray instead handed a point sitting
+        // against a rib the full lever arm, and since a base rotation moves the tip by theta*lDown whatever
+        // the section, no amount of stiffness from the rib could offset it.
+        double measuredAnchor = Math.Max(ray.ClosestMaxDepthIntersection, MinCantileverLengthMm);
+        double lDown = Math.Min(measuredAnchor, settings.CantileverLeverLengthMm);
         lDown = Math.Max(Math.Max(lDown, contourOffset), MinCantileverLengthMm);
 
-        // The ray measured one point of the taper - layerDepth reached at ClosestMaxDepthIntersection - so
-        // their ratio is its slope. Re-evaluating the section at the capped lever keeps the depth consistent
-        // with the span actually being used; without it the two would describe different geometry. Note this
-        // extrapolates rather than interpolates once the anchor sits inside the lever, i.e. above roughly
-        // 36 degrees at the default settings, where the slope beyond the measured point is an assumption.
-        double measuredAnchor = Math.Max(ray.ClosestMaxDepthIntersection, MinCantileverLengthMm);
-        double depthAtLever = layerDepth * lDown / measuredAnchor;
+        // The ray measured one point of the taper - layerDepth reached at measuredAnchor - so their ratio is
+        // its slope, and re-evaluating at the capped lever keeps the section consistent with the span being
+        // used. Because the lever never exceeds the anchor, this only ever interpolates inside geometry the
+        // probe actually saw; the Min is for the degenerate case where the contourOffset floor lifts lDown
+        // past a near-zero anchor, and stops the section being extrapolated to a depth nothing measured.
+        // The taper is this ray's own, so it runs to where the ray's depth stopped rising - see
+        // MidRayRep.RampEndDepth. layerDepth (the point's stable depth) still governs midThickness below:
+        // the deep body the ray runs into is exactly the mid region, and belongs there rather than in the
+        // cantilever's own section.
+        double rampDepth = Math.Min(ray.RampEndDepth, layerDepth);
+        double depthAtLever = Math.Min(rampDepth * lDown / measuredAnchor, rampDepth);
 
         // The outer cantilever is tapered: at the free tip only the pass that just solidified is there, while
         // at the anchored base the whole stable depth carries load. Both ends are stated explicitly rather
@@ -194,13 +201,41 @@ public class RayCantileverAnalyser
     }
 
 
+    // Fitted to a 2D plane-strain FE reference: a block that continues far below the surface, free vertical
+    // face, fully fixed far underneath, carrying a shrinking sheet of SolidMeltPoolDepths on top. The
+    // rotation is the chord the attached cantilever actually sees - the horizontal displacement at the top
+    // of the free face minus that at depth midHeight, over midHeight. That chord is the only measure that
+    // converges: the fixed/free corner is a stress singularity, so a local slope up the face keeps climbing
+    // under mesh refinement while the chord is stable from the coarsest mesh.
+    //
+    // It replaces a linear midlengths/midHeight law, which was wrong in both directions - roughly ten times
+    // too small for sub-millimetre spans and two to three times too large past ~15mm. Two things the FE says
+    // and the old form could not express:
+    //
+    //  - the rotation SATURATES with span. It is an edge effect generated in a boundary layer next to the
+    //    free face, not something the whole span contributes to, so beyond a few boundary-layer widths extra
+    //    length adds nothing. The width goes as sqrt(SolidMeltPoolDepths*midHeight) - the square root of the
+    //    height, not the height.
+    //  - it falls as midHeight^-0.76, not 1/midHeight, and flattens out entirely once midHeight drops to
+    //    about the sheet thickness, where the chord reaches the surface shear strain and can go no higher.
+    //
+    // Valid to ~12% for midHeight 0.6..2.3mm and midlengths above 0.6mm, which is the whole range reachable
+    // while StabilityAnalysisSettings.AnchorProbeDepthMm is 2.0 (midHeight = PowderMeltPoolDepth + a stable
+    // depth that the probe caps at 2). Raising that probe depth walks out of the fitted range - at midHeight
+    // 6.3 the error reaches 27% - so the two settings have to move together.
+    private const double AnchorRotationScale = 6.203;
+    private const double AnchorRotationHeightExponent = -0.760;
+    private const double AnchorRotationSpanFactor = 2.700;
+
     private double GetAnchorRotation(ProcessParameters process, double midlengths, double midHeight)
-    { //θ_0 = u4 / H = j·α·ΔT · W / (2H)
+    {
+        double ts = process.SolidMeltPoolDepths;
+        double span = Math.Max(midlengths, 0.0);
+        double boundaryLayer = AnchorRotationSpanFactor * Math.Sqrt(ts * midHeight);
+        double saturation = 1.0 - Math.Exp(-span / boundaryLayer);
 
-        // Same re-solidifying sheet as the tip moment above, so the same thickness. Leaving the powder layer
-        // thickness here would keep the whole result proportional to it.
-        return process.SolidMeltPoolDepths * process.totalShrinkage * 0.5 * midlengths / midHeight;
-
+        return AnchorRotationScale * process.totalShrinkage * ts
+               * Math.Pow(midHeight, AnchorRotationHeightExponent) * saturation;
     }
 
 

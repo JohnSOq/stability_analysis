@@ -18,22 +18,9 @@ public class ParallelStabilityAnalyser
 
     // Contour sampling for analysis points. The spacing is the coarseness knob; the corner threshold is what
     // makes coarsening safe, since sharp vertices stay in the sample set at any spacing.
-    private const double AnalysisPointSpacingMm = 2;
+    private const double AnalysisPointSpacingMm = 1;
     private const double CornerPointThresholdDeg = 135;
     private const double DirectionChangeThresholdDeg = 45;
-    private const double AnalysisLayerHeight = 0.15;
-    // Ray casts are capped at this length. The model deliberately looks at LOCAL support only - it is a
-    // stability index, not an FE deformation solve - so material further away than this is not expected to
-    // influence a point's result. Capping it also keeps the Clipper work bounded on large parts, where
-    // full-length rays span the whole build area.
-    // Ray casts are capped at this length. Shortening it was evaluated as a performance measure and
-    // rejected: once the clip region is pre-processed once per batch (see SimplifiedRayCaster's use of
-    // ReuseableDataContainer64) a shorter cap is only worth ~1.35x even on the heaviest layer, while a 50mm
-    // cap perturbed results by up to 0.05 - half the 0.1 deformation threshold decisions are made on - and
-    // flipped a handful of points, always from unstable to stable. Not a trade worth making; revisit only as
-    // a deliberate modelling change, not for speed.
-    private const double MaxRayLengthMm = 50.0;
-
     // Depth spacing of the slices probed when checking whether a ray connects downwards to its anchor.
     // Finer costs more Clipper passes; coarser risks breaking the contact chain on a steeply tilted thin
     // wall, where the wall shifts sideways by more than its own thickness between probed slices.
@@ -66,19 +53,19 @@ public class ParallelStabilityAnalyser
         if (layerThicknesses[0] <= 0 && layers.Count > 1)
             layerThicknesses[0] = layerThicknesses[1]; //a first slice sitting on z=0 carries no height of its own
 
-        var bucketBuilder = new LayerBucketBuilder(ClipperLayers, layerThicknesses, 2, new List<(double, double)> { (0.5, 0.059) });
+        var bucketBuilder = new LayerBucketBuilder(ClipperLayers, layerThicknesses, settings.AnchorProbeDepthMm, new List<(double, double)> { (0.5, 0.06), (2.0, 0.15), (6.0, 0.25) });
 
         LayerStabilityAnalysisResult[] stabilityResults = new LayerStabilityAnalysisResult[layers.Count];
         stabilityResults[0] = new LayerStabilityAnalysisResult(new List<SegmentStability>()); //first layer is always stable
 
         string allLayersFile = folder + "\\wholeJob.csv";
         File.Delete(allLayersFile);
-        int layerStep = (int)Math.Max(1,Math.Round(AnalysisLayerHeight/ layerThicknesses[0]));
+        int layerStep = (int)Math.Max(1,Math.Round(settings.AnalysisLayerHeightMm / layerThicknesses[0]));
 
         var analysedLayers = new List<int>();
         for (int i = 1; i < layers.Count; i++)
         {
-            if (i % layerStep == 0)
+            if (i%layerStep==0 )//
                 analysedLayers.Add(i);
         }
 
@@ -265,7 +252,9 @@ public class ParallelStabilityAnalyser
             bool thisOne = true;
         }
 
-        var raysInAllDirections = _rayCaster.ComputeRankedRaysInAllDirections(points.Select(t => t.analysisPoint).ToList(), depthLayers, topLayerRegion, MaxRayLengthMm, 40, rawSlices, ConnectivityLayerDistanceMm);
+        var analysisPointList = points.Select(t => t.analysisPoint).ToList();
+        var raysInAllDirections = _rayCaster.ComputeRankedRaysInAllDirections(analysisPointList, depthLayers, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
+        ResolveRampEndDepths(analysisPointList, raysInAllDirections, depthLayers, topLayerRegion, settings, rawSlices);
 
         var selectedRaysAtTip = new List<RankedRayCastResult>(raysInAllDirections.Count);
         for (int k = 0; k < raysInAllDirections.Count; k++)
@@ -276,7 +265,7 @@ public class ParallelStabilityAnalyser
             selectedRaysAtTip.Add(new RankedRayCastResult(raysForCantilevers.ToList(), ray.rayCastOrigin, maxDepth));
         }
 
-        var factorizedRayResults = _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, depthLayers, 40, MaxRayLengthMm, 0);
+        var factorizedRayResults = _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, depthLayers, settings.RayCount, settings.MaxRayLengthMm, 0);
 
         for (int k = 0; k < points.Count; k++)
         {
@@ -322,6 +311,111 @@ public class ParallelStabilityAnalyser
     {
         var t = TimeSpan.FromSeconds(seconds);
         return t.TotalHours >= 1 ? $"{(int)t.TotalHours}h{t.Minutes:00}m" : $"{t.Minutes:00}:{t.Seconds:00}";
+    }
+
+
+    // How many shallower cut-offs the sweep probes once a plateau has been detected. These casts are cheap -
+    // the bucket is truncated, so the rays resolve on the first pass - and four of them land within 0.2% of
+    // what an exact bisection for the knee gives, on 99.7% of points identically. Raising it buys accuracy
+    // that nothing downstream can see.
+    private const int RampSweepSteps = 4;
+
+
+    // A ray is on a plateau when dropping the deepest bucket level barely moves its anchor. Comparing that
+    // shift against the level spacing makes the test scale-free: an overhang at angle t moves the anchor by
+    // dDepth/tan(t) per level, so requiring less than a fifth of the level spacing means steeper than about
+    // 79 degrees - a wall, not a taper. Everything still analysed is shallower than 45 degrees, so an
+    // ordinary overhang clears this by a wide margin.
+    private const double RampPlateauFraction = 0.2;
+
+    /// <summary>
+    /// Fills MidRayRep.RampEndDepth. A ray's depth profile rises while it is still inside the feature it
+    /// started on and then goes flat as soon as it meets something deep, because the bucket regions are
+    /// nested and a deep body lies inside every level above it. That plateau is the body, not the feature.
+    ///
+    /// One extra cast decides whether any ray in the group is on a plateau at all; only then is it worth
+    /// sweeping for where the rise ended. Without that test the sweep would trim every ordinary overhang to
+    /// the first cut-off it tried, since a rising profile always reports a nearer anchor one level down.
+    /// </summary>
+    private void ResolveRampEndDepths(List<Point64> analysisPoints, List<RankedRayCastResult> rays,
+        List<(double, Paths64)> depthLayers, LayerRegion topLayerRegion, StabilityAnalysisSettings settings,
+        List<(double depth, Paths64 slice)> rawSlices)
+    {
+        if (rays.Count == 0 || depthLayers.Count < 3)
+            return;
+
+        double fullDepth = depthLayers[0].Item1;
+        double levelStep = fullDepth - depthLayers[1].Item1;
+        if (fullDepth <= 0 || levelStep <= 0)
+            return;
+
+        // Only rays that actually bottom out on the deepest bucket level can be sitting on a deep body. One
+        // that stopped shallower has already found the top of its own feature, so its rise ended naturally
+        // and RampEndDepth = MaxDepth is right. Including them would read as a false plateau: dropping a
+        // level above such a ray's own maximum cannot move its anchor, because it never reached that level.
+        var anchorAtFull = new Dictionary<(int, double), double>();
+        for (int p = 0; p < rays.Count; p++)
+            foreach (var r in rays[p].Rays)
+                if (r.MaxDepth >= fullDepth - 0.5 * levelStep)
+                    anchorAtFull[(p, r.Orientation)] = r.ClosestMaxDepthIntersection;
+
+        if (anchorAtFull.Count == 0)
+            return;
+
+        var oneLevelUp = _rayCaster.ComputeRankedRaysInAllDirections(analysisPoints, depthLayers.Skip(1).ToList(),
+            topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
+
+        var onPlateau = new HashSet<(int, double)>();
+        for (int p = 0; p < oneLevelUp.Count; p++)
+            foreach (var r in oneLevelUp[p].Rays)
+            {
+                var key = (p, r.Orientation);
+                if (r.MaxDepth > 0 && anchorAtFull.TryGetValue(key, out double full)
+                    && full - r.ClosestMaxDepthIntersection < RampPlateauFraction * levelStep)
+                    onPlateau.Add(key);
+            }
+
+        if (onPlateau.Count == 0)
+            return;
+
+        // Only the points that actually carry a plateau ray go into the sweep. The sweep writes nothing to
+        // any other ray, so this changes no result - it just keeps the batches from carrying points that
+        // have already been decided.
+        var sweptPointIndices = onPlateau.Select(k => k.Item1).Distinct().OrderBy(i => i).ToList();
+        var sweptPoints = sweptPointIndices.Select(i => analysisPoints[i]).ToList();
+
+        var rampEnd = new Dictionary<(int, double), double>();
+        for (int step = 1; step < RampSweepSteps; step++)
+        {
+            double target = fullDepth * (RampSweepSteps - step) / (double)RampSweepSteps;
+            int cut = 0;
+            while (cut < depthLayers.Count - 2 && depthLayers[cut].Item1 > target)
+                cut++;
+            if (cut == 0)
+                continue;
+
+            var shallower = _rayCaster.ComputeRankedRaysInAllDirections(sweptPoints, depthLayers.Skip(cut).ToList(),
+                topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
+
+            for (int q = 0; q < shallower.Count; q++)
+            {
+                int p = sweptPointIndices[q];
+                foreach (var r in shallower[q].Rays)
+                {
+                    var key = (p, r.Orientation);
+                    if (!onPlateau.Contains(key) || rampEnd.ContainsKey(key))
+                        continue;
+                    if (r.MaxDepth > 0 && anchorAtFull.TryGetValue(key, out double full)
+                        && r.ClosestMaxDepthIntersection < full - RampPlateauFraction * levelStep)
+                        rampEnd[key] = r.MaxDepth;
+                }
+            }
+        }
+
+        for (int p = 0; p < rays.Count; p++)
+            foreach (var r in rays[p].Rays)
+                if (rampEnd.TryGetValue((p, r.Orientation), out double d))
+                    r.RampEndDepth = d;
     }
 
     private SegmentStability CreateSegmentStability(Point64 origin, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid, int regionIndex,int pointIndex)

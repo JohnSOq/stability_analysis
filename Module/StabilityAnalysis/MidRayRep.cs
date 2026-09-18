@@ -27,6 +27,17 @@ public class MidRayRep
     /// </summary>
     public bool AnchoredToGlobalMaxDepth;
 
+    /// <summary>
+    /// Depth at which this ray's own taper stops rising, i.e. the last depth reached strictly nearer than
+    /// the anchor. Where a thin feature runs into a much deeper body - a finger growing off a block - the
+    /// depths from here up to MaxDepth are all first reached at the same distance, because the bucket
+    /// regions are nested and the body sits inside every one of them. That plateau is the body, not the
+    /// feature, so taking MaxDepth as the far end of the taper smears the body's depth back along the
+    /// feature and makes it far too stiff. Equals MaxDepth when there is no such plateau, which is the
+    /// ordinary tapered overhang.
+    /// </summary>
+    public double RampEndDepth;
+
     public MidRayRep( double orientation, double closestContourIntersection, double maxDepth, double closestMaxDepthIntersection, bool maxDepthReachesContour = false)
     {
         Orientation = orientation;
@@ -34,6 +45,7 @@ public class MidRayRep
         MaxDepth = maxDepth;
         ClosestMaxDepthIntersection = closestMaxDepthIntersection;
         MaxDepthReachesContour = maxDepthReachesContour;
+        RampEndDepth = maxDepth;
     }
 }
 
@@ -44,6 +56,7 @@ public class FactorizedMidRayRep : MidRayRep
 
     public FactorizedMidRayRep(MidRayRep baseRayRep, double factorizationAtMid, double factorizationDownCenter) : base(baseRayRep.Orientation, baseRayRep.ClosestContourIntersection, baseRayRep.MaxDepth, baseRayRep.ClosestMaxDepthIntersection, baseRayRep.MaxDepthReachesContour)
     {
+        RampEndDepth = baseRayRep.RampEndDepth;
         FactorizationAtMid = factorizationAtMid;
         FactorizationDownCenter = factorizationDownCenter;
     }
