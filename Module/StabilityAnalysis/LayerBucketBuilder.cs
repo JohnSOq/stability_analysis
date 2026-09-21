@@ -1,4 +1,4 @@
-using Clipper2ZLib;
+﻿using Clipper2ZLib;
 
 namespace StabilityAnalysis;
 
@@ -28,6 +28,10 @@ public sealed class LayerBucketBuilder
     private readonly (double depth, int birthLayer)[][] _bucketPlan;
     private readonly (double depth, int birthLayer)[][] _slicePlan;
 
+    // Top of each layer above the plate. An entry born at layer b and read at layer L spans exactly
+    // _height[L] - _height[b] of real material, whatever depth the ladder has accumulated for it.
+    private readonly double[] _height;
+
     /// <param name="layers">All layers of the job, bottom first.</param>
     /// <param name="layerThicknesses">Thickness of each layer, same indexing as <paramref name="layers"/>.</param>
     public LayerBucketBuilder(IReadOnlyList<Paths64> layers, IReadOnlyList<double> layerThicknesses,
@@ -36,6 +40,14 @@ public sealed class LayerBucketBuilder
         _layers = layers;
         _bucketPlan = new (double, int)[layers.Count][];
         _slicePlan = new (double, int)[layers.Count][];
+
+        _height = new double[layers.Count];
+        double accumulated = 0;
+        for (int i = 0; i < layers.Count; i++)
+        {
+            accumulated += layerThicknesses[i];
+            _height[i] = accumulated;
+        }
 
         // The ladder is pure arithmetic - no geometry - so the whole history can be replayed for a few
         // microseconds. It has to be replayed rather than derived, because coarsening only ever deletes
@@ -101,10 +113,25 @@ public sealed class LayerBucketBuilder
 
             // Once the window is empty every deeper one is too, so stop clipping and hand out the same
             // empty result. Callers only read it.
-            result[i] = (plan[i].depth, running);
+            // The ladder is seeded at construction with entries reaching maxDepth, so until the build is that
+            // tall an entry claims more depth than lies beneath it - and all of those hold the same window,
+            // the whole part so far. Reporting the claimed depth invents material: a point 2.64mm above the
+            // plate came back anchored at 5.91mm. Worse, identical geometry across those entries means a ray
+            // reaches them all at one distance, which is indistinguishable from a vertical wall and
+            // fabricates a knee. Report what the window actually spans.
+            double spanned = _height[layerIndex] - _height[plan[i].birthLayer];
+            result[i] = (Math.Min(plan[i].depth, spanned), running);
         }
 
-        return result.ToList();
+        // Clamping collapses the invented entries onto a single depth; keep the deepest of the run so the
+        // ladder stays strictly decreasing. The duplicates carry identical geometry and contribute nothing
+        // but the false plateau.
+        var trimmed = new List<(double, Paths64)>(result.Length);
+        foreach (var entry in result)
+            if (trimmed.Count == 0 || entry.Item1 < trimmed[^1].Item1 - 1e-9)
+                trimmed.Add(entry);
+
+        return trimmed;
     }
 
     /// <summary>

@@ -571,6 +571,13 @@ public class SimplifiedRayCaster
 
                     var ray = rays[rIdx];
                     var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), ray.Orientation);
+                    // Sampled just past the anchor, NOT at the end of the capped lever where the mid region
+                    // actually begins. The fan is cast against maxRankContour, the region at StableDepth, and
+                    // only a point past the anchor is guaranteed to lie inside it - from the lever end every
+                    // ray misses and factorizeShrinkage returns zero for want of a signal, taking the whole
+                    // anchor rotation with it. Moving this needs the fan cast against the depth region at the
+                    // lever instead, which is per ray rather than per StableDepth group and so breaks the
+                    // batching this method is built around.
                     var midIntersectionPoint = resultOrigin + new Point64(rayDirection, ray.ClosestMaxDepthIntersection + 0.05);
 
                     for (int d = 0; d < rayCount; d++)

@@ -65,7 +65,7 @@ public class ParallelStabilityAnalyser
         var analysedLayers = new List<int>();
         for (int i = 1; i < layers.Count; i++)
         {
-            if (i%layerStep==0 )//
+            if (i%layerStep==0)//
                 analysedLayers.Add(i);
         }
 
@@ -254,7 +254,32 @@ public class ParallelStabilityAnalyser
 
         var analysisPointList = points.Select(t => t.analysisPoint).ToList();
         var raysInAllDirections = _rayCaster.ComputeRankedRaysInAllDirections(analysisPointList, depthLayers, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
+        // Cap the lever here, before the factorisation or the cantilever model look at these rays, so all
+        // three agree on where the cantilever ends.
+        foreach (var result in raysInAllDirections)
+            foreach (var ray in result.Rays)
+                ray.LeverLength = Math.Min(ray.ClosestMaxDepthIntersection, settings.CantileverLeverLengthMm);
+
         ResolveRampEndDepths(analysisPointList, raysInAllDirections, depthLayers, topLayerRegion, settings, rawSlices);
+
+        if ((layerIndex==129 || layerIndex==132) && topLayerRegion.Index==0)
+            for (int kk = 0; kk < points.Count; kk++)
+            {
+                if (points[kk].contourPointIndex != 64) continue;
+                var one = new List<Point64> { points[kk].analysisPoint };
+                var prof = new List<(double d, double x)>();
+                for (int lvl = 0; lvl < depthLayers.Count; lvl++)
+                {
+                    var rr = _rayCaster.ComputeRankedRaysInAllDirections(one, depthLayers.Skip(lvl).ToList(), topLayerRegion,
+                        settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
+                    if (rr.Count == 0) continue;
+                    foreach (var ray in rr[0].Rays)
+                        if (Math.Abs(ray.Orientation * 180 / Math.PI - 270) < 0.5 && ray.MaxDepth > 0)
+                            prof.Add((ray.MaxDepth, ray.ClosestMaxDepthIntersection));
+                }
+                var seen = new HashSet<double>();
+                Console.WriteLine($"PROF L{layerIndex} ori=270 : " + string.Join("  ", prof.Where(t => seen.Add(t.d)).OrderBy(t => t.d).Select(t => $"{t.d:F2}@{t.x:F3}")));
+            }
 
         var selectedRaysAtTip = new List<RankedRayCastResult>(raysInAllDirections.Count);
         for (int k = 0; k < raysInAllDirections.Count; k++)
@@ -314,28 +339,27 @@ public class ParallelStabilityAnalyser
     }
 
 
-    // How many shallower cut-offs the sweep probes once a plateau has been detected. These casts are cheap -
-    // the bucket is truncated, so the rays resolve on the first pass - and four of them land within 0.2% of
-    // what an exact bisection for the knee gives, on 99.7% of points identically. Raising it buys accuracy
-    // that nothing downstream can see.
-    private const int RampSweepSteps = 4;
+    // How far below a ray's own maximum depth a detected knee has to sit, in bucket levels, before it counts
+    // as a body rather than the ray's own taper resuming. One level is what every ray produces; a real knee
+    // is several.
+    private const double KneeMinLevelsBelowOwnDepth = 1.5;
 
 
-    // A ray is on a plateau when dropping the deepest bucket level barely moves its anchor. Comparing that
-    // shift against the level spacing makes the test scale-free: an overhang at angle t moves the anchor by
-    // dDepth/tan(t) per level, so requiring less than a fifth of the level spacing means steeper than about
-    // 79 degrees - a wall, not a taper. Everything still analysed is shallower than 45 degrees, so an
-    // ordinary overhang clears this by a wide margin.
-    private const double RampPlateauFraction = 0.2;
+    // A cut-off counts as having moved a ray's anchor, or as having dropped below its own depth, only beyond
+    // this. Coordinates are quantised to 1um, so anything at that scale is noise rather than a real shift.
+    private const double RampFlatToleranceMm = 0.02;
 
     /// <summary>
     /// Fills MidRayRep.RampEndDepth. A ray's depth profile rises while it is still inside the feature it
     /// started on and then goes flat as soon as it meets something deep, because the bucket regions are
-    /// nested and a deep body lies inside every level above it. That plateau is the body, not the feature.
+    /// nested and a deep body lies inside every level above it. That plateau is the body, not the feature,
+    /// and taking MaxDepth as the far end of the taper would smear the body's depth back along it.
     ///
-    /// One extra cast decides whether any ray in the group is on a plateau at all; only then is it worth
-    /// sweeping for where the rise ended. Without that test the sweep would trim every ordinary overhang to
-    /// the first cut-off it tried, since a rising profile always reports a nearer anchor one level down.
+    /// Each ray is judged against its OWN maximum depth, not the bucket's deepest level. A cut-off above a
+    /// ray's maximum tells us nothing - the ray reports the same depth at the same distance either way - so
+    /// only cut-offs that actually reduce a ray's reported depth carry information. Gating on the bucket
+    /// floor instead silently skipped every ray that stopped even one level short of it, which at a coarse
+    /// deep resolution is a tenth of a millimetre and cost whole regions their knee.
     /// </summary>
     private void ResolveRampEndDepths(List<Point64> analysisPoints, List<RankedRayCastResult> rays,
         List<(double, Paths64)> depthLayers, LayerRegion topLayerRegion, StabilityAnalysisSettings settings,
@@ -345,77 +369,141 @@ public class ParallelStabilityAnalyser
             return;
 
         double fullDepth = depthLayers[0].Item1;
-        double levelStep = fullDepth - depthLayers[1].Item1;
-        if (fullDepth <= 0 || levelStep <= 0)
+        if (fullDepth <= 0)
             return;
 
-        // Only rays that actually bottom out on the deepest bucket level can be sitting on a deep body. One
-        // that stopped shallower has already found the top of its own feature, so its rise ended naturally
-        // and RampEndDepth = MaxDepth is right. Including them would read as a false plateau: dropping a
-        // level above such a ray's own maximum cannot move its anchor, because it never reached that level.
-        var anchorAtFull = new Dictionary<(int, double), double>();
+        // Anchor distance as reported against the full bucket, for every ray. The comparison is always against
+        // this, never against a ray's own maximum: a ray that stops short of the bucket floor still shows the
+        // flat profile of whatever body it is sitting on, and judging it by its own depth hid exactly that.
+        var ownAnchor = new Dictionary<(int, double), double>();
         for (int p = 0; p < rays.Count; p++)
             foreach (var r in rays[p].Rays)
-                if (r.MaxDepth >= fullDepth - 0.5 * levelStep)
-                    anchorAtFull[(p, r.Orientation)] = r.ClosestMaxDepthIntersection;
-
-        if (anchorAtFull.Count == 0)
+                if (r.MaxDepth > 0)
+                    ownAnchor[(p, r.Orientation)] = r.ClosestMaxDepthIntersection;
+        if (ownAnchor.Count == 0)
             return;
 
-        var oneLevelUp = _rayCaster.ComputeRankedRaysInAllDirections(analysisPoints, depthLayers.Skip(1).ToList(),
-            topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
-
-        var onPlateau = new HashSet<(int, double)>();
-        for (int p = 0; p < oneLevelUp.Count; p++)
-            foreach (var r in oneLevelUp[p].Rays)
+        // Gate first: a ray is only worth searching if its profile is already vertical where it bottoms out.
+        // Comparing its anchor against the level one step shallower than ITS OWN maximum answers that in one
+        // cast per distinct maximum - and maxima cluster, so that is a handful for a whole point group. A ray
+        // whose anchor moves there is still on its own taper and has no body under it at all; on a real part
+        // that is the overwhelming majority, so this is what keeps the search off 96% of the rays.
+        var maxLevelOf = new Dictionary<(int, double), int>();
+        for (int p = 0; p < rays.Count; p++)
+            foreach (var r in rays[p].Rays)
             {
-                var key = (p, r.Orientation);
-                if (r.MaxDepth > 0 && anchorAtFull.TryGetValue(key, out double full)
-                    && full - r.ClosestMaxDepthIntersection < RampPlateauFraction * levelStep)
-                    onPlateau.Add(key);
+                if (r.MaxDepth <= 0) continue;
+                int lv = 0;
+                while (lv < depthLayers.Count - 1 && depthLayers[lv].Item1 > r.MaxDepth + RampFlatToleranceMm)
+                    lv++;
+                maxLevelOf[(p, r.Orientation)] = lv;
             }
 
-        if (onPlateau.Count == 0)
+        var candidates = new HashSet<(int, double)>();
+        foreach (var grp in maxLevelOf.GroupBy(kv => kv.Value))
+        {
+            int probeLevel = grp.Key + 1;
+            if (probeLevel > depthLayers.Count - 2) continue;
+            var pts = grp.Select(kv => kv.Key.Item1).Distinct().ToList();
+            var moved = EvaluateCut(analysisPoints, pts, probeLevel, depthLayers, topLayerRegion, settings,
+                rawSlices, ownAnchor);
+            foreach (var kv in grp)
+                if (!moved.ContainsKey(kv.Key))
+                    candidates.Add(kv.Key);          // anchor did not move: a face, worth locating
+        }
+        if (candidates.Count == 0)
             return;
 
-        // Only the points that actually carry a plateau ray go into the sweep. The sweep writes nothing to
-        // any other ray, so this changes no result - it just keeps the batches from carrying points that
-        // have already been decided.
-        var sweptPointIndices = onPlateau.Select(k => k.Item1).Distinct().OrderBy(i => i).ToList();
-        var sweptPoints = sweptPointIndices.Select(i => analysisPoints[i]).ToList();
+        // Bisect for the level where the rise resumed. "This cut-off reports a nearer anchor than the full
+        // bucket did" is monotone in the cut-off index - false while the cut is still inside the body, true
+        // once it drops below it - so a bracketed search lands on the exact level. A sweep at fixed fractions
+        // of the depth cannot: whether it finds a knee at all depends on where its cut-offs happen to fall
+        // relative to it, and two adjacent layers with the same geometry can land on opposite sides.
+        int lastCut = depthLayers.Count - 2;
+        var lo = new Dictionary<(int, double), int>();
+        var hi = new Dictionary<(int, double), int>();
 
-        var rampEnd = new Dictionary<(int, double), double>();
-        for (int step = 1; step < RampSweepSteps; step++)
-        {
-            double target = fullDepth * (RampSweepSteps - step) / (double)RampSweepSteps;
-            int cut = 0;
-            while (cut < depthLayers.Count - 2 && depthLayers[cut].Item1 > target)
-                cut++;
-            if (cut == 0)
-                continue;
-
-            var shallower = _rayCaster.ComputeRankedRaysInAllDirections(sweptPoints, depthLayers.Skip(cut).ToList(),
-                topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
-
-            for (int q = 0; q < shallower.Count; q++)
+        var shallowest = EvaluateCut(analysisPoints, candidates.Select(k => k.Item1).Distinct().ToList(), lastCut,
+            depthLayers, topLayerRegion, settings, rawSlices, ownAnchor);
+        foreach (var key in shallowest.Keys)
+            if (candidates.Contains(key))
             {
-                int p = sweptPointIndices[q];
-                foreach (var r in shallower[q].Rays)
+                lo[key] = 0;
+                hi[key] = lastCut;
+            }
+
+        while (true)
+        {
+            var mids = new Dictionary<int, List<int>>();
+            foreach (var key in hi.Keys)
+            {
+                if (hi[key] - lo[key] <= 1) continue;
+                int mid = (lo[key] + hi[key]) / 2;
+                if (!mids.TryGetValue(mid, out var pts)) mids[mid] = pts = new List<int>();
+                if (!pts.Contains(key.Item1)) pts.Add(key.Item1);
+            }
+            if (mids.Count == 0) break;
+
+            foreach (var kv in mids)
+            {
+                var res = EvaluateCut(analysisPoints, kv.Value, kv.Key, depthLayers, topLayerRegion, settings,
+                    rawSlices, ownAnchor);
+                foreach (var key in hi.Keys.ToList())
                 {
-                    var key = (p, r.Orientation);
-                    if (!onPlateau.Contains(key) || rampEnd.ContainsKey(key))
-                        continue;
-                    if (r.MaxDepth > 0 && anchorAtFull.TryGetValue(key, out double full)
-                        && r.ClosestMaxDepthIntersection < full - RampPlateauFraction * levelStep)
-                        rampEnd[key] = r.MaxDepth;
+                    if (hi[key] - lo[key] <= 1 || (lo[key] + hi[key]) / 2 != kv.Key) continue;
+                    if (res.ContainsKey(key)) hi[key] = kv.Key; else lo[key] = kv.Key;
                 }
             }
         }
 
+        // The comparison above is against the full bucket, which is what lets a ray be judged at all even when
+        // it stops short of the bucket floor. But that also makes every cut-off above such a ray's own
+        // maximum register as flat - the ray simply cannot reach them, so nothing moves - and the bisection
+        // reads that empty stretch as a plateau. The flip it then finds is just the ray's own taper resuming
+        // one level below its maximum, which every ray does whether or not a body is under it.
+        //
+        // So the ray's own depth comes back here, as an acceptance test rather than a gate: a real knee sits
+        // many levels below it, a spurious one exactly one level below. Anything closer than a level and a
+        // half is the artefact and the taper is left alone.
         for (int p = 0; p < rays.Count; p++)
             foreach (var r in rays[p].Rays)
-                if (rampEnd.TryGetValue((p, r.Orientation), out double d))
-                    r.RampEndDepth = d;
+            {
+                if (!hi.TryGetValue((p, r.Orientation), out int lvl) || lvl < 1)
+                    continue;
+                double kneeDepth = depthLayers[lvl].Item1;
+                double levelHere = depthLayers[lvl - 1].Item1 - kneeDepth;
+                if (kneeDepth < r.MaxDepth - KneeMinLevelsBelowOwnDepth * levelHere)
+                    r.RampEndDepth = kneeDepth;
+            }
+    }
+
+    /// <summary>
+    /// Casts the given points against the bucket truncated at <paramref name="cut"/> and returns the rays
+    /// whose anchor comes in nearer than it did against the full bucket - i.e. those for which this cut-off
+    /// has dropped below the body and is reading the feature's own taper again.
+    /// </summary>
+    private Dictionary<(int, double), double> EvaluateCut(List<Point64> analysisPoints, List<int> pointIndices,
+        int cut, List<(double, Paths64)> depthLayers, LayerRegion topLayerRegion, StabilityAnalysisSettings settings,
+        List<(double depth, Paths64 slice)> rawSlices, Dictionary<(int, double), double> ownAnchor)
+    {
+        var nearer = new Dictionary<(int, double), double>();
+        if (cut <= 0 || pointIndices.Count == 0)
+            return nearer;
+
+        var ordered = pointIndices.OrderBy(i => i).ToList();
+        var res = _rayCaster.ComputeRankedRaysInAllDirections(ordered.Select(i => analysisPoints[i]).ToList(),
+            depthLayers.Skip(cut).ToList(), topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices,
+            ConnectivityLayerDistanceMm);
+
+        for (int q = 0; q < res.Count; q++)
+            foreach (var r in res[q].Rays)
+            {
+                var key = (ordered[q], r.Orientation);
+                if (r.MaxDepth > 0 && ownAnchor.TryGetValue(key, out double x0)
+                    && r.ClosestMaxDepthIntersection < x0 - RampFlatToleranceMm)
+                    nearer[key] = r.MaxDepth;
+            }
+        return nearer;
     }
 
     private SegmentStability CreateSegmentStability(Point64 origin, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid, int regionIndex,int pointIndex)

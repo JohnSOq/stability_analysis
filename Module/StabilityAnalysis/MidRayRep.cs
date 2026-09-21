@@ -38,6 +38,19 @@ public class MidRayRep
     /// </summary>
     public double RampEndDepth;
 
+    /// <summary>
+    /// Free length of the outer cantilever: the distance to this ray's anchor, but never longer than
+    /// StabilityAnalysisSettings.CantileverLeverLengthMm. Capped here rather than in the cantilever model so
+    /// that everything downstream agrees on where the cantilever ends - the mid region begins there, and the
+    /// shrinkage factorisation for that region is sampled there. Reading the uncapped anchor instead left a
+    /// stretch between the two that belonged to neither, and had the factorisation characterising material
+    /// well beyond the span it was weighting.
+    ///
+    /// ClosestMaxDepthIntersection stays as measured: the taper slope is inferred from the depth the ray
+    /// actually reached and the distance it took to get there, so that pair has to survive the cap.
+    /// </summary>
+    public double LeverLength;
+
     public MidRayRep( double orientation, double closestContourIntersection, double maxDepth, double closestMaxDepthIntersection, bool maxDepthReachesContour = false)
     {
         Orientation = orientation;
@@ -46,6 +59,7 @@ public class MidRayRep
         ClosestMaxDepthIntersection = closestMaxDepthIntersection;
         MaxDepthReachesContour = maxDepthReachesContour;
         RampEndDepth = maxDepth;
+        LeverLength = closestMaxDepthIntersection;
     }
 }
 
@@ -57,6 +71,7 @@ public class FactorizedMidRayRep : MidRayRep
     public FactorizedMidRayRep(MidRayRep baseRayRep, double factorizationAtMid, double factorizationDownCenter) : base(baseRayRep.Orientation, baseRayRep.ClosestContourIntersection, baseRayRep.MaxDepth, baseRayRep.ClosestMaxDepthIntersection, baseRayRep.MaxDepthReachesContour)
     {
         RampEndDepth = baseRayRep.RampEndDepth;
+        LeverLength = baseRayRep.LeverLength;
         FactorizationAtMid = factorizationAtMid;
         FactorizationDownCenter = factorizationDownCenter;
     }

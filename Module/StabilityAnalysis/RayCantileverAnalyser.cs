@@ -97,8 +97,7 @@ public class RayCantileverAnalyser
         // against a rib the full lever arm, and since a base rotation moves the tip by theta*lDown whatever
         // the section, no amount of stiffness from the rib could offset it.
         double measuredAnchor = Math.Max(ray.ClosestMaxDepthIntersection, MinCantileverLengthMm);
-        double lDown = Math.Min(measuredAnchor, settings.CantileverLeverLengthMm);
-        lDown = Math.Max(Math.Max(lDown, contourOffset), MinCantileverLengthMm);
+        double lDown = Math.Max(Math.Max(ray.LeverLength, contourOffset), MinCantileverLengthMm);
 
         // The ray measured one point of the taper - layerDepth reached at measuredAnchor - so their ratio is
         // its slope, and re-evaluating at the capped lever keeps the section consistent with the span being
@@ -163,8 +162,18 @@ public class RayCantileverAnalyser
 
 
         //compute rotation at cantilever base
-        var midLength = ray.ClosestContourIntersection - ray.ClosestMaxDepthIntersection;
-        var midThickness = settings.ProcessParameters.PowderMeltPoolDepth + layerDepth;
+        // The mid region starts where the cantilever ends, not at the anchor. Measuring it from the anchor
+        // left the stretch between the capped lever and the anchor in neither, and made the driving load
+        // depend on where the anchor happened to land rather than on how much material lies beyond the span
+        // being analysed.
+        var midLength = ray.ClosestContourIntersection - lDown;
+        // The depth the cantilever attaches over, which is its own base section - not the stable depth read
+        // at the tip. The FE reference this rotation is fitted to measures the chord across exactly that
+        // height, on a body taken as unbounded below, so the body's own thickness never enters. Using the
+        // tip's stable depth made the rotation depend on how much part happened to lie under the point being
+        // analysed: on a uniform bar, two points at different heights got 3.00 and 6.12 for a region that is
+        // identical in both cases.
+        var midThickness = hBase;
         double anchorRotation = -GetAnchorRotation(settings.ProcessParameters, midLength, midThickness)*ray.FactorizationAtMid*settings.MidDeformationScale; //negative rotation = tip goes up
         double localTipForce = -6* I_eff * anchorRotation / (lDown * lDown) ;
         double localTipMomentFromAnchor = -2 * I_eff * anchorRotation / lDown;
