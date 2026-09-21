@@ -23,6 +23,8 @@ Background:
 		| f30.6mm     | finger_30deg_6mm  |  40.218 |  -5.496 | 6.96 | 0.0063    |
 		| f20.3mm     | finger_20deg_3mm  | -34.514 | -31.818 | 6.96 | 0.0080    |
 		| f20.12mm    | finger_20deg_12mm | -11.377 | -42.845 | 6.96 | 0.0170    |
+		| f20.20mm    | finger_20deg_20mm | -67.775 | -29.376 | 6.96 | 0.0250    |
+		| f20.30mm    | finger_20deg_30mm |   0.003 | -31.207 | 6.96 | 0.0270    |
 		| f20.6mm.low | finger_20deg_6mm  | -22.947 | -22.548 | 2.73 |           |
 		| d48.corner  | semi_dome_48mm_6mm  | -60.162 | -55.537 | 13.53 | 0.0046  |
 		| d48.curve   | semi_dome_48mm_6mm  | -44.414 | -70.763 | 13.53 | 0.0017  |
@@ -43,23 +45,14 @@ Examples:
 	| f20.6mm  | height 7mm against 2.7mm    | 1      | f20.6mm.low | 1%        |
 	| f20.3mm  | width 3mm against 6mm       | 0.625  | f20.6mm     | 10%       |
 	| f20.12mm | width 12mm against 6mm      | 1.328  | f20.6mm     | 10%       |
+	| f20.20mm | width 20mm against 12mm     | 1.470  | f20.12mm    | 10%       |
+	| f20.30mm | width 30mm against 20mm     | 1.080  | f20.20mm    | 10%       |
 	| f10.6mm  | angle 10deg against 20deg   | 2.656  | f20.6mm     | 10%       |
 	| f15.6mm  | angle 15deg against 20deg   | 1.641  | f20.6mm     | 10%       |
 	| f30.6mm  | angle 30deg against 20deg   | 0.492  | f20.6mm     | 10%       |
 	| d48.corner | corner against curve D48  | 2.706  | d48.curve   | 10%       |
 	| d96.corner | corner against curve D96  | 3.000  | d96.curve   | 10%       |
-
-@Integration-Test @Expensive
-Scenario Outline: Measurement points that only need to be ordered
-	Then <left> has a <relation> deformation than <factor> times <right> within <tolerance>
-
-# The cone is a closed ring, so a ray from any point on it runs into material in every direction - a
-# different support situation from the free-ended fingers, and not one the ratios above are a fair test
-# of. Only the ordering is asserted here. For reference the FE puts it at 1.875 x the 25deg finger, so
-# there is room to tighten this to an equality once the model tracks it.
-Examples:
-	| left     | relation | factor | right   | tolerance |
-	| hc25.6mm | higher   | 1      | f25.6mm | 0         |
+	| hc25.6mm   | cone against 25deg finger | 1.875  | f25.6mm     | 10%       |
 
 @Integration-Test @Expensive
 Scenario: Accuracy against the FE reference

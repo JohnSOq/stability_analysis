@@ -290,7 +290,7 @@ public class ParallelStabilityAnalyser
             selectedRaysAtTip.Add(new RankedRayCastResult(raysForCantilevers.ToList(), ray.rayCastOrigin, maxDepth));
         }
 
-        var factorizedRayResults = _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, depthLayers, settings.RayCount, settings.MaxRayLengthMm, 0);
+        var factorizedRayResults = _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0);
 
         for (int k = 0; k < points.Count; k++)
         {

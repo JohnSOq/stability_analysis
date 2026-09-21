@@ -503,15 +503,15 @@ public class SimplifiedRayCaster
     ///    per-ray loop - it doesn't actually depend on which ray you're on (only factorizeShrinkage's use of
     ///    the ray's Orientation does). The original recomputed it once per ray anyway; here it's computed once
     ///    per result and all results' center fans are batched into a single Execute, regardless of StableDepth.
-    ///  - "mid intersection" ray-fan: one per (result, ray) pair, cast against that result's maxRankContour -
-    ///    batched per distinct StableDepth group (one Execute per group, covering every ray of every result in
-    ///    that group) instead of one Execute per ray per direction.
+    ///  - "mid intersection" ray-fan: one per (result, ray) pair, cast from that ray's cantilever end against
+    ///    the same layerRegion - so this is one Execute for every ray of every result, instead of one per ray
+    ///    per direction.
     /// Every ray-fan direction is itself tagged via Point64.Z and a ZCallback (same mechanism as
     /// ComputeRankedRaysInAllDirections's list overload), so the flat Clipper output can be split back out
     /// per (result, ray, direction) after the batched Execute.
     /// </summary>
     public List<FactorizedRankedRayCastResult> FactorizeRankedRayCastResut(List<RankedRayCastResult> originalResults,
-        LayerRegion layerRegion, List<(double, Paths64)> depthLayers, int rayCount, double maxRayLength, double contourOffset)
+        LayerRegion layerRegion, int rayCount, double maxRayLength, double contourOffset)
     {
         int n = originalResults.Count;
         var results = new List<FactorizedRankedRayCastResult>(n);
@@ -546,62 +546,75 @@ public class SimplifiedRayCaster
             centerResultPerAnalysis[i] = new SingleLayerRayCastResult(orientation2Distance);
         }
 
-        // ---- Part B: "mid intersection" ray-fan, one per (result, ray), grouped by StableDepth. ----
+        // ---- Part B: "mid intersection" ray-fan, one per (result, ray). ----
         // midResultByRequest[i][rIdx] holds the fan for the rIdx-th ray of originalResults[i].
+        //
+        // Cast from the end of the cantilever, against the same layerRegion the centre fan uses. That is the
+        // region midLength is measured against, so the factor and the load it scales finally describe the
+        // same material; and the cantilever end is always inside it, since the lever never runs past the
+        // contour. One shared clip region means the whole thing is a single batch.
         var midResultByRequest = new SingleLayerRayCastResult[n][];
+        var requestOwners = new List<(int resultIndex, int rayIndex)>();
+        var requestLever = new List<double>();
+        var midRays = new List<(long tag, Point64 origin, Point64 rayEnd)>();
+
         for (int i = 0; i < n; i++)
-            midResultByRequest[i] = new SingleLayerRayCastResult[originalResults[i].Rays.Count];
-
-        foreach (var group in Enumerable.Range(0, n).ToLookup(i => originalResults[i].StableDepth))
         {
-            var maxRankContour = depthLayers.First(t => t.Item1 <= group.Key).Item2;
+            var rays = originalResults[i].Rays;
+            midResultByRequest[i] = new SingleLayerRayCastResult[rays.Count];
+            var resultOrigin = originalResults[i].rayCastOrigin;
 
-            // Flatten every (result, ray) pair sharing this StableDepth into one sequential request list.
-            var requestOwners = new List<(int resultIndex, int rayIndex)>();
-            var midRays = new List<(long tag, Point64 origin, Point64 rayEnd)>();
-
-            foreach (int i in group)
+            for (int rIdx = 0; rIdx < rays.Count; rIdx++)
             {
-                var rays = originalResults[i].Rays;
-                var resultOrigin = originalResults[i].rayCastOrigin;
-                for (int rIdx = 0; rIdx < rays.Count; rIdx++)
+                var ray = rays[rIdx];
+                double lever = Math.Max(ray.LeverLength, contourOffset);
+
+                int requestIndex = requestOwners.Count;
+                requestOwners.Add((i, rIdx));
+                requestLever.Add(lever);
+
+                var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), ray.Orientation);
+                var midIntersectionPoint = resultOrigin + new Point64(rayDirection, lever);
+
+                for (int d = 0; d < rayCount; d++)
                 {
-                    int requestIndex = requestOwners.Count;
-                    requestOwners.Add((i, rIdx));
-
-                    var ray = rays[rIdx];
-                    var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), ray.Orientation);
-                    // Sampled just past the anchor, NOT at the end of the capped lever where the mid region
-                    // actually begins. The fan is cast against maxRankContour, the region at StableDepth, and
-                    // only a point past the anchor is guaranteed to lie inside it - from the lever end every
-                    // ray misses and factorizeShrinkage returns zero for want of a signal, taking the whole
-                    // anchor rotation with it. Moving this needs the fan cast against the depth region at the
-                    // lever instead, which is per ray rather than per StableDepth group and so breaks the
-                    // batching this method is built around.
-                    var midIntersectionPoint = resultOrigin + new Point64(rayDirection, ray.ClosestMaxDepthIntersection + 0.05);
-
-                    for (int d = 0; d < rayCount; d++)
-                    {
-                        long tag = requestIndex * (long)rayCount + d + 1;
-                        var dir = RotateNormal(new Point64(clipperUnitLength, 0), d * angleStep);
-                        var vec = new Point64(dir, maxRayLength);
-                        var rayEnd = new Point64(midIntersectionPoint.X + vec.X, midIntersectionPoint.Y + vec.Y);
-                        midRays.Add((tag, midIntersectionPoint, rayEnd));
-                    }
+                    long tag = requestIndex * (long)rayCount + d + 1;
+                    var dir = RotateNormal(new Point64(clipperUnitLength, 0), d * angleStep);
+                    var vec = new Point64(dir, maxRayLength);
+                    var rayEnd = new Point64(midIntersectionPoint.X + vec.X, midIntersectionPoint.Y + vec.Y);
+                    midRays.Add((tag, midIntersectionPoint, rayEnd));
                 }
             }
+        }
 
-            if (requestOwners.Count == 0)
-                continue;
-            var midDistances = BatchFirstContourIntersections(maxRankContour, midRays);
+        if (requestOwners.Count > 0)
+        {
+            var midDistances = BatchFirstContourIntersections(layerRegion.ContourAndHoles, midRays);
 
             for (int requestIndex = 0; requestIndex < requestOwners.Count; requestIndex++)
             {
+                var (resultIndex, rayIndex) = requestOwners[requestIndex];
+                double lever = requestLever[requestIndex];
+                double rayOrientation = originalResults[resultIndex].Rays[rayIndex].Orientation;
+
                 var orientation2Distance = new List<(double, double)>(rayCount);
                 for (int d = 0; d < rayCount; d++)
-                    orientation2Distance.Add((d * angleStep, midDistances[requestIndex * rayCount + d]));
+                {
+                    double orientation = d * angleStep;
+                    double reach = midDistances[requestIndex * rayCount + d];
 
-                var (resultIndex, rayIndex) = requestOwners[requestIndex];
+                    // Drop whatever the cantilever already spans. Everything on the analysis point's side of
+                    // the line through it perpendicular to this ray IS the beam, so counting it here counts
+                    // the same material twice - and it lies squarely opposite the mid region, so on a finger
+                    // only twice as wide as the lever it cancels the mid region exactly and the factor
+                    // collapses to zero. A fan ray leaning back by alpha leaves that slab at lever/cos(alpha).
+                    double back = -Math.Cos(orientation - rayOrientation);
+                    if (back > SlabClipMinCosine)
+                        reach = Math.Max(reach - lever / back, 0.0);
+
+                    orientation2Distance.Add((orientation, reach));
+                }
+
                 midResultByRequest[resultIndex][rayIndex] = new SingleLayerRayCastResult(orientation2Distance);
             }
         }
@@ -762,6 +775,10 @@ public class SimplifiedRayCaster
             }
         }
     }
+
+    // Below this the slab boundary is so far along the fan ray that the ray never leaves the cantilever's
+    // own footprint, and the whole of it is dropped - which is what the slab says. Only guards the divide.
+    private const double SlabClipMinCosine = 1e-9;
 
     private double factorizeShrinkage(double inwardOrientation, SingleLayerRayCastResult rayCasts)
     {
