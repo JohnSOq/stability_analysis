@@ -24,7 +24,7 @@ public class ParallelStabilityAnalyser
     // Depth spacing of the slices probed when checking whether a ray connects downwards to its anchor.
     // Finer costs more Clipper passes; coarser risks breaking the contact chain on a steeply tilted thin
     // wall, where the wall shifts sideways by more than its own thickness between probed slices.
-    private const double ConnectivityLayerDistanceMm = 0.2;
+    private const double ConnectivityLayerDistanceMm = 0.1;
 
     // A contour point needs no stability analysis at all when the material below it falls away no steeper
     // than this angle, measured from horizontal - the classic self-supporting limit. The probe depth only
@@ -53,7 +53,7 @@ public class ParallelStabilityAnalyser
         if (layerThicknesses[0] <= 0 && layers.Count > 1)
             layerThicknesses[0] = layerThicknesses[1]; //a first slice sitting on z=0 carries no height of its own
 
-        var bucketBuilder = new LayerBucketBuilder(ClipperLayers, layerThicknesses, settings.AnchorProbeDepthMm, new List<(double, double)> { (0.5, 0.06), (2.0, 0.15), (6.0, 0.25) });
+        var bucketBuilder = new LayerBucketBuilder(ClipperLayers, layerThicknesses, settings.AnchorProbeDepthMm, new List<(double, double)> { (1.0, 0.1), (2.0, 0.2), (6.0, 0.3), (100.0, 0.5) });
 
         LayerStabilityAnalysisResult[] stabilityResults = new LayerStabilityAnalysisResult[layers.Count];
         stabilityResults[0] = new LayerStabilityAnalysisResult(new List<SegmentStability>()); //first layer is always stable

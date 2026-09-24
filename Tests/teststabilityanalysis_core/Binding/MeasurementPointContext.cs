@@ -57,12 +57,9 @@ namespace TestStabilityAnalysis
                 totalShrinkage = 0.013
             };
 
-            return new StabilityAnalysisSettings(midDeformationScale: 1, process, cantileverLeverLengthMm: 6.0)
+            return new StabilityAnalysisSettings(midDeformationScale: 1, process, cantileverLeverLengthMm: 1000.0,0.1,30,100)
             {
-                AnalysisLayerHeightMm = 0.1,
-                AnchorProbeDepthMm = 6.0,
                 RayCount = 40,
-                MaxRayLengthMm = 50.0,
                 SanitizeLayerGeometry = false
             };
         }

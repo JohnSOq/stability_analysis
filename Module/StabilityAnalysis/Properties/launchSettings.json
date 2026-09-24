@@ -2,7 +2,7 @@
   "profiles": {
     "StabilityAnalysis": {
       "commandName": "Project",
-      "commandLineArgs": "finger_20°3mm.cli output_finger20_3mm",
+      "commandLineArgs": "finger_20°6mm.cli output_finger20_6mm",
       "workingDirectory": "C:\\Users\\JohnWilfriedSchlasch\\OneDrive - Oqton 3DXPERT US Corp\\Oqton Team - Simulation\\DevelopmentTopics\\NoSupport\\StabilityAnalysis\\CorrectnessTests"
     }
   }

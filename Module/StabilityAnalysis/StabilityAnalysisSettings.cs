@@ -41,11 +41,26 @@ public class StabilityAnalysisSettings
     /// which is everything still analysed, since FullyStableWallAngleDeg resolves 45 degrees and above as
     /// self-supporting - gets the full lever, while locally well-anchored rays keep their short one.
     ///
-    /// Calibration value, not a measured one. 6.0 sits on a plateau of the tool's own response: it puts the
-    /// 16/28 degree deflection ratio at 2.07 against an FE-derived 2.0, and anything from 4 to 6 lands
-    /// between 1.99 and 2.07, so the exact figure matters little. Below that the curve steepens (1.71 at
-    /// 1.5mm); above it the lever stops binding, the contour distance takes over and the ratio climbs back
-    /// toward 3.1. Calibrated on two overhang angles only - a third would be the real test.
+    /// Currently effectively off - both Program.cs and the correctness test pass 1000, so every ray keeps its
+    /// own anchor distance. An earlier 6.0 was calibrated against two overhang angles; measured against the
+    /// five angles and five widths in teststabilityanalysis_core it costs more than it buys. Going from 6.0
+    /// to uncapped, as error against the FE ratios:
+    ///
+    ///   width 3mm vs 6mm    +40% -> +6%        15 degrees vs 20    -14% -> +7%
+    ///   width 12mm vs 6mm   -23% -> -4%        30 degrees vs 20    +16% -> -9%
+    ///
+    /// So a flat cap was the main reason thin and medium fingers were wrong, not the anchor rotation. One
+    /// thing gets worse uncapped: 10 degrees overshoots by +47%, which is the 1/tan(overhang) scaling above
+    /// reasserting itself. The shallowest angles are where a cap is genuinely needed; it just should not bind
+    /// on the rest, which is what a flat Math.Min cannot express.
+    ///
+    /// Not a reason either way, but measured here and worth recording: the same bar sampled at two heights.
+    /// FE puts z=7mm at 2.06x z=2.7mm, and the model gives 1.02 capped, 1.17 uncapped - so both miss by about
+    /// half and uncapping narrows the gap slightly. That one is not about the lever at all. On a tilted bar
+    /// every layer overhangs, so tilt accumulates up the build and the tip integrates all of it; deflection
+    /// comes out near-linear in height. The model anchors each point to a base it treats as rigid and has no
+    /// term for an anchor that is itself displaced, which is the same gap that leaves the hollow cone
+    /// backwards.
     /// </summary>
     public double CantileverLeverLengthMm;
 
@@ -54,7 +69,7 @@ public class StabilityAnalysisSettings
     /// step lands closest to this height, so it trades run time against how finely the result field is
     /// sampled up the build. It does not change any analysed value - only which layers get one.
     /// </summary>
-    public double AnalysisLayerHeightMm = 0.1;
+    public double AnalysisLayerHeightMm;
 
     /// <summary>
     /// How deep below the top layer the depth bucket is built, in mm. This is what a ray walks down to find
@@ -63,7 +78,7 @@ public class StabilityAnalysisSettings
     /// still caps the taper slope a ray can measure, and deepening it costs a Clipper intersection per extra
     /// bucket entry on every analysed layer.
     /// </summary>
-    public double AnchorProbeDepthMm = 6.0;
+    public double AnchorProbeDepthMm;
 
     /// <summary>Number of directions in each ray fan. Also the resolution of the shrinkage factorisation.</summary>
     public int RayCount = 40;
@@ -76,14 +91,17 @@ public class StabilityAnalysisSettings
     /// perturbed results by up to 0.05 - half the 0.1 deformation threshold decisions are made on - and
     /// flipped a handful of points, always from unstable to stable.
     /// </summary>
-    public double MaxRayLengthMm = 50.0;
+    public double MaxRayLengthMm;
 
     public StabilityAnalysisSettings(double midDeformationScale, ProcessParameters processParameters,
-        double cantileverLeverLengthMm = 6.0)
+        double cantileverLeverLengthMm, double analysisLayerHeightMm, double anchorProbeDepthMm, double maxRayLengthMm)
     {
         MidDeformationScale = midDeformationScale;
         ProcessParameters = processParameters;
         CantileverLeverLengthMm = cantileverLeverLengthMm;
+        AnalysisLayerHeightMm = analysisLayerHeightMm;
+        AnchorProbeDepthMm = anchorProbeDepthMm;
+        MaxRayLengthMm = maxRayLengthMm;
     }
 }
 
