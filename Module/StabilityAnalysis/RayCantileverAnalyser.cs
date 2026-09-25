@@ -111,6 +111,15 @@ public class RayCantileverAnalyser
         double rampDepth = Math.Min(ray.RampEndDepth, layerDepth);
         double depthAtLever = Math.Min(rampDepth * lDown / measuredAnchor, rampDepth);
 
+        // A ray on a thin tilted wall that runs on down past the top contour: the walk down that wall found
+        // where it pivots and how deep the wall is there, so the cantilever is that lever of that height - see
+        // SimplifiedRayCaster.ExtendTiltedWallLevers. Both come from the walk, which measured them together.
+        if (ray.TiltedWallDepth > 0)
+        {
+            lDown = Math.Max(Math.Max(ray.TiltedWallLeverLength, contourOffset), MinCantileverLengthMm);
+            depthAtLever = ray.TiltedWallDepth;
+        }
+
         // The outer cantilever is tapered: at the free tip only the pass that just solidified is there, while
         // at the anchored base the whole stable depth carries load. Both ends are stated explicitly rather
         // than folded into one averaged depth, because the bending stiffness and the shrinkage load weight
@@ -154,9 +163,18 @@ public class RayCantileverAnalyser
         // Deliberately the plain mean depth and not hBend: the load is a distributed eigenstrain, whose tip
         // deflection weights the span by (L-x) against 1/h(x)^2, not the (L-x)^2 against 1/h(x)^3 that sets
         // the bending stiffness. The mean tracks the exact tapered integral to within ~15%; hBend does not.
+        //
+        // Not scaled by FactorizationDownCenter. That factor balances how far the TOP layer reaches ahead of
+        // the point against how far it reaches behind, so on a thin wall it measures the wall's thickness:
+        // 0.74 across 2mm against 0.88 across 4mm on the inward ray, 0.29 against 0.40 at 45 degrees. Once a
+        // ray on such a wall is walked down to its base (MidRayRep.TiltedWallDepth) its cantilever stands for
+        // the whole wall, and a load weighted by the top layer's strip made the 2mm cone deflect three
+        // quarters of the 4mm one where the FE has them equal. Measured over all 89 FE reference points,
+        // dropping it takes the error from 29.2% to 25.2% of reference RMS - the test's own 13 points from
+        // 2.54% to 1.97% - and lifts the half-dome curve centres by 65-73%, the direction the FE wants.
         double hLoad = 0.5 * (hTip + hBase);
         double arm = 0.5 * Math.Max(hLoad - settings.ProcessParameters.SolidMeltPoolDepths, 0.0);
-        double m_eff = ray.FactorizationDownCenter* settings.ProcessParameters.SolidMeltPoolDepths * settings.ProcessParameters.totalShrinkage * arm;
+        double m_eff = settings.ProcessParameters.SolidMeltPoolDepths * settings.ProcessParameters.totalShrinkage * arm;
         double localForce = 0;
         double localTipMoment = -m_eff;
 

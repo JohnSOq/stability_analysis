@@ -51,6 +51,19 @@ public class MidRayRep
     /// </summary>
     public double LeverLength;
 
+    /// <summary>
+    /// Free length and base depth of this ray's cantilever when it sits on a thin tilted wall that carries on
+    /// down past the top contour - see SimplifiedRayCaster.ExtendTiltedWallLevers. Zero when not extended,
+    /// which is every ray except those. Seen from the side such a wall is a solid lever of the full height it
+    /// runs down, not a sheet as deep as the wall is thick, so the cantilever takes both its span and its root
+    /// depth from where the walk down the wall ended.
+    ///
+    /// Deliberately kept on the ray and nowhere else: the point's StableDepth, the ray selection, the
+    /// factorisation and the mid region all still see the ray as it was cast.
+    /// </summary>
+    public double TiltedWallLeverLength;
+    public double TiltedWallDepth;
+
     public MidRayRep( double orientation, double closestContourIntersection, double maxDepth, double closestMaxDepthIntersection, bool maxDepthReachesContour = false)
     {
         Orientation = orientation;
@@ -72,6 +85,8 @@ public class FactorizedMidRayRep : MidRayRep
     {
         RampEndDepth = baseRayRep.RampEndDepth;
         LeverLength = baseRayRep.LeverLength;
+        TiltedWallLeverLength = baseRayRep.TiltedWallLeverLength;
+        TiltedWallDepth = baseRayRep.TiltedWallDepth;
         FactorizationAtMid = factorizationAtMid;
         FactorizationDownCenter = factorizationDownCenter;
     }

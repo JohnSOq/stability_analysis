@@ -143,7 +143,16 @@ public sealed class LayerBucketBuilder
         var plan = _slicePlan[layerIndex];
         var result = new List<(double, Paths64)>(plan.Length);
         foreach (var (depth, birthLayer) in plan)
-            result.Add((depth, _layers[birthLayer]));
+        {
+            // Same invented depth as the bucket has until the build is maxDepth tall: the seeded entries are
+            // all layer 0 claiming ever greater depths below it. Walking down them finds the first layer
+            // again and again, so a wall seemed to carry on 30mm deep under a part only 9.5mm tall. Report
+            // the depth the slice really lies at, and hand the bottom layer out once.
+            double actual = Math.Min(depth, _height[layerIndex] - _height[birthLayer]);
+            if (result.Count > 0 && actual >= result[^1].Item1 - 1e-9)
+                continue;
+            result.Add((actual, _layers[birthLayer]));
+        }
         return result;
     }
 

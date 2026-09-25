@@ -262,6 +262,15 @@ public class ParallelStabilityAnalyser
 
         ResolveRampEndDepths(analysisPointList, raysInAllDirections, depthLayers, topLayerRegion, settings, rawSlices);
 
+        // Rays on a thin tilted wall pivot where the wall reaches its base, not at the wall's inner face -
+        // but only as far as the point's own contour carries on in the ray's direction, which is what leaves
+        // fingers alone.
+        var contourPaths = new List<Path64>(points.Count);
+        for (int k = 0; k < points.Count; k++)
+            contourPaths.Add(SimplifiedRayCaster.PathContaining(contourPoints[points[k].contourPointIndex].contourPoint,
+                topLayerRegion.ContourAndHoles));
+        _rayCaster.ExtendTiltedWallLevers(raysInAllDirections, contourPaths, rawSlices, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
+
         if ((layerIndex==129 || layerIndex==132) && topLayerRegion.Index==0)
             for (int kk = 0; kk < points.Count; kk++)
             {
