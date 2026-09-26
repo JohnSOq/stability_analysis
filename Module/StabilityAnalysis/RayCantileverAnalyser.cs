@@ -1,23 +1,47 @@
 ﻿using System.Diagnostics;
 using System.Linq;
+using Clipper2ZLib;
 
 namespace StabilityAnalysis;
 
 public class RayCantileverAnalyser
 {
     #region cantilever spider with factorization
-    public double ComputeDeflection(FactorizedRankedRayCastResult rays, StabilityAnalysisSettings settings, double contourOffset)
+    /// <param name="contourOffset">Distance from the contour point in to the analysis point the rays start from, in mm.</param>
+    /// <param name="contourPoint">The contour point itself - the real free edge.</param>
+    public double ComputeDeflection(FactorizedRankedRayCastResult rays, StabilityAnalysisSettings settings, double contourOffset, Point64 contourPoint)
     {
         double[] globalStiffnessMatrix = new double[6];//K11, K12, K13,K22, K23, K33
         double[] globalRHS = new double[3];
 
+        // The inward normal: the analysis point sits contourOffset in from the contour point along it.
+        double nx = rays.rayCastOrigin.X - contourPoint.X, ny = rays.rayCastOrigin.Y - contourPoint.Y;
+        double norm = Math.Sqrt(nx * nx + ny * ny);
+        if (norm > 0) { nx /= norm; ny /= norm; }
+
         foreach (var cantileverRep in rays.Rays)
         {
-            AddStiffnessAndRHS(cantileverRep, settings, rays.StableDepth, ref globalStiffnessMatrix, ref globalRHS,contourOffset);
+            double edgeBehind = norm > 0 ? EdgeBehind(cantileverRep.Orientation, nx, ny, contourOffset) : 0.0;
+            AddStiffnessAndRHS(cantileverRep, settings, rays.StableDepth, ref globalStiffnessMatrix, ref globalRHS,contourOffset, edgeBehind);
         }
         return Solve3x3Symmetric(globalStiffnessMatrix, globalRHS);
 
     }
+
+    /// <summary>
+    /// How far behind the analysis point, back along a ray, the free edge lies: the analysis point is
+    /// contourOffset in from the edge along the inward normal, so a ray at angle alpha to that normal left
+    /// the edge contourOffset / cos(alpha) before it. The edge is taken as its tangent at the contour point,
+    /// and rays within 60 degrees of lying along it are held at twice the offset, where a tangent says
+    /// little about where the real contour is.
+    /// </summary>
+    private static double EdgeBehind(double orientation, double nx, double ny, double contourOffset)
+    {
+        double cos = Math.Cos(orientation) * nx + Math.Sin(orientation) * ny;
+        return contourOffset / Math.Max(cos, MinEdgeCosine);
+    }
+
+    private const double MinEdgeCosine = 0.5;
 
     public static double Solve3x3Symmetric(double[] K, double[] F)
     {
@@ -85,7 +109,8 @@ public class RayCantileverAnalyser
     // nothing physical - it only removes the singularity.
     private const double MinCantileverLengthMm = 0.001;
 
-    private void AddStiffnessAndRHS(FactorizedMidRayRep ray, StabilityAnalysisSettings settings, double layerDepth,ref double[] globalStiffness,ref double[] globalLoad,double contourOffset)
+    /// <param name="edgeBehind">Distance back along the ray from the analysis point to the free edge - see EdgeBehind.</param>
+    private void AddStiffnessAndRHS(FactorizedMidRayRep ray, StabilityAnalysisSettings settings, double layerDepth,ref double[] globalStiffness,ref double[] globalLoad,double contourOffset, double edgeBehind)
     {
        
         //compute bending stiffness
@@ -120,6 +145,19 @@ public class RayCantileverAnalyser
             depthAtLever = ray.TiltedWallDepth;
         }
 
+        // A ray whose depth profile was sampled between tip and anchor follows that profile rather than a
+        // straight taper - see SimplifiedRayCaster.SampleTaperProfiles and AddProfiledCantilever.
+        if (ray.TaperSamples is { Length: > 0 })
+        {
+            AddProfiledCantilever(ray, settings, lDown, edgeBehind, measuredAnchor, rampDepth, globalStiffness, globalLoad);
+            return;
+        }
+
+        // Everything above is measured from the analysis point, which sits contourOffset in from the edge.
+        // The cantilever itself runs from the free edge, where only the melt pool is there, so its span is
+        // longer by the way back to it - see EdgeBehind. The mid region still begins where the lever ends.
+        double lever = lDown + edgeBehind;
+
         // The outer cantilever is tapered: at the free tip only the pass that just solidified is there, while
         // at the anchored base the whole stable depth carries load. Both ends are stated explicitly rather
         // than folded into one averaged depth, because the bending stiffness and the shrinkage load weight
@@ -128,14 +166,14 @@ public class RayCantileverAnalyser
         double hBase = settings.ProcessParameters.PowderMeltPoolDepth + depthAtLever;
         double hBend = TaperedEquivalentDepth(hBase, hTip);
         var I_eff = hBend * hBend * hBend / 12;
-        var a = 12 * I_eff / (lDown * lDown * lDown);
-        double b = 6 * I_eff / (lDown * lDown);
-        double d = 4 * I_eff / lDown;
+        var a = 12 * I_eff / (lever * lever * lever);
+        double b = 6 * I_eff / (lever * lever);
+        double d = 4 * I_eff / lever;
 
         //torsion stiffness
         double nu = 0.3;  // add this if not already present
         double J_eff = RectTorsionConstant(hBend, settings.ProcessParameters.PowderMeltPoolDepth);
-        double g = J_eff / (2.0 * (1.0 + nu) * lDown);
+        double g = J_eff / (2.0 * (1.0 + nu) * lever);
 
 
 
@@ -193,8 +231,8 @@ public class RayCantileverAnalyser
         // identical in both cases.
         var midThickness = hBase;
         double anchorRotation = -GetAnchorRotation(settings.ProcessParameters, midLength, midThickness)*ray.FactorizationAtMid*settings.MidDeformationScale; //negative rotation = tip goes up
-        double localTipForce = -6* I_eff * anchorRotation / (lDown * lDown) ;
-        double localTipMomentFromAnchor = -2 * I_eff * anchorRotation / lDown;
+        double localTipForce = -6* I_eff * anchorRotation / (lever * lever) ;
+        double localTipMomentFromAnchor = -2 * I_eff * anchorRotation / lever;
         localTipMoment += localTipMomentFromAnchor;
 
         //rotate local load to global system
@@ -202,6 +240,148 @@ public class RayCantileverAnalyser
         globalLoad[1] += -s * localTipMoment;
         globalLoad[2] += c * localTipMoment;
     }
+
+    /// <summary>
+    /// A cantilever whose depth follows the ray's sampled profile - free edge, the samples, the ray's end
+    /// point at its ramp depth, and for a walked ray on from there to where the walk ended - instead of a
+    /// straight taper between edge and end.
+    ///
+    /// The tip stiffness comes from the flexibility of that profile: with s running from the tip and E = 1,
+    /// deflection per tip force is the integral of s^2/I, rotation per tip moment that of 1/I, and the cross
+    /// term that of s/I, all over the lever. Inverting that 2x2 is exact for any profile; for a prismatic beam
+    /// it is 12I/L^3, 6I/L^2, 4I/L. The anchor's rotation enters through the same stiffness: turning the whole
+    /// lever rigidly moves the tip by (-theta L, theta) with no internal force, so holding the tip against it
+    /// takes K (-theta L, theta). The shrinkage moment uses the profile's mean depth, which on a straight
+    /// taper is the same plain mean AddStiffnessAndRHS takes. Torsion keeps the single-depth form, on the
+    /// depth that gives the same tip deflection per tip force.
+    /// </summary>
+    private void AddProfiledCantilever(FactorizedMidRayRep ray, StabilityAnalysisSettings settings, double lDown,
+        double edgeBehind, double measuredAnchor, double rampDepth, double[] globalStiffness, double[] globalLoad)
+    {
+        var process = settings.ProcessParameters;
+        double hTip = process.PowderMeltPoolDepth;
+
+        // Distance and depth along the lever, which runs from the free edge - depth 0, the melt pool alone -
+        // and so starts edgeBehind before the analysis point the ray and its samples are measured from. On a
+        // straight wall the samples then lie on the straight line from the edge to the end point exactly: the
+        // depth already under the analysis point is simply the line's depth there. Measured from the analysis
+        // point instead, with depth 0 put there, they sat 0.04-0.08mm above the line on a straight 20 degree
+        // finger and stiffened every straight wall.
+        double lever = lDown + edgeBehind;
+        var profile = new List<(double s, double depth)> { (0.0, 0.0) };
+        foreach (var (distance, depth) in ray.TaperSamples!)
+        {
+            var last = profile[^1];
+            if (edgeBehind + distance > last.s && distance < measuredAnchor && depth > last.depth && depth < rampDepth)
+                profile.Add((edgeBehind + distance, depth));
+        }
+        profile.Add((edgeBehind + measuredAnchor, rampDepth));
+        if (ray.TiltedWallDepth > rampDepth && ray.TiltedWallLeverLength > measuredAnchor)
+            profile.Add((edgeBehind + ray.TiltedWallLeverLength, ray.TiltedWallDepth));
+
+        // The same profile as section depths over the lever: cut at the lever, or held at the ramp depth
+        // beyond the end point where the lever is floored past it.
+        var nodes = new List<(double s, double h)>();
+        for (int k = 0; k < profile.Count && profile[k].s < lever; k++)
+            nodes.Add((profile[k].s, hTip + profile[k].depth));
+        nodes.Add((lever, hTip + DepthAlong(profile, lever)));
+
+        // One equivalent depth for every stiffness term, as for a straight taper: the one a prismatic beam
+        // needs for the same tip deflection under a tip force, the integral of s^2/I. On a straight taper
+        // that is exactly TaperedEquivalentDepth, so only a profile that really bends away from the straight
+        // line changes anything. Inverting the full flexibility instead would be exact per term, but the
+        // rotation terms are dominated by the thin tip and come out about three times softer on every
+        // strongly tapered ray - knees and solid cone included - which the rest of the model is not built for.
+        var flex = ProfileFlexibility(nodes);
+        double hBend = Math.Cbrt(4.0 * lever * lever * lever / flex.Fss);
+        double I_eff = hBend * hBend * hBend / 12;
+        double a = 12 * I_eff / (lever * lever * lever);
+        double b = 6 * I_eff / (lever * lever);
+        double d = 4 * I_eff / lever;
+        double g = RectTorsionConstant(hBend, hTip) / (2.0 * (1.0 + 0.3) * lever);
+
+        double hBase = nodes[^1].h;
+        double hLoad = flex.Area / lever;
+        double arm = 0.5 * Math.Max(hLoad - process.SolidMeltPoolDepths, 0.0);
+        double m_eff = process.SolidMeltPoolDepths * process.totalShrinkage * arm;
+
+        double midLength = ray.ClosestContourIntersection - lDown;
+        double anchorRotation = -GetAnchorRotation(process, midLength, hBase) * ray.FactorizationAtMid * settings.MidDeformationScale;
+        double localTipForce = -6 * I_eff * anchorRotation / (lever * lever);
+        double localTipMoment = -m_eff - 2 * I_eff * anchorRotation / lever;
+
+        double c = Math.Cos(ray.Orientation);
+        double s = Math.Sin(ray.Orientation);
+        globalStiffness[0] += a;
+        globalStiffness[1] += -b * s;
+        globalStiffness[2] += b * c;
+        globalStiffness[3] += g * c * c + d * s * s;
+        globalStiffness[4] += s * c * (g - d);
+        globalStiffness[5] += g * s * s + d * c * c;
+        globalLoad[0] += localTipForce;
+        globalLoad[1] += -s * localTipMoment;
+        globalLoad[2] += c * localTipMoment;
+    }
+
+    private static double DepthAlong(List<(double s, double depth)> profile, double at)
+    {
+        for (int k = 1; k < profile.Count; k++)
+        {
+            if (at <= profile[k].s)
+            {
+                var (s0, d0) = profile[k - 1];
+                var (s1, d1) = profile[k];
+                return d0 + (d1 - d0) * (at - s0) / (s1 - s0);
+            }
+        }
+        return profile[^1].depth;
+    }
+
+    /// <summary>Flexibility integrals of a cantilever over a piecewise linear depth profile, E = 1, I = h^3/12.</summary>
+    /// <param name="nodes">Distance from the tip and section depth, the tip first; linear in between.</param>
+    /// <returns>F1 = int 1/I, Fs = int s/I, Fss = int s^2/I, Area = int h.</returns>
+    public static (double F1, double Fs, double Fss, double Area) ProfileFlexibility(IReadOnlyList<(double s, double h)> nodes)
+    {
+        double f1 = 0, fs = 0, fss = 0, area = 0;
+        for (int k = 1; k < nodes.Count; k++)
+        {
+            var (s0, h0) = nodes[k - 1];
+            var (s1, h1) = nodes[k];
+            double length = s1 - s0;
+            if (length <= 0)
+                continue;
+            area += 0.5 * (h0 + h1) * length;
+
+            if (Math.Abs(h1 - h0) < NearlyUniformSegment * Math.Min(h0, h1))
+            {
+                // Nearly prismatic: the closed form below loses its digits to cancellation, while the
+                // integrand is so smooth that five Gauss points are exact to rounding.
+                for (int q = 0; q < GaussNodes.Length; q++)
+                {
+                    double t = 0.5 * (1 + GaussNodes[q]);
+                    double sq = s0 + t * length, hq = h0 + t * (h1 - h0);
+                    double wq = 0.5 * GaussWeights[q] * length * 12 / (hq * hq * hq);
+                    f1 += wq;
+                    fs += wq * sq;
+                    fss += wq * sq * sq;
+                }
+                continue;
+            }
+
+            // h = alpha + beta s; integrate s^n / h^3 in u = h.
+            double beta = (h1 - h0) / length;
+            double alpha = h0 - beta * s0;
+            f1 += 12 / (2 * beta) * (1 / (h0 * h0) - 1 / (h1 * h1));
+            fs += 12 / (beta * beta) * ((-1 / h1 + alpha / (2 * h1 * h1)) - (-1 / h0 + alpha / (2 * h0 * h0)));
+            fss += 12 / (beta * beta * beta) * ((Math.Log(h1) + 2 * alpha / h1 - alpha * alpha / (2 * h1 * h1))
+                                              - (Math.Log(h0) + 2 * alpha / h0 - alpha * alpha / (2 * h0 * h0)));
+        }
+        return (f1, fs, fss, area);
+    }
+
+    private const double NearlyUniformSegment = 0.05;
+    private static readonly double[] GaussNodes = { -0.9061798459386640, -0.5384693101056831, 0.0, 0.5384693101056831, 0.9061798459386640 };
+    private static readonly double[] GaussWeights = { 0.2369268850561891, 0.4786286704993665, 0.5688888888888889, 0.4786286704993665, 0.2369268850561891 };
 
     /// <summary>
     /// Equivalent uniform depth of a linearly tapered cantilever: the depth a prismatic beam would need to

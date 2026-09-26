@@ -64,6 +64,28 @@ public class MidRayRep
     public double TiltedWallLeverLength;
     public double TiltedWallDepth;
 
+    /// <summary>
+    /// Where along the ray a few intermediate depths are first reached, shallowest first - see
+    /// SimplifiedRayCaster.SampleTaperProfiles. With the tip and the ray's own end point they give the
+    /// cantilever's real depth profile instead of a straight taper between the two. Null when not sampled.
+    /// </summary>
+    public (double Distance, double Depth)[]? TaperSamples;
+
+    /// <summary>The free length the cantilever is built on: the walked lever for a ray on a thin tilted wall, otherwise LeverLength.</summary>
+    public double CantileverLeverLength => TiltedWallDepth > 0 ? TiltedWallLeverLength : LeverLength;
+
+    /// <summary>
+    /// The part of the cantilever's lever that runs along the top surface, out to where the ray leaves the top
+    /// layer contour. For every ray that was not walked this is the whole lever.
+    /// </summary>
+    public double SurfaceLeverLength => Math.Min(CantileverLeverLength, ClosestContourIntersection);
+
+    /// <summary>
+    /// The part of the lever beyond the top contour, which only the walk down a tilted wall can reach - see
+    /// SimplifiedRayCaster.ExtendTiltedWallLevers. Zero for every ray that was not walked.
+    /// </summary>
+    public double SubsurfaceLeverLength => CantileverLeverLength - SurfaceLeverLength;
+
     public MidRayRep( double orientation, double closestContourIntersection, double maxDepth, double closestMaxDepthIntersection, bool maxDepthReachesContour = false)
     {
         Orientation = orientation;
@@ -87,6 +109,7 @@ public class FactorizedMidRayRep : MidRayRep
         LeverLength = baseRayRep.LeverLength;
         TiltedWallLeverLength = baseRayRep.TiltedWallLeverLength;
         TiltedWallDepth = baseRayRep.TiltedWallDepth;
+        TaperSamples = baseRayRep.TaperSamples;
         FactorizationAtMid = factorizationAtMid;
         FactorizationDownCenter = factorizationDownCenter;
     }

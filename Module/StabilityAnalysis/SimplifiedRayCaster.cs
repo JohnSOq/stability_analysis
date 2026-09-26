@@ -574,6 +574,103 @@ public class SimplifiedRayCaster
         }
     }
 
+    /// <summary>
+    /// Samples the real depth profile of every cantilever ray at a few intermediate depths and stores it in
+    /// MidRayRep.TaperSamples. The cantilever model otherwise joins the tip to the ray's end point with a
+    /// straight taper. That is exact on a flat wall at one angle, but a curved underside steepens as it goes
+    /// down - under a half dome the radial ray gains depth slowly near the tip and fast further out - and
+    /// the straight taper then makes the tip far too thick: 5 to 6 times too stiff for a tip moment at every
+    /// dome height measured.
+    ///
+    /// For each fraction, the bucket level nearest that fraction of the ray's ramp depth is intersected with
+    /// the ray, and the distance at which the ray enters it is the sample. The levels are nested, so the
+    /// distances grow with depth. Walked rays are sampled the same way: the samples describe the part of
+    /// their lever under the top contour, and the walk continues the profile from there - under a half dome
+    /// every cantilever ray of a curve-centre point is walked, so skipping them would miss the domes entirely.
+    /// </summary>
+    public void SampleTaperProfiles(List<RankedRayCastResult> results, List<(double, Paths64)> depthLayers, IReadOnlyList<double> fractions)
+    {
+        var requests = new List<(MidRayRep ray, Point64 origin, Point64 end, int layer)>();
+        foreach (var result in results)
+        {
+            double stableDepth = result.StableDepth;
+            foreach (var ray in result.Rays)
+            {
+                // Only rays that will carry a cantilever.
+                if (!(ray.MaxDepth == stableDepth || ray.AnchoredToGlobalMaxDepth))
+                    continue;
+                double rampDepth = Math.Min(ray.RampEndDepth, stableDepth);
+                if (rampDepth <= 0 || ray.ClosestMaxDepthIntersection <= 0 || ray.ClosestContourIntersection <= 0)
+                    continue;
+
+                var direction = RotateNormal(new Point64(MM2ClipperScale, 0), ray.Orientation);
+                var end = result.rayCastOrigin + new Point64(direction, ray.ClosestContourIntersection);
+                var layersForRay = new HashSet<int>();
+                foreach (double fraction in fractions)
+                {
+                    int layer = LayerIndexNearestDepth(depthLayers, fraction * rampDepth, rampDepth);
+                    if (layer >= 0 && layersForRay.Add(layer))
+                        requests.Add((ray, result.rayCastOrigin, end, layer));
+                }
+            }
+        }
+        if (requests.Count == 0)
+            return;
+
+        var samples = new Dictionary<MidRayRep, List<(double, double)>>();
+        foreach (var group in Enumerable.Range(0, requests.Count).GroupBy(k => requests[k].layer))
+        {
+            var members = group.ToList();
+            var entry = new double[members.Count];
+            var found = new bool[members.Count];
+            var rays = members.Select((k, j) => ((long)j + 1, requests[k].origin, requests[k].end)).ToList();
+            StreamChunkedIntersections(depthLayers[group.Key].Item2, rays, ChunkSizeShortRays, (tag, path) =>
+            {
+                int j = (int)(tag - 1);
+                double distance = Math.Sqrt(Clipper.DistanceSqr(requests[members[j]].origin, path[0])) * Clipper2MMSCale;
+                if (!found[j] || distance < entry[j])
+                {
+                    entry[j] = distance;
+                    found[j] = true;
+                }
+            });
+
+            double depth = depthLayers[group.Key].Item1;
+            for (int j = 0; j < members.Count; j++)
+            {
+                var ray = requests[members[j]].ray;
+                if (!found[j] || entry[j] <= 0 || entry[j] >= ray.ClosestMaxDepthIntersection)
+                    continue; // no sample strictly between the tip and where the ray reaches its depth
+                if (!samples.TryGetValue(ray, out var list))
+                    samples[ray] = list = new List<(double, double)>();
+                list.Add((entry[j], depth));
+            }
+        }
+
+        foreach (var (ray, list) in samples)
+            ray.TaperSamples = list.OrderBy(t => t.Item1).ToArray();
+    }
+
+    // The bucket level whose depth is nearest the target, strictly between the surface and rampDepth, or -1.
+    private static int LayerIndexNearestDepth(List<(double, Paths64)> depthLayers, double target, double rampDepth)
+    {
+        int best = -1;
+        double bestDelta = double.MaxValue;
+        for (int i = 0; i < depthLayers.Count; i++)
+        {
+            double depth = depthLayers[i].Item1;
+            if (depth <= 0 || depth >= rampDepth - 1e-9)
+                continue;
+            double delta = Math.Abs(depth - target);
+            if (delta < bestDelta)
+            {
+                bestDelta = delta;
+                best = i;
+            }
+        }
+        return best;
+    }
+
     // A ray is only walked when its contour carries on at least this far past where the ray already reached
     // its depth. Below it the difference is the sagitta of a curved face across a narrow feature - 0.07mm
     // across a 6mm finger cut from a 68mm radius - not a wall carrying on.
