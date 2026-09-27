@@ -652,7 +652,7 @@ public class SimplifiedRayCaster
     }
 
     // The bucket level whose depth is nearest the target, strictly between the surface and rampDepth, or -1.
-    private static int LayerIndexNearestDepth(List<(double, Paths64)> depthLayers, double target, double rampDepth)
+    internal static int LayerIndexNearestDepth(List<(double, Paths64)> depthLayers, double target, double rampDepth)
     {
         int best = -1;
         double bestDelta = double.MaxValue;
@@ -674,7 +674,7 @@ public class SimplifiedRayCaster
     // A ray is only walked when its contour carries on at least this far past where the ray already reached
     // its depth. Below it the difference is the sagitta of a curved face across a narrow feature - 0.07mm
     // across a 6mm finger cut from a 68mm radius - not a wall carrying on.
-    private const double TiltedWallMinExtensionMm = 0.1;
+    internal const double TiltedWallMinExtensionMm = 0.1;
 
     /// <summary>The path of contourAndHoles that contourPoint lies on, or nearest to.</summary>
     public static Path64 PathContaining(Point64 contourPoint, Paths64 contourAndHoles)
@@ -986,7 +986,7 @@ public class SimplifiedRayCaster
 
     // How close two stretches along a ray have to be to count as touching, in mm. Slice boundaries at
     // consecutive depths meet exactly only in exact arithmetic, so contact needs a little slack.
-    private const double SliceContactToleranceMm = 0.01;
+    internal const double SliceContactToleranceMm = 0.01;
 
     // Squared distance (in clipper units) within which an output segment's start counts as "at the ray origin".
     private const double ConnectedEndpointToleranceSqr = 2;
@@ -1092,9 +1092,9 @@ public class SimplifiedRayCaster
 
     // Below this the slab boundary is so far along the fan ray that the ray never leaves the cantilever's
     // own footprint, and the whole of it is dropped - which is what the slab says. Only guards the divide.
-    private const double SlabClipMinCosine = 1e-9;
+    internal const double SlabClipMinCosine = 1e-9;
 
-    private double factorizeShrinkage(double inwardOrientation, SingleLayerRayCastResult rayCasts)
+    internal static double factorizeShrinkage(double inwardOrientation, SingleLayerRayCastResult rayCasts)
     {
 
 

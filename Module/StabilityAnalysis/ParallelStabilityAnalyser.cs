@@ -72,6 +72,16 @@ public class ParallelStabilityAnalyser
                 analysedLayers.Add(i);
         }
 
+        if (settings.AnalysisType == StabilityAnalysisType.DepthGrid)
+        {
+            AnalyseOnDepthGrid(layers, ClipperLayers, bucketBuilder, analysedLayers, settings, stabilityResults);
+            Console.WriteLine($"writing {allLayersFile} ...");
+            ParaViewExporter gridExporter = new ParaViewExporter();
+            foreach (int i in analysedLayers)
+                gridExporter.ExportToCSV(stabilityResults[i], allLayersFile, layers[i].Height, i, true);
+            return stabilityResults.ToList();
+        }
+
         // Each layer's bucket is built from scratch, so nothing ties one layer to the next and they can run
         // in parallel. The work inside a layer then stays sequential - nesting the two only oversubscribes
         // the pool. Below one layer per core that trade turns around, which is the case while developing
@@ -122,7 +132,56 @@ public class ParallelStabilityAnalyser
         Console.WriteLine($"done: {analysedLayers.Count} layers in {FormatDuration(progressWatch.Elapsed.TotalSeconds)}");
         return stabilityResults.ToList();
     }
-    private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double, Paths64)> depthLayers, List<(double depth, Paths64 slice)> rawSlices, StabilityAnalysisSettings settings, int layerIndex, bool parallelWithinLayer)
+    /// <summary>
+    /// The analysis with the rays cast on a DepthMap - see GridRayCaster. The map holds each cell's layer
+    /// history, so it is built up one layer after another and every analysed layer is taken as the sweep
+    /// passes it, its points in parallel. Of the depth bucket only the two entries the fully stable check
+    /// reads are still built as polygons.
+    /// </summary>
+    private void AnalyseOnDepthGrid(IReadOnlyList<PolylineLayer> layers, List<Paths64> clipperLayers, LayerBucketBuilder bucketBuilder,
+        List<int> analysedLayers, StabilityAnalysisSettings settings, LayerStabilityAnalysisResult[] stabilityResults)
+    {
+        var map = DepthMap.Create(clipperLayers, settings.DepthGridCellMm / Accuracy);
+        var analysed = new HashSet<int>(analysedLayers);
+
+        // Each raw layer's boundary on an edge grid, for the exact tests the grid caster makes - built when first
+        // asked for, and kept only while in use: one not asked for over a whole analysed layer is dropped. The
+        // ladder's layers change slowly, so most are reused from one analysed layer to the next.
+        var layerGrids = new System.Collections.Concurrent.ConcurrentDictionary<int, Lazy<EdgeGrid>>();
+        var previousGrids = new System.Collections.Concurrent.ConcurrentDictionary<int, Lazy<EdgeGrid>>();
+        Func<int, Lazy<EdgeGrid>> keepOrBuild = k =>
+            previousGrids.TryGetValue(k, out var kept) ? kept : new Lazy<EdgeGrid>(() => new EdgeGrid(clipperLayers[k]));
+        EdgeGrid LayerGrid(int j) => (layerGrids.TryGetValue(j, out var held) ? held : layerGrids.GetOrAdd(j, keepOrBuild)).Value;
+        int done = 0, reportEvery = Math.Max(1, analysedLayers.Count / 40);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Console.WriteLine($"analysing {analysedLayers.Count} of {layers.Count} layers on a {map.Nx} x {map.Ny} depth grid " +
+                          $"({map.Cell * Accuracy:F3} mm cells), one layer at a time with its points in parallel");
+
+        for (int i = 0; i < layers.Count; i++)
+        {
+            map.Add(i, clipperLayers[i], onPlate: i == 0);
+            if (!analysed.Contains(i))
+                continue;
+
+            var probeBucket = bucketBuilder.BuildProbeBucket(i, FullyStableProbeDepthMm);
+            var levels = bucketBuilder.BucketLevels(i);
+            var grid = new GridRayCaster(map, i, levels, bucketBuilder.SliceLevels(i), Accuracy, LayerGrid);
+            stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(probeBucket, null, settings, i, true, grid);
+            (previousGrids, layerGrids) = (layerGrids, previousGrids);
+            layerGrids.Clear();
+
+            done++;
+            if (done % reportEvery == 0 || done == analysedLayers.Count)
+            {
+                double elapsed = watch.Elapsed.TotalSeconds;
+                Console.WriteLine($"  {done,6}/{analysedLayers.Count} layers  {100.0 * done / analysedLayers.Count,5:F1}%" +
+                                  $"   z {layers[i].Height,8:F2} mm   elapsed {FormatDuration(elapsed)}   remaining ~{FormatDuration(elapsed / done * (analysedLayers.Count - done))}");
+            }
+        }
+        Console.WriteLine($"done: {analysedLayers.Count} layers in {FormatDuration(watch.Elapsed.TotalSeconds)}");
+    }
+
+    private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double, Paths64)> depthLayers, List<(double depth, Paths64 slice)>? rawSlices, StabilityAnalysisSettings settings, int layerIndex, bool parallelWithinLayer, GridRayCaster? grid = null)
     {
 
         var topLayerRegions = LayerRegion.CreateConnectionRegions(depthLayers.Last().Item2);
@@ -168,6 +227,15 @@ public class ParallelStabilityAnalyser
                 {
                     analysisPoints.Add((analysisPoint, i));
                 }
+            }
+
+            // Nothing joins this region to the build plate yet - an island printed in mid-air - so a deflection
+            // means nothing for it. Known only on the depth grid, which follows every layer up from the plate.
+            if (grid != null && !grid.RegionReachesPlate(topLayerRegion.Index))
+            {
+                for (int i = 0; i < contourPoints.Count; i++)
+                    stabilityRegionValues[i] = CreateUnsupported(contourPoints[i].contourPoint, topLayerRegion.Index, i);
+                analysisPoints.Clear();
             }
 
             perRegion.Add((topLayerRegion, contourPoints, stabilityRegionValues, analysisPoints));
@@ -218,7 +286,7 @@ public class ParallelStabilityAnalyser
         void RunWorkItem((int regionIndex, List<(Point64 analysisPoint, int contourPointIndex)> points) item)
         {
             var entry = perRegion[item.regionIndex];
-            ProcessAnalysisPoints(item.points, entry.contourPoints, depthLayers, rawSlices, entry.region, settings, analyser, entry.values,layerIndex);
+            ProcessAnalysisPoints(item.points, entry.contourPoints, depthLayers, rawSlices, entry.region, settings, analyser, entry.values,layerIndex, grid);
         }
 
         if (parallelWithinLayer)
@@ -244,8 +312,8 @@ public class ParallelStabilityAnalyser
     // factorization, then deflection + stability per point written back into stabilityRegionValues (safe to
     // call concurrently for disjoint point groups, since each point's contourPointIndex is unique within a region).
     private void ProcessAnalysisPoints(List<(Point64 analysisPoint, int contourPointIndex)> points, List<(Point64 contourPoint, Point64 inwardNormal)> contourPoints,
-        List<(double, Paths64)> depthLayers, List<(double depth, Paths64 slice)> rawSlices, LayerRegion topLayerRegion, StabilityAnalysisSettings settings, RayCantileverAnalyser analyser,
-        SegmentStability[] stabilityRegionValues, int layerIndex)
+        List<(double, Paths64)> depthLayers, List<(double depth, Paths64 slice)>? rawSlices, LayerRegion topLayerRegion, StabilityAnalysisSettings settings, RayCantileverAnalyser analyser,
+        SegmentStability[] stabilityRegionValues, int layerIndex, GridRayCaster? grid = null)
     {
         if (points.Count == 0)
             return;
@@ -256,14 +324,19 @@ public class ParallelStabilityAnalyser
         }
 
         var analysisPointList = points.Select(t => t.analysisPoint).ToList();
-        var raysInAllDirections = _rayCaster.ComputeRankedRaysInAllDirections(analysisPointList, depthLayers, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
+        var raysInAllDirections = grid != null
+            ? grid.ComputeRankedRays(analysisPointList, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, ConnectivityLayerDistanceMm)
+            : _rayCaster.ComputeRankedRaysInAllDirections(analysisPointList, depthLayers, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
         // Cap the lever here, before the factorisation or the cantilever model look at these rays, so all
         // three agree on where the cantilever ends.
         foreach (var result in raysInAllDirections)
             foreach (var ray in result.Rays)
                 ray.LeverLength = Math.Min(ray.ClosestMaxDepthIntersection, settings.CantileverLeverLengthMm);
 
-        ResolveRampEndDepths(analysisPointList, raysInAllDirections, depthLayers, topLayerRegion, settings, rawSlices);
+        if (grid != null)
+            grid.ResolveRampEndDepths(raysInAllDirections, RampFlatToleranceMm, KneeMinLevelsBelowOwnDepth);
+        else
+            ResolveRampEndDepths(analysisPointList, raysInAllDirections, depthLayers, topLayerRegion, settings, rawSlices!);
 
         // Rays on a thin tilted wall pivot where the wall reaches its base, not at the wall's inner face -
         // but only as far as the point's own contour carries on in the ray's direction, which is what leaves
@@ -272,12 +345,18 @@ public class ParallelStabilityAnalyser
         for (int k = 0; k < points.Count; k++)
             contourPaths.Add(SimplifiedRayCaster.PathContaining(contourPoints[points[k].contourPointIndex].contourPoint,
                 topLayerRegion.ContourAndHoles));
-        _rayCaster.ExtendTiltedWallLevers(raysInAllDirections, contourPaths, rawSlices, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
+        if (grid != null)
+            grid.ExtendTiltedWallLevers(raysInAllDirections, contourPaths, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
+        else
+            _rayCaster.ExtendTiltedWallLevers(raysInAllDirections, contourPaths, rawSlices, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
 
         // The cantilever's depth profile between tip and anchor, where the underside is curved rather than flat.
-        _rayCaster.SampleTaperProfiles(raysInAllDirections, depthLayers, TaperSampleFractions);
+        if (grid != null)
+            grid.SampleTaperProfiles(raysInAllDirections, TaperSampleFractions);
+        else
+            _rayCaster.SampleTaperProfiles(raysInAllDirections, depthLayers, TaperSampleFractions);
 
-        if ((layerIndex==129 || layerIndex==132) && topLayerRegion.Index==0)
+        if (grid == null && (layerIndex==129 || layerIndex==132) && topLayerRegion.Index==0)
             for (int kk = 0; kk < points.Count; kk++)
             {
                 if (points[kk].contourPointIndex != 64) continue;
@@ -305,7 +384,9 @@ public class ParallelStabilityAnalyser
             selectedRaysAtTip.Add(new RankedRayCastResult(raysForCantilevers.ToList(), ray.rayCastOrigin, maxDepth));
         }
 
-        var factorizedRayResults = _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0);
+        var factorizedRayResults = grid != null
+            ? grid.Factorize(selectedRaysAtTip, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0)
+            : _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0);
 
         for (int k = 0; k < points.Count; k++)
         {
@@ -519,6 +600,13 @@ public class ParallelStabilityAnalyser
                     nearer[key] = r.MaxDepth;
             }
         return nearer;
+    }
+
+    /// <summary>A point of a region not joined to the build plate: flagged unsupported, -1 in place of a deflection.</summary>
+    private SegmentStability CreateUnsupported(Point64 origin, int regionIndex, int pointIndex)
+    {
+        Point2D center = new Point2D() { X = origin.X * Accuracy, Y = origin.Y * Accuracy };
+        return new SegmentStability(center, new StabilityValues(0, 0, 0, -1, 0, false, false, true), regionIndex, pointIndex);
     }
 
     private SegmentStability CreateSegmentStability(Point64 origin, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid, int regionIndex,int pointIndex)

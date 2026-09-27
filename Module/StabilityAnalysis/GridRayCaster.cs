@@ -1,0 +1,1490 @@
+﻿using Clipper2ZLib;
+
+namespace StabilityAnalysis;
+
+/// <summary>
+/// Per-cell layer history of the whole build, on a regular grid: for every cell the last layer it was inside
+/// and how many consecutive layers ended there. Updated one layer at a time, it holds everything the depth
+/// bucket and the raw slices of LayerBucketBuilder describe with polygons:
+///
+///  - a cell lies in the bucket entry whose window starts at layer b, as seen from top layer L, exactly when
+///    it was inside every layer from b to L - its last layer is L and its run is at least L - b + 1;
+///  - a cell lies in the raw slice of layer j when j falls within its most recent run.
+///
+/// The second is only the most recent run of each cell: a column that was material, then empty, then
+/// material again - over a closed cavity, say - forgets the older stretch and only keeps a flag that there was
+/// one. Nothing that decides a result is read off the cells alone, though: the grid caster takes every such
+/// boundary from the layers' own contours, and the cells only say where to look.
+///
+/// Coordinates are Clipper units, as everywhere in the analysis.
+///
+/// A ray reads the cells it passes one after another, in x and y alike, so the map is laid out for that: a
+/// cell's last layer and run share one int, and the cells are stored in 8 x 8 tiles, so that a ray's next
+/// cell is mostly in memory it has just touched rather than a whole row away.
+/// </summary>
+public sealed class DepthMap
+{
+    public readonly double OriginX, OriginY, Cell;
+    public readonly int Nx, Ny;
+
+    // Per cell (last layer + 1) << LastShift | EarlierBit if it held material before its current run | run; 0 for
+    // a cell never inside a layer. See Index for the layout of the cells.
+    internal readonly int[] Cells;
+
+    // The previous layer's stretches of cells per row, each with its region - its piece being _previousFirstNode
+    // plus that: what the next layer stands on.
+    private List<(int c0, int c1, int region)>?[] _previousSpans = Array.Empty<List<(int, int, int)>?>();
+    private int _previousFirstNode;
+
+    // The pieces of material printed so far, joined wherever one stands on another: a union-find over one node
+    // per region of every layer, node 0 being the build plate.
+    private readonly List<int> _parent = new() { 0 };
+    private bool[] _regionReachesPlate = Array.Empty<bool>();
+    private int[] _regionIndex = Array.Empty<int>();
+
+    internal const int RunBits = 13;
+    internal const int RunMask = (1 << RunBits) - 1;     // runs are held up to this; deeper than any ladder reaches
+    internal const int EarlierBit = 1 << RunBits;
+    internal const int LastShift = RunBits + 1;
+    private const int TileShift = 3, TileMask = (1 << TileShift) - 1;
+    private readonly int _tilesX;
+
+    private const long MaxCells = 400_000_000;
+
+    private DepthMap(double originX, double originY, double cell, int nx, int ny)
+    {
+        OriginX = originX;
+        OriginY = originY;
+        Cell = cell;
+        Nx = nx;
+        Ny = ny;
+        _tilesX = (nx + TileMask) >> TileShift;
+        int tilesY = (ny + TileMask) >> TileShift;
+        Cells = new int[(long)_tilesX * tilesY << (2 * TileShift)];
+    }
+
+    /// <summary>Where the cell at (ix, iy), both inside the map, is held in Cells.</summary>
+    internal int Index(int ix, int iy) =>
+        ((((iy >> TileShift) * _tilesX + (ix >> TileShift)) << TileShift | (iy & TileMask)) << TileShift) | (ix & TileMask);
+
+    internal static int LastOf(int cell) => (cell >> LastShift) - 1;
+    internal static int RunOf(int cell) => cell & RunMask;
+
+    /// <summary>
+    /// Whether the cell held material before its current run: material, a gap, material again. Of the older
+    /// stretch nothing else is kept - so where a slice below such a gap matters, it has to be looked at on the
+    /// layer itself.
+    /// </summary>
+    internal static bool HadEarlier(int cell) => (cell & EarlierBit) != 0;
+
+    internal static int Pack(int last, int run, bool earlier) => (last + 1) << LastShift | (earlier ? EarlierBit : 0) | Math.Min(run, RunMask);
+
+    // Adds the pieces of the stretches in this row that overlap cells lo..hi; whether there were any.
+    private static bool StandsOn(List<(int c0, int c1, int region)>? row, int lo, int hi, int firstNode, HashSet<int> pieces)
+    {
+        if (row == null)
+            return false;
+        bool any = false;
+        foreach (var (c0, c1, region) in row)
+        {
+            if (c0 > hi) break;
+            if (c1 < lo) continue;
+            pieces.Add(firstNode + region);
+            any = true;
+        }
+        return any;
+    }
+
+    private int Find(int node)
+    {
+        while (_parent[node] != node)
+            node = _parent[node] = _parent[_parent[node]];
+        return node;
+    }
+
+    private void Union(int a, int b)
+    {
+        a = Find(a); b = Find(b);
+        if (a == b) return;
+        // the plate stays the root, so reaching it is a single lookup
+        if (b == 0) _parent[a] = 0; else _parent[b] = a;
+    }
+
+    /// <summary>
+    /// Whether the region of the layer added last, by its LayerRegion.Index, is joined to the build plate through
+    /// the material printed so far - by any path, sideways, down, up and down again. A region printed in mid-air
+    /// is not, until some later layer bridges it to material that is.
+    /// </summary>
+    public bool RegionReachesPlate(int regionIndex)
+    {
+        int k = Array.IndexOf(_regionIndex, regionIndex);
+        return k < 0 || _regionReachesPlate[k];
+    }
+
+    /// <summary>The packed value of a cell whose last layer is this one, the rest aside: for testing Cells[i] >> LastShift.</summary>
+    internal static int LastKey(int layer) => layer + 1;
+
+    /// <summary>A grid over every layer's extent at the requested cell size, coarsened only if it would not fit.</summary>
+    public static DepthMap Create(IReadOnlyList<Paths64> layers, double cellUnits)
+    {
+        long minX = long.MaxValue, minY = long.MaxValue, maxX = long.MinValue, maxY = long.MinValue;
+        foreach (var layer in layers)
+            foreach (var path in layer)
+                foreach (var p in path)
+                {
+                    minX = Math.Min(minX, p.X); maxX = Math.Max(maxX, p.X);
+                    minY = Math.Min(minY, p.Y); maxY = Math.Max(maxY, p.Y);
+                }
+        if (minX > maxX)
+            return new DepthMap(0, 0, cellUnits, 1, 1);
+
+        double margin = 2 * cellUnits;
+        double width = maxX - minX + 2 * margin, height = maxY - minY + 2 * margin;
+        double cell = cellUnits;
+        while ((long)Math.Ceiling(width / cell) * (long)Math.Ceiling(height / cell) > MaxCells)
+            cell *= 1.25;
+        return new DepthMap(minX - margin, minY - margin, cell, (int)Math.Ceiling(width / cell), (int)Math.Ceiling(height / cell));
+    }
+
+    /// <summary>
+    /// Adds layer layerIndex: every cell whose centre is inside it (non-zero winding) extends or restarts its run.
+    /// Each of the layer's regions - a closed contour with its holes - becomes a piece of material, joined to every
+    /// piece of the layer below it stands on anywhere, or to the plate if the layer lies on it. Standing on is
+    /// taken within a cell where a stretch of the region stands on nothing directly, so a joint thinner than a
+    /// cell still holds.
+    /// </summary>
+    public void Add(int layerIndex, Paths64 layer, bool onPlate)
+    {
+        var regions = LayerRegion.CreateConnectionRegions(layer);
+        int firstNode = _parent.Count;
+        for (int r = 0; r < regions.Count; r++)
+            _parent.Add(firstNode + r);
+
+        var edges = new List<(double x1, double y1, double x2, double y2, int region)>();
+        for (int r = 0; r < regions.Count; r++)
+            foreach (var path in regions[r].ContourAndHoles)
+                for (int k = 0; k < path.Count; k++)
+                {
+                    var a = path[k];
+                    var b = path[(k + 1) % path.Count];
+                    if (a.Y != b.Y)
+                        edges.Add((a.X, a.Y, b.X, b.Y, r));
+                }
+
+        // Edges bucketed by blocks of rows, so a row only looks at the edges that can cross it.
+        const int rowsPerBlock = 32;
+        int blocks = (Ny + rowsPerBlock - 1) / rowsPerBlock;
+        var blockEdges = new List<int>[blocks];
+        for (int e = 0; e < edges.Count; e++)
+        {
+            var (_, y1, _, y2, _) = edges[e];
+            int r0 = Math.Max(0, (int)Math.Floor((Math.Min(y1, y2) - OriginY) / Cell - 0.5));
+            int r1 = Math.Min(Ny - 1, (int)Math.Ceiling((Math.Max(y1, y2) - OriginY) / Cell - 0.5));
+            for (int bIndex = r0 / rowsPerBlock; bIndex <= r1 / rowsPerBlock; bIndex++)
+                (blockEdges[bIndex] ??= new List<int>()).Add(e);
+        }
+
+        // 1: the stretches of cells the layer covers in every row, each with its region - that of the contour it
+        //    starts at - and, per region, the pieces of the layer below it stands on anywhere: the stretches of the
+        //    layer below it overlaps in its row, or, where it overlaps none, within a cell in the rows beside it
+        //    - so a joint thinner than a cell still holds
+        var spans = new List<(int c0, int c1, int region)>?[Ny];
+        var previous = _previousSpans.Length == Ny ? _previousSpans : null;
+        int previousFirstNode = _previousFirstNode;
+        var standsOn = new HashSet<int>[regions.Count];
+        Parallel.For(0, blocks, () => (crossings: new List<(double x, int w, int region)>(), below: new HashSet<int>?[regions.Count]), (block, _, local) =>
+        {
+            var (crossings, belowByRegion) = local;
+            var candidates = blockEdges[block];
+            if (candidates == null)
+                return local;
+            int rowEnd = Math.Min(Ny, (block + 1) * rowsPerBlock);
+            for (int iy = block * rowsPerBlock; iy < rowEnd; iy++)
+            {
+                double y = OriginY + (iy + 0.5) * Cell;
+                crossings.Clear();
+                foreach (int e in candidates)
+                {
+                    var (x1, y1, x2, y2, region) = edges[e];
+                    if ((y1 <= y) == (y2 <= y))
+                        continue;
+                    crossings.Add((x1 + (y - y1) * (x2 - x1) / (y2 - y1), y2 > y1 ? 1 : -1, region));
+                }
+                if (crossings.Count < 2)
+                    continue;
+                crossings.Sort((p, q) => p.x.CompareTo(q.x));
+
+                List<(int, int, int)>? row = null;
+                int winding = 0;
+                for (int k = 0; k < crossings.Count - 1; k++)
+                {
+                    winding += crossings[k].w;
+                    if (winding == 0)
+                        continue;
+                    int c0 = Math.Max(0, (int)Math.Ceiling((crossings[k].x - OriginX) / Cell - 0.5));
+                    int c1 = Math.Min(Nx - 1, (int)Math.Ceiling((crossings[k + 1].x - OriginX) / Cell - 0.5) - 1);
+                    if (c1 < c0)
+                        continue;
+                    int region = crossings[k].region;
+                    if (previous != null && !onPlate)
+                    {
+                        var below = belowByRegion[region] ??= new HashSet<int>();
+                        if (!StandsOn(previous[iy], c0 - 1, c1 + 1, previousFirstNode, below))
+                        {
+                            if (iy > 0) StandsOn(previous[iy - 1], c0 - 1, c1 + 1, previousFirstNode, below);
+                            if (iy < Ny - 1) StandsOn(previous[iy + 1], c0 - 1, c1 + 1, previousFirstNode, below);
+                        }
+                    }
+                    (row ??= new List<(int, int, int)>()).Add((c0, c1, region));
+                }
+                spans[iy] = row;
+            }
+            return local;
+        }, local =>
+        {
+            lock (standsOn)
+                for (int r = 0; r < regions.Count; r++)
+                    if (local.below[r] != null)
+                        (standsOn[r] ??= new HashSet<int>()).UnionWith(local.below[r]!);
+        });
+
+        // 2: join each region to what it stands on - one cell of it on connected material connects all of it -
+        //    and regions that overlap one another in this layer (outers left unmerged) to each other
+        for (int r = 0; r < regions.Count; r++)
+        {
+            if (onPlate)
+                Union(0, firstNode + r);
+            if (standsOn[r] != null)
+                foreach (int piece in standsOn[r])
+                    Union(piece, firstNode + r);
+        }
+        for (int iy = 0; iy < Ny; iy++)
+        {
+            var row = spans[iy];
+            if (row == null)
+                continue;
+            for (int k = 1; k < row.Count; k++)
+                if (row[k - 1].c1 >= row[k].c0 - 1 && row[k - 1].region != row[k].region)
+                    Union(firstNode + row[k - 1].region, firstNode + row[k].region);
+        }
+
+        // 3: the cells themselves
+        Parallel.For(0, Ny, iy =>
+        {
+            var row = spans[iy];
+            if (row == null)
+                return;
+            foreach (var (c0, c1, region) in row)
+                for (int ix = c0; ix <= c1; ix++)
+                {
+                    int c = Index(ix, iy);
+                    int held = Cells[c];
+                    bool continues = LastOf(held) == layerIndex - 1;
+                    Cells[c] = Pack(layerIndex, continues ? RunOf(held) + 1 : 1, continues ? HadEarlier(held) : held != 0);
+                }
+        });
+
+        _previousSpans = spans;
+        _previousFirstNode = firstNode;
+
+        // as of this layer: which of its regions reach the plate
+        _regionIndex = regions.Select(r => r.Index).ToArray();
+        _regionReachesPlate = new bool[regions.Count];
+        for (int r = 0; r < regions.Count; r++)
+            _regionReachesPlate[r] = Find(firstNode + r) == 0;
+    }
+}
+
+/// <summary>
+/// The boundary edges of a region - a top layer region, or a whole raw layer - bucketed on a coarse grid, for
+/// exact ray and point queries without clipping: where a ray crosses the boundary next and which way, and
+/// whether a point is inside.
+/// </summary>
+public sealed class EdgeGrid
+{
+    private readonly double[] _x1, _y1, _x2, _y2;
+    private readonly double _ox, _oy, _cell;
+    private readonly int _nx, _ny;
+    private readonly int[] _start, _items;
+    private readonly int _orientation;      // sign of the enclosed area: which side of an edge the material is on
+
+    public EdgeGrid(Paths64 paths)
+    {
+        var edges = new List<(double, double, double, double)>();
+        double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+        foreach (var path in paths)
+            for (int k = 0; k < path.Count; k++)
+            {
+                var a = path[k];
+                var b = path[(k + 1) % path.Count];
+                if (a.X == b.X && a.Y == b.Y)
+                    continue;
+                edges.Add((a.X, a.Y, b.X, b.Y));
+                minX = Math.Min(minX, Math.Min(a.X, b.X)); maxX = Math.Max(maxX, Math.Max(a.X, b.X));
+                minY = Math.Min(minY, Math.Min(a.Y, b.Y)); maxY = Math.Max(maxY, Math.Max(a.Y, b.Y));
+            }
+        int n = edges.Count;
+        _x1 = new double[n]; _y1 = new double[n]; _x2 = new double[n]; _y2 = new double[n];
+        double area = 0;
+        for (int e = 0; e < n; e++)
+        {
+            (_x1[e], _y1[e], _x2[e], _y2[e]) = edges[e];
+            area += _x1[e] * _y2[e] - _x2[e] * _y1[e];
+        }
+        _orientation = area >= 0 ? 1 : -1;
+        if (n == 0)
+        {
+            _nx = _ny = 1; _cell = 1; _start = new int[2]; _items = Array.Empty<int>();
+            return;
+        }
+
+        // About two edges per occupied cell, and a few cells per edge overall: the index is dense, and a fine
+        // one over a large sparse layer would cost megabytes for every layer held.
+        double extent = Math.Max(maxX - minX, maxY - minY);
+        double perimeter = 0;
+        for (int e = 0; e < n; e++)
+            perimeter += Math.Sqrt((_x2[e] - _x1[e]) * (_x2[e] - _x1[e]) + (_y2[e] - _y1[e]) * (_y2[e] - _y1[e]));
+        _cell = Math.Max(Math.Max(perimeter / n * 2, extent / 1024), Math.Sqrt((maxX - minX) * (maxY - minY) / (4.0 * n)));
+        _ox = minX - _cell;
+        _oy = minY - _cell;
+        _nx = (int)Math.Ceiling((maxX - _ox) / _cell) + 2;
+        _ny = (int)Math.Ceiling((maxY - _oy) / _cell) + 2;
+
+        var counts = new int[_nx * _ny + 1];
+        void ForCells(int e, Action<int> act)
+        {
+            int cx0 = CellX(Math.Min(_x1[e], _x2[e])), cx1 = CellX(Math.Max(_x1[e], _x2[e]));
+            int cy0 = CellY(Math.Min(_y1[e], _y2[e])), cy1 = CellY(Math.Max(_y1[e], _y2[e]));
+            for (int cy = cy0; cy <= cy1; cy++)
+                for (int cx = cx0; cx <= cx1; cx++)
+                    act(cy * _nx + cx);
+        }
+        for (int e = 0; e < n; e++)
+            ForCells(e, c => counts[c + 1]++);
+        for (int c = 0; c < _nx * _ny; c++)
+            counts[c + 1] += counts[c];
+        _start = (int[])counts.Clone();
+        _items = new int[counts[_nx * _ny]];
+        var fill = (int[])counts.Clone();
+        for (int e = 0; e < n; e++)
+        {
+            int edge = e;
+            ForCells(e, c => _items[fill[c]++] = edge);
+        }
+    }
+
+    private int CellX(double x) => Math.Clamp((int)Math.Floor((x - _ox) / _cell), 0, _nx - 1);
+    private int CellY(double y) => Math.Clamp((int)Math.Floor((y - _oy) / _cell), 0, _ny - 1);
+
+    /// <summary>Non-zero winding of the point, counted along the ray to +x; each edge is counted in the one cell its crossing falls in.</summary>
+    public bool Inside(double px, double py)
+    {
+        int cy = CellY(py);
+        if (py < _oy || py > _oy + _ny * _cell)
+            return false;
+        int winding = 0;
+        for (int cx = CellX(px); cx < _nx; cx++)
+        {
+            double cellX0 = _ox + cx * _cell, cellX1 = cellX0 + _cell;
+            int c = cy * _nx + cx;
+            for (int k = _start[c]; k < _start[c + 1]; k++)
+            {
+                int e = _items[k];
+                double y1 = _y1[e], y2 = _y2[e];
+                if ((y1 <= py) == (y2 <= py))
+                    continue;
+                double x = _x1[e] + (py - y1) * (_x2[e] - _x1[e]) / (y2 - y1);
+                if (x <= px || x < cellX0 || x >= cellX1)
+                    continue;
+                winding += y2 > y1 ? 1 : -1;
+            }
+        }
+        return winding != 0;
+    }
+
+    /// <summary>
+    /// Distance along the ray from (px, py) in direction (dx, dy), unit length, to the first boundary edge it
+    /// crosses, or maxLength if none. Cells are visited in ray order and a crossing is only accepted in the cell
+    /// it lies in, so the first cell with one holds the nearest.
+    /// </summary>
+    public double FirstCrossing(double px, double py, double dx, double dy, double maxLength) =>
+        Crossing(px, py, dx, dy, maxLength, false, out _);
+
+    /// <summary>
+    /// Distance along the ray to the first boundary it crosses, +infinity if none within maxLength, and whether
+    /// the ray passes into the region there or out of it.
+    /// </summary>
+    public double NextCrossing(double px, double py, double dx, double dy, double maxLength, out bool entering)
+    {
+        double t = Crossing(px, py, dx, dy, maxLength, false, out entering);
+        return t < maxLength ? t : double.PositiveInfinity;
+    }
+
+    /// <summary>
+    /// Distance along the ray to where it first passes from outside the region into it, or +infinity if it
+    /// does not within maxLength. Crossings on the way out are passed over.
+    /// </summary>
+    public double FirstEntry(double px, double py, double dx, double dy, double maxLength)
+    {
+        double t = Crossing(px, py, dx, dy, maxLength, true, out _);
+        return t < maxLength ? t : double.PositiveInfinity;
+    }
+
+    private double Crossing(double px, double py, double dx, double dy, double maxLength, bool enteringOnly, out bool entering)
+    {
+        entering = false;
+        int cx = (int)Math.Floor((px - _ox) / _cell), cy = (int)Math.Floor((py - _oy) / _cell);
+        int stepX = dx > 0 ? 1 : -1, stepY = dy > 0 ? 1 : -1;
+        double tMaxX = dx != 0 ? ((_ox + (cx + (dx > 0 ? 1 : 0)) * _cell) - px) / dx : double.PositiveInfinity;
+        double tMaxY = dy != 0 ? ((_oy + (cy + (dy > 0 ? 1 : 0)) * _cell) - py) / dy : double.PositiveInfinity;
+        double tDeltaX = dx != 0 ? _cell / Math.Abs(dx) : double.PositiveInfinity;
+        double tDeltaY = dy != 0 ? _cell / Math.Abs(dy) : double.PositiveInfinity;
+        double tEnter = 0;
+        const double eps = 1e-6;
+        // A boundary through the start itself is passed over - it is where the ray already is - unless only the
+        // way in is asked for: a start on a boundary the ray goes in through counts as inside, as Clipper has it.
+        double minT = enteringOnly ? -eps : eps;
+
+        while (tEnter <= maxLength)
+        {
+            double tLeave = Math.Min(tMaxX, tMaxY);
+            if (cx >= 0 && cy >= 0 && cx < _nx && cy < _ny)
+            {
+                int c = cy * _nx + cx;
+                // The nearest crossing in the cell - but where the ray passes through a vertex both edges meeting
+                // there cross it at once: on the same side of the ray they only touch the boundary, one going out
+                // and one coming in, and cancel; on opposite sides they are one crossing. So crossings at the same
+                // distance are taken together, by which way they go on balance.
+                double passed = double.NegativeInfinity;
+                while (true)
+                {
+                    double best = double.PositiveInfinity;
+                    for (int k = _start[c]; k < _start[c + 1]; k++)
+                    {
+                        double t = EdgeCrossing(_items[k], px, py, dx, dy, out _);
+                        if (t > minT && t > passed + eps && t >= tEnter - eps && t <= tLeave + eps && t < best)
+                            best = t;
+                    }
+                    if (double.IsPositiveInfinity(best))
+                        break;
+                    int net = 0;
+                    for (int k = _start[c]; k < _start[c + 1]; k++)
+                    {
+                        double t = EdgeCrossing(_items[k], px, py, dx, dy, out double denom);
+                        if (Math.Abs(t - best) <= eps)
+                            net += denom * _orientation < 0 ? 1 : -1;
+                    }
+                    // A ray that starts on a vertex has no before to balance against: whether it goes in there is
+                    // what lies just ahead of the start.
+                    if (net == 0 && enteringOnly && Math.Abs(best) <= eps && Inside(px + dx * StepOffStart, py + dy * StepOffStart))
+                        net = 1;
+                    if (net != 0 && !(enteringOnly && net < 0))
+                    {
+                        entering = net > 0;
+                        return best <= maxLength ? best : maxLength;
+                    }
+                    passed = best;
+                }
+            }
+            else if ((cx < 0 && stepX < 0) || (cy < 0 && stepY < 0) || (cx >= _nx && stepX > 0) || (cy >= _ny && stepY > 0))
+            {
+                return maxLength; // left the grid for good
+            }
+
+            if (tMaxX < tMaxY) { cx += stepX; tEnter = tMaxX; tMaxX += tDeltaX; }
+            else { cy += stepY; tEnter = tMaxY; tMaxY += tDeltaY; }
+        }
+        return maxLength;
+    }
+
+    // How far along a ray starting on a vertex the region is looked at to see whether the ray goes in (units).
+    private const double StepOffStart = 0.01;
+
+    // Where the ray crosses edge e - distance along it, +infinity if it misses the edge or runs along it - and
+    // the cross product of ray and edge, whose sign says which way it crosses.
+    private double EdgeCrossing(int e, double px, double py, double dx, double dy, out double denom)
+    {
+        double ex = _x2[e] - _x1[e], ey = _y2[e] - _y1[e];
+        denom = dx * ey - dy * ex;
+        if (denom == 0)
+            return double.PositiveInfinity;
+        double wx = _x1[e] - px, wy = _y1[e] - py;
+        double u = (wx * dy - wy * dx) / denom;
+        if (u < 0 || u > 1)
+            return double.PositiveInfinity;
+        return (wx * ey - wy * ex) / denom;
+    }
+}
+
+/// <summary>
+/// The ray casts of SimplifiedRayCaster for one analysed layer, on a DepthMap instead of polygon clipping.
+///
+/// SimplifiedRayCaster intersects every ray with every depth level of the bucket, recasts it against cut
+/// down ladders to find where a ray's own taper ends, walks tilted walls down slice by slice, and fans out
+/// long rays for the shrinkage factorisation. Here one march along a ray gives it everything about depth at
+/// once - for every level of the ladder, where the ray first enters it - and the ray's depth and anchor, the
+/// ramp end and the taper samples are read off that.
+///
+/// The ladder is the bucket's own, so the results are the same quantities, quantised the same way. The cells
+/// only say roughly where things happen: every boundary that decides a result - a ray's exit, where it enters
+/// a level, where a slice walked down begins and ends - is taken from the layers' own edges, so the grid's
+/// resolution does not show in the results.
+/// </summary>
+public sealed class GridRayCaster
+{
+    private readonly DepthMap _map;
+    private readonly int _layer;
+    private readonly double _mmPerUnit;
+    private readonly double[] _levelDepth;      // deepest first, the top layer (0) last
+    private readonly int[] _levelRun;           // run length each level requires: the layers from its birth layer up
+    private readonly int[] _levelBirth;
+    private readonly Func<int, EdgeGrid>? _layerGrid;   // a raw layer's boundary, for everything decided exactly
+    private readonly double[] _sliceDepth;      // raw slices, deepest first
+    private readonly int[] _sliceLayer;
+    private readonly Dictionary<int, EdgeGrid> _edgeGrids = new();
+    private readonly object _edgeGridLock = new();
+
+    public GridRayCaster(DepthMap map, int layer, IReadOnlyList<(double depth, int birthLayer)> levels,
+        IReadOnlyList<(double depth, int layer)> slices, double mmPerUnit, Func<int, EdgeGrid>? layerGrid = null)
+    {
+        _layerGrid = layerGrid;
+        _levelBirth = levels.Select(l => l.birthLayer).ToArray();
+        _map = map;
+        _layer = layer;
+        _mmPerUnit = mmPerUnit;
+        _levelDepth = levels.Select(l => l.depth).ToArray();
+        _levelRun = levels.Select(l => layer - l.birthLayer + 1).ToArray();
+        _sliceDepth = slices.Select(s => s.depth).ToArray();
+        _sliceLayer = slices.Select(s => s.layer).ToArray();
+    }
+
+    // How close two stretches along a ray have to be to count as touching when read off the cells alone - with
+    // no layer boundaries to hand, or to find roughly where a slice begins. A cell's centre can be a few cells
+    // off where a boundary at a shallow angle to the ray crosses it; on the boundaries themselves the polygon
+    // caster's SliceContactToleranceMm applies.
+    private double ContactTolerance => Math.Max(SimplifiedRayCaster.SliceContactToleranceMm, 3 * _map.Cell * _mmPerUnit);
+
+    private EdgeGrid EdgeGridOf(LayerRegion region)
+    {
+        lock (_edgeGridLock)
+        {
+            if (!_edgeGrids.TryGetValue(region.Index, out var grid))
+                _edgeGrids[region.Index] = grid = new EdgeGrid(region.ContourAndHoles);
+            return grid;
+        }
+    }
+
+    // Neighbouring cells whose runs differ by more than this sit astride a cliff rather than a slope.
+    private const double JumpRuns = 2;
+
+    // The run at a point, bilinear between the four cell centres around it that lie inside the top layer, their
+    // weights renormalised - astride a cliff, the run of the cell the point is in. NaN if no centre is inside.
+    // Only a starting guess for ExactRunAt and the run at a ray's exit: the level march reads the cells as
+    // they are.
+    private double RunNear(double x, double y)
+    {
+        double gx = (x - _map.OriginX) / _map.Cell - 0.5, gy = (y - _map.OriginY) / _map.Cell - 0.5;
+        int i0 = (int)Math.Floor(gx), j0 = (int)Math.Floor(gy);
+        double fx = gx - i0, fy = gy - j0;
+        double sum = 0, weight = 0, min = double.MaxValue, max = double.MinValue, nearest = double.NaN, nearestW = -1;
+        for (int dj = 0; dj <= 1; dj++)
+        {
+            int j = j0 + dj;
+            if (j < 0 || j >= _map.Ny) continue;
+            double wy = dj == 0 ? 1 - fy : fy;
+            for (int di = 0; di <= 1; di++)
+            {
+                int i = i0 + di;
+                if (i < 0 || i >= _map.Nx) continue;
+                int cell = _map.Cells[_map.Index(i, j)];
+                if (DepthMap.LastOf(cell) != _layer) continue;
+                double w = wy * (di == 0 ? 1 - fx : fx);
+                double r = DepthMap.RunOf(cell);
+                sum += w * r;
+                weight += w;
+                min = Math.Min(min, r);
+                max = Math.Max(max, r);
+                if (w > nearestW) { nearestW = w; nearest = r; }
+            }
+        }
+        if (weight <= 1e-9)
+            return double.NaN;
+        if (max - min > JumpRuns)
+        {
+            // Astride a cliff an average is a depth nothing has: take the cell the point is in, or failing
+            // that the nearest centre inside.
+            int ix = (int)Math.Floor(gx + 0.5), iy = (int)Math.Floor(gy + 0.5);
+            if (ix >= 0 && iy >= 0 && ix < _map.Nx && iy < _map.Ny && DepthMap.LastOf(_map.Cells[_map.Index(ix, iy)]) == _layer)
+                return DepthMap.RunOf(_map.Cells[_map.Index(ix, iy)]);
+            return nearest;
+        }
+        return sum / weight;
+    }
+
+    // How far below a level's run the run along the ray has to come before the level's exact entry is looked for.
+    private const double BracketRuns = 1.5;
+
+    /// <summary>
+    /// The direction SimplifiedRayCaster casts a ray at this angle along: a millimetre-long vector rotated and
+    /// rounded to whole units, as a Point64 is - a few hundredths of a degree off the angle, enough to move
+    /// where a long ray grazing an edge leaves it by a tenth of a millimetre. Also unnormalised, as the
+    /// integer vector itself, for points the polygon caster places by scaling it.
+    /// </summary>
+    private (double dx, double dy, double ux, double uy) RayDirection(double angle)
+    {
+        double unit = Math.Round(1.0 / _mmPerUnit);
+        double ux = Math.Round(unit * Math.Cos(angle), MidpointRounding.AwayFromZero);
+        double uy = Math.Round(unit * Math.Sin(angle), MidpointRounding.AwayFromZero);
+        double length = Math.Sqrt(ux * ux + uy * uy);
+        return (ux / length, uy / length, ux, uy);
+    }
+
+    // Boundaries closer together along a ray than this are one and the same.
+    private const double CoincidentMm = 1e-5;
+
+    // SimplifiedRayCaster.DepthRegionReachesContourToleranceMm.
+    private const double ReachesContourToleranceMm = 0.01;
+
+    // How far before the exit a level found only at the exit point is entered - it touches the ray there, and
+    // a level entered at the exit itself would count as never entered.
+    private const double SliverMm = 1e-3;
+
+    /// <summary>
+    /// The number of consecutive layers down from the top one that hold the point, counted exactly on the
+    /// layers' boundaries: the cells only say roughly where to start counting.
+    /// </summary>
+    internal int ExactRunAt(double x, double y)
+    {
+        double estimate = RunNear(x, y);
+        if (_layerGrid == null)
+            return double.IsNaN(estimate) ? 0 : (int)Math.Floor(estimate + 1e-9);
+        int held = double.IsNaN(estimate) ? 1 : Math.Max(1, (int)Math.Floor(estimate) - 1);
+        while (held > 1 && !_layerGrid(_layer - held + 1).Inside(x, y))
+            held--;
+        while (_layer - held >= 0 && _layerGrid(_layer - held).Inside(x, y))
+            held++;
+        return held;
+    }
+
+    /// <summary>Whether a region of this layer, by its LayerRegion.Index, is joined to the build plate - see DepthMap.RegionReachesPlate.</summary>
+    public bool RegionReachesPlate(int regionIndex) => _map.RegionReachesPlate(regionIndex);
+
+    [ThreadStatic] private static List<double>? t_kt, t_kr;
+
+    /// <summary>
+    /// Along one ray, from its origin to its exit: where it first enters each ladder level, deepest first -
+    /// written into entry, +infinity where never - the deepest level it enters, and whether that level runs out
+    /// to the contour.
+    /// </summary>
+    /// <remarks>
+    /// A level is the region held by every layer from its birth layer up. The run - the layers held
+    /// consecutively down from the top one - is read off the cells along the ray, each cell's from where the
+    /// ray enters it. That run only brackets where a level begins: once a cell has come within BracketRuns of
+    /// the level's run, the ray is followed on from the cell before it to where it enters the level's birth
+    /// layer, exactly, on that layer's boundary. A cell only says what lies under its centre, so the bracket
+    /// is kept a cell early; where there is no boundary to follow, the run itself decides.
+    /// </remarks>
+    private (int deepest, bool reachesContour) MarchLevels(double px, double py, double dx, double dy, double lengthUnits,
+        double exitMm, double[] entry, int originRun)
+    {
+        int levels = _levelRun.Length;
+
+        // The run sampled along the ray: kt the distances (mm), kr the runs there. Kept per thread.
+        var kt = t_kt ??= new List<double>(256);
+        var kr = t_kr ??= new List<double>(256);
+        kt.Clear();
+        kr.Clear();
+        kt.Add(0);
+        kr.Add(originRun);
+        {
+            // An Amanatides-Woo walk over the cells, inline: this is the innermost loop of the whole analysis.
+            double cell = _map.Cell;
+            double fx = (px - _map.OriginX) / cell, fy = (py - _map.OriginY) / cell;
+            int ix = (int)Math.Floor(fx), iy = (int)Math.Floor(fy);
+            int stepX = dx > 0 ? 1 : -1, stepY = dy > 0 ? 1 : -1;
+            double tMaxX = dx != 0 ? ((ix + (dx > 0 ? 1 : 0)) - fx) * cell / dx : double.PositiveInfinity;
+            double tMaxY = dy != 0 ? ((iy + (dy > 0 ? 1 : 0)) - fy) * cell / dy : double.PositiveInfinity;
+            double tDeltaX = dx != 0 ? cell / Math.Abs(dx) : double.PositiveInfinity;
+            double tDeltaY = dy != 0 ? cell / Math.Abs(dy) : double.PositiveInfinity;
+            int deepestRun = _levelRun[0];
+            int nx = _map.Nx, ny = _map.Ny;
+            int[] cells = _map.Cells;
+            int key = DepthMap.LastKey(_layer);
+            // The origin's cell is left out: the origin's own run is known exactly.
+            double tEnter;
+            if (tMaxX < tMaxY) { ix += stepX; tEnter = tMaxX; tMaxX += tDeltaX; }
+            else { iy += stepY; tEnter = tMaxY; tMaxY += tDeltaY; }
+            while (tEnter < lengthUnits)
+            {
+                if (ix >= 0 && iy >= 0 && ix < nx && iy < ny)
+                {
+                    int held = cells[_map.Index(ix, iy)];
+                    if (held >> DepthMap.LastShift == key)
+                    {
+                        int run = held & DepthMap.RunMask;
+                        kt.Add(tEnter * _mmPerUnit);
+                        kr.Add(run);
+                        // Every level is bracketed once the deepest one's run is reached; what lies beyond
+                        // is only followed on the layers' own boundaries.
+                        if (run >= deepestRun)
+                            break;
+                    }
+                }
+                if (tMaxX < tMaxY) { ix += stepX; tEnter = tMaxX; tMaxX += tDeltaX; }
+                else { iy += stepY; tEnter = tMaxY; tMaxY += tDeltaY; }
+            }
+        }
+        double runAtExit = RunNear(px + dx * (lengthUnits - 1), py + dy * (lengthUnits - 1));
+        if (double.IsNaN(runAtExit))
+            runAtExit = kr[^1];
+        kt.Add(exitMm);
+        kr.Add(runAtExit);
+
+        int deepest = levels;
+        while (deepest > 0 && _levelRun[deepest - 1] <= originRun)
+            entry[--deepest] = 0;
+
+        // The first point along the ray where the run reaches a value - or, for a bracket, the last sample
+        // before it, which the level cannot have begun ahead of whatever lies between the samples. The values
+        // asked for only grow, so each search picks up at the sample the last one stopped at.
+        int bracketAt = 1, reachAt = 1;
+        double Reach(double value, bool bracket, ref int i)
+        {
+            if (kr[0] >= value) return 0;
+            while (i < kt.Count && kr[i] < value)
+                i++;
+            if (i >= kt.Count) return double.PositiveInfinity;
+            double t0 = kt[i - 1], r0 = kr[i - 1], t1 = kt[i], r1 = kr[i];
+            return bracket || r1 <= r0 ? t0 : t0 + (value - r0) / (r1 - r0) * (t1 - t0);
+        }
+        // The higher of the two samples either side of a point: across a cliff the interpolated run is no guide.
+        double RunAround(double t)
+        {
+            int i = kt.BinarySearch(t);
+            if (i >= 0) return kr[i];
+            i = ~i;
+            if (i <= 0) return kr[0];
+            if (i >= kt.Count) return kr[^1];
+            return Math.Max(kr[i - 1], kr[i]);
+        }
+
+        while (deepest > 0)
+        {
+            int k = deepest - 1;
+            double need = _levelRun[k];
+            double bracket = Reach(need - BracketRuns, true, ref bracketAt);
+            if (double.IsPositiveInfinity(bracket))
+                break;
+
+            double e = Reach(need, false, ref reachAt);
+            if (_layerGrid != null)
+            {
+                // From the bracket, not from where the level above began: on a cliff every layer shares that
+                // boundary, and the ray would start on it.
+                double from = bracket;
+                double ax = px + dx * from / _mmPerUnit, ay = py + dy * from / _mmPerUnit;
+                double searchLength = lengthUnits - from / _mmPerUnit;
+
+                // The level begins where the last of its layers to take the ray in does. Usually that is its
+                // birth layer, the deepest, which recedes furthest; but where a column narrows and widens again
+                // below the top layer - above a closed cavity's floor, at a waist or a groove - one in between
+                // does, and it is the first one down from the top the cells say is missing at the bracket.
+                double runAtBracket = kr[0] >= need - BracketRuns ? kr[0] : kr[bracketAt - 1];
+                int missing = _layer - (int)Math.Floor(runAtBracket + 1e-9);
+                double latest = double.NegativeInfinity;
+                bool never = false;
+                for (int c = 0; c < 2 && !never; c++)
+                {
+                    int layer = c == 0 ? _levelBirth[k] : missing;
+                    if (c == 1 && (missing <= _levelBirth[k] || missing >= _layer))
+                        break;
+                    var grid = _layerGrid(layer);
+                    double found = grid.FirstEntry(ax, ay, dx, dy, searchLength);
+                    if (!double.IsPositiveInfinity(found))
+                        latest = Math.Max(latest, from + Math.Max(found, 0) * _mmPerUnit);
+                    // Not entered on the way out: never, unless the ray was inside the layer already where the
+                    // search began. Looked up even at the origin: the origin's run only says some layer of the
+                    // level is missing there, not which.
+                    else if (!grid.Inside(ax, ay))
+                        never = true;
+                }
+                if (never)
+                    break;
+                if (double.IsNegativeInfinity(latest))
+                    e = Math.Min(e, from);          // inside all of them where the search began
+                else if (RunAround(latest) >= need - 1 - BracketRuns)
+                    e = latest;                     // only where the layers in between hold the ray as well
+            }
+            // A level that only begins at the exit, where its boundary meets the top layer's, is never entered -
+            // one that begins a micron before it is, as the polygon caster sees it.
+            if (double.IsPositiveInfinity(e) || e >= exitMm - CoincidentMm)
+                break;
+            entry[k] = deepest < levels ? Math.Max(e, entry[deepest]) : e;
+            deepest = k;
+        }
+
+        if (deepest >= levels)
+            return (deepest, false);
+        if (_layerGrid == null)
+            return (deepest, runAtExit >= _levelRun[deepest]);
+
+        // Whether the deepest level runs out to the contour: SimplifiedRayCaster lets its stretch of the ray end
+        // up to DepthRegionReachesContourToleranceMm short of the exit, so look just inside that - on the
+        // level's birth layer, the cells vouching for the layers above it.
+        double reachT = Math.Max(exitMm - 0.9 * ReachesContourToleranceMm, 0);
+        double qx = px + dx * reachT / _mmPerUnit, qy = py + dy * reachT / _mmPerUnit;
+        bool reaches = entry[deepest] >= reachT
+                       || (RunAround(reachT) >= _levelRun[deepest] - 1 - BracketRuns && _layerGrid(_levelBirth[deepest]).Inside(qx, qy));
+
+        // Deeper levels may touch the ray in a sliver at the exit that no cell centre lies in. Count the layers
+        // under the exit point itself, going on down from the deepest level entered, and let the extra levels
+        // in just before the exit.
+        if (reaches && deepest > 0)
+        {
+            double ex = px + dx * (lengthUnits - 1), ey = py + dy * (lengthUnits - 1);
+            int lowestHolding = _levelBirth[deepest];
+            for (int j = _levelBirth[deepest] - 1; j >= _levelBirth[0]; j--)
+            {
+                if (!_layerGrid(j).Inside(ex, ey))
+                    break;
+                lowestHolding = j;
+            }
+            int exact = deepest;
+            while (exact > 0 && _levelBirth[exact - 1] >= lowestHolding)
+                exact--;
+            for (int k = deepest - 1; k >= exact; k--)
+                entry[k] = Math.Max(entry[k + 1], exitMm - SliverMm);
+            deepest = exact;
+        }
+        return (deepest, reaches);
+    }
+
+    /// <summary>
+    /// SimplifiedRayCaster.ComputeRankedRaysInAllDirections: every ray's top-layer exit, the deepest ladder level
+    /// it enters before it, where it enters that level, and whether that level reaches the exit - plus, kept on
+    /// the ray for what follows, where it enters every other level.
+    /// </summary>
+    public List<RankedRayCastResult> ComputeRankedRays(List<Point64> analysisPoints, LayerRegion region,
+        double maxRayLengthMm, int rayCount, double connectivityLayerDistanceMm)
+    {
+        var edgeGrid = EdgeGridOf(region);
+        double maxUnits = maxRayLengthMm / _mmPerUnit;
+        int levels = _levelDepth.Length;
+        var results = new List<RankedRayCastResult>(analysisPoints.Count);
+
+        foreach (var origin in analysisPoints)
+        {
+            int originRun = ExactRunAt(origin.X, origin.Y);
+            bool originInside = edgeGrid.Inside(origin.X, origin.Y);
+            var rays = new List<MidRayRep>(rayCount);
+            for (int r = 0; r < rayCount; r++)
+            {
+                double angle = r * Math.PI * 2 / rayCount;
+                var (dx, dy, _, _) = RayDirection(angle);
+                double exitUnits = originInside ? edgeGrid.FirstCrossing(origin.X, origin.Y, dx, dy, maxUnits) : 0;
+
+                double exitMm = exitUnits * _mmPerUnit;
+                var entry = new double[levels];
+                Array.Fill(entry, double.PositiveInfinity);
+                int deepest = levels;       // index of the deepest level entered so far; levels = none
+                bool reaches = false;
+                if (exitUnits > 0)
+                    (deepest, reaches) = MarchLevels(origin.X, origin.Y, dx, dy, exitUnits, exitMm, entry, originRun);
+
+                MidRayRep rep;
+                if (deepest < levels && entry[deepest] < exitMm - 1e-9)
+                    rep = new MidRayRep(angle, exitMm, _levelDepth[deepest], entry[deepest],
+                        _levelDepth[deepest] > 0 && reaches);
+                else
+                    rep = new MidRayRep(angle, exitMm, 0, 0);
+                if (rep.MaxDepth <= 0)
+                    rep.MaxDepthReachesContour = false;
+                rep.LevelEntry = entry;
+                rays.Add(rep);
+            }
+
+            double stableDepth = rays.Count == 0 ? 1 : rays.Max(c => c.MaxDepth);
+            results.Add(new RankedRayCastResult(rays, origin, stableDepth));
+        }
+
+        ResolveAnchoringByDescent(results, maxRayLengthMm, connectivityLayerDistanceMm);
+        return results;
+    }
+
+    // ------------------------------------------------------------------------------------------------------
+    // Walking down the raw slices
+    // ------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// A ray's cells with each cell's most recent run of layers, walked only as far out as the slices asked about
+    /// need: a ray is cast to the full length allowed, but the stretch that matters usually ends a few
+    /// millimetres out. Neighbouring cells with the same run are held as one stretch.
+    /// </summary>
+    private sealed class RayColumn
+    {
+        private DepthMap _map = null!;
+        private double _mmPerUnit, _length, _tDeltaX, _tDeltaY;
+        private int _stepX, _stepY;
+        private int _ix, _iy;
+        private double _tMaxX, _tMaxY, _tEnter;
+
+        private double[] _enter = new double[64], _leave = new double[64];
+        private int[] _first = new int[64], _last = new int[64];
+        private bool[] _earlier = new bool[64];
+        private int _count;
+
+        // Every stretch before _clear holds nothing from _clearLayer down: its run of layers starts above it.
+        private int _clear, _clearLayer = int.MaxValue;
+
+        // Starts the column afresh for another ray, keeping the storage: a walk takes millions of rays.
+        public void Reset(DepthMap map, double mmPerUnit, double px, double py, double dx, double dy, double lengthUnits)
+        {
+            _count = 0;
+            _clear = 0;
+            _clearLayer = int.MaxValue;
+            _tEnter = 0;
+            _map = map;
+            _mmPerUnit = mmPerUnit;
+            _length = lengthUnits;
+            double cell = map.Cell;
+            double fx = (px - map.OriginX) / cell, fy = (py - map.OriginY) / cell;
+            _ix = (int)Math.Floor(fx);
+            _iy = (int)Math.Floor(fy);
+            _stepX = dx > 0 ? 1 : -1;
+            _stepY = dy > 0 ? 1 : -1;
+            _tMaxX = dx != 0 ? ((_ix + (dx > 0 ? 1 : 0)) - fx) * cell / dx : double.PositiveInfinity;
+            _tMaxY = dy != 0 ? ((_iy + (dy > 0 ? 1 : 0)) - fy) * cell / dy : double.PositiveInfinity;
+            _tDeltaX = dx != 0 ? cell / Math.Abs(dx) : double.PositiveInfinity;
+            _tDeltaY = dy != 0 ? cell / Math.Abs(dy) : double.PositiveInfinity;
+        }
+
+        private bool Done => _tEnter >= _length;
+
+        // Walks on by up to this many cells, one Amanatides-Woo step at a time.
+        private void Extend(int cells)
+        {
+            for (int n = 0; n < cells && _tEnter < _length; n++)
+            {
+                double tLeave = Math.Min(Math.Min(_tMaxX, _tMaxY), _length);
+                int first = int.MaxValue, last = int.MinValue;
+                bool earlier = false;
+                if (_ix >= 0 && _iy >= 0 && _ix < _map.Nx && _iy < _map.Ny)
+                {
+                    int held = _map.Cells[_map.Index(_ix, _iy)];
+                    if (held != 0)
+                    {
+                        last = DepthMap.LastOf(held);
+                        first = last - DepthMap.RunOf(held) + 1;
+                        earlier = DepthMap.HadEarlier(held);
+                    }
+                }
+                if (_count > 0 && _first[_count - 1] == first && _last[_count - 1] == last && _earlier[_count - 1] == earlier)
+                    _leave[_count - 1] = tLeave * _mmPerUnit;
+                else
+                {
+                    if (_count == _enter.Length)
+                    {
+                        Array.Resize(ref _enter, _count * 2);
+                        Array.Resize(ref _leave, _count * 2);
+                        Array.Resize(ref _first, _count * 2);
+                        Array.Resize(ref _last, _count * 2);
+                        Array.Resize(ref _earlier, _count * 2);
+                    }
+                    _enter[_count] = _tEnter * _mmPerUnit;
+                    _leave[_count] = tLeave * _mmPerUnit;
+                    _first[_count] = first;
+                    _last[_count] = last;
+                    _earlier[_count] = earlier;
+                    _count++;
+                }
+                if (_tMaxX < _tMaxY) { _ix += _stepX; _tEnter = _tMaxX; _tMaxX += _tDeltaX; }
+                else { _iy += _stepY; _tEnter = _tMaxY; _tMaxY += _tDeltaY; }
+            }
+        }
+
+        // Whether stretch k exists, walking on for it if need be - a few cells at a time, as the stretch looked
+        // for is usually close.
+        private bool Has(int k)
+        {
+            while (k >= _count && !Done)
+                Extend(32);
+            return k < _count;
+        }
+
+        private bool Holds(int k, int j) => _first[k] <= j && j <= _last[k];
+
+        /// <summary>
+        /// Where the first stretch the slice of layer j holds begins, if it begins no later than limit (mm). Walking
+        /// down the slices one at a time, the stretches in front of a tilted wall hold none of them; they are
+        /// passed over once rather than for every slice. With orMaybe, a stretch that had material before its
+        /// current run - under a closed cavity, say - counts as well for a slice below that run: what it held
+        /// there is not known.
+        /// </summary>
+        public bool FirstHeld(int j, double limit, out double firstEntry, bool orMaybe = false)
+        {
+            firstEntry = 0;
+            if (j > _clearLayer)
+                _clear = 0;
+            _clearLayer = j;
+            for (int k = _clear; Has(k) && _enter[k] <= limit; k++)
+            {
+                bool maybe = orMaybe && _earlier[k] && j < _first[k];
+                if (Holds(k, j) || maybe)
+                {
+                    firstEntry = _enter[k];
+                    return true;
+                }
+                if (k == _clear && _first[k] > j && !_earlier[k])
+                    _clear++;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Of the stretches along the ray that the raw slice of layer j holds and that begin no later than limit
+        /// (mm): whether there are any, where the last of them ends, and - when asked for - where the first
+        /// begins. The last is found looking back from the limit.
+        /// </summary>
+        public bool Span(int j, double limit, bool wantFirst, out double firstEntry, out double lastExit)
+        {
+            firstEntry = lastExit = 0;
+            // Walked out to past the limit - by distance walked: the last stretch may be a long merged one.
+            while (!Done && _tEnter * _mmPerUnit <= limit)
+                Extend(256);
+            int k = Array.BinarySearch(_enter, 0, _count, limit);
+            k = k >= 0 ? k : ~k - 1;        // the last stretch beginning no later than the limit
+            while (k >= 0 && !Holds(k, j))
+                k--;
+            if (k < 0)
+                return false;
+            int end = k;
+            while (Has(end + 1) && Holds(end + 1, j))
+                end++;
+            lastExit = _leave[end];
+            if (wantFirst)
+                FirstHeld(j, limit, out firstEntry);
+            return true;
+        }
+    }
+
+    // One column per thread, reset for every ray: a walk and a descent each hold one column at a time.
+    [ThreadStatic] private static RayColumn? t_column;
+
+    private RayColumn Column(Point64 origin, double orientation, double lengthMm)
+    {
+        var (dx, dy, _, _) = RayDirection(orientation);
+        var column = t_column ??= new RayColumn();
+        column.Reset(_map, _mmPerUnit, origin.X, origin.Y, dx, dy, lengthMm / _mmPerUnit);
+        return column;
+    }
+
+    private int SliceIndexNearestDepth(double depth)
+    {
+        int best = 0;
+        double bestDelta = Math.Abs(_sliceDepth[0] - depth);
+        for (int i = 1; i < _sliceDepth.Length; i++)
+        {
+            double delta = Math.Abs(_sliceDepth[i] - depth);
+            if (delta < bestDelta) { bestDelta = delta; best = i; }
+        }
+        return best;
+    }
+
+    // SimplifiedRayCaster.SliceVisitOrder over the slice depths: shallowest first, spaced, deepest always.
+    private int[] SliceVisitOrder(double minSpacingMm, ICollection<int>? alwaysVisit = null)
+    {
+        var order = new List<int>();
+        double lastDepth = double.NegativeInfinity;
+        for (int s = _sliceDepth.Length - 1; s >= 0; s--)
+        {
+            if (s == 0 || minSpacingMm <= 0 || _sliceDepth[s] - lastDepth >= minSpacingMm - 1e-9 || (alwaysVisit != null && alwaysVisit.Contains(s)))
+            {
+                lastDepth = _sliceDepth[s];
+                order.Add(s);
+            }
+        }
+        return order.ToArray();
+    }
+
+    // ------------------------------------------------------------------------------------------------------
+    // Each step down, on the slice's own boundary
+    // ------------------------------------------------------------------------------------------------------
+    //
+    // A cell only says whether its centre lies in a slice, and where a slice's boundary runs at a shallow angle
+    // to the ray - a ray walking down a tilted wall almost along it - that puts its crossing several cells off.
+    // Whether the next slice down still touches the stretch reached so far, and how far it carries on, decides
+    // where the walk stops, and one slice more or less there moves the lever's end by millimetres. So each step
+    // is taken on the slice's boundary itself, with SimplifiedRayCaster's contact tolerance; the cells only
+    // point to where the slice first begins along the ray.
+
+    /// <summary>
+    /// Of the stretches along the ray that the slice holds and that begin no later than limit (mm): whether
+    /// there are any, and where the last of them ends. Looked at from the limit: inside the slice there, that
+    /// stretch runs on to the next boundary ahead; outside it, the last one ended at the nearest boundary behind.
+    /// </summary>
+    private bool ExactReach(EdgeGrid slice, Point64 origin, double dx, double dy, double limitMm, double lengthMm, out double reachMm)
+    {
+        reachMm = 0;
+        double p = limitMm / _mmPerUnit, px = origin.X + dx * p, py = origin.Y + dy * p;
+        double ahead = slice.NextCrossing(px, py, dx, dy, lengthMm / _mmPerUnit - p, out bool entering);
+        if (!double.IsPositiveInfinity(ahead) && !entering)
+        {
+            reachMm = limitMm + ahead * _mmPerUnit;
+            return true;
+        }
+        double behind = slice.NextCrossing(px, py, -dx, -dy, p, out bool enteringBackwards);
+        if (double.IsPositiveInfinity(behind))
+        {
+            // No boundary between the origin and the limit: the slice holds all of it, or none. Rare enough to
+            // look up.
+            if (!slice.Inside(px, py))
+                return false;
+            reachMm = lengthMm;
+            return true;
+        }
+        if (!enteringBackwards)
+        {
+            // Inside at the limit with no boundary ahead: the stretch runs out to the end of the ray.
+            reachMm = lengthMm;
+            return true;
+        }
+        reachMm = limitMm - behind * _mmPerUnit;
+        return true;
+    }
+
+    /// <summary>
+    /// Where the slice first holds the ray, found on its boundary from a little before where the cells put it
+    /// (roughMm) - which they may put early, where they cannot tell - on to where its reach ends at the latest.
+    /// </summary>
+    private double ExactFirstEntry(EdgeGrid slice, Point64 origin, double dx, double dy, double roughMm, double reachMm)
+    {
+        double window = FirstEntryWindowCells * _map.Cell * _mmPerUnit;
+        double start = Math.Max(0, roughMm - window);
+        double sp = start / _mmPerUnit, sx = origin.X + dx * sp, sy = origin.Y + dy * sp;
+        double length = Math.Max(2 * window, reachMm - start);
+        double t = slice.NextCrossing(sx, sy, dx, dy, length / _mmPerUnit, out bool entering);
+        if (double.IsPositiveInfinity(t))
+            return roughMm;
+        if (entering)
+            return start + t * _mmPerUnit;
+        // Inside already where the search began: the slice begins further back, or at the origin.
+        if (start <= 0)
+            return 0;
+        double back = slice.NextCrossing(sx, sy, -dx, -dy, sp, out bool enteringBackwards);
+        return double.IsPositiveInfinity(back) ? 0 : enteringBackwards ? roughMm : start - back * _mmPerUnit;
+    }
+
+    // How far either side of the cells' first stretch the slice's own first boundary is looked for.
+    private const int FirstEntryWindowCells = 20;
+
+    /// <summary>SimplifiedRayCaster.ResolveAnchoringByDescent on the depth map.</summary>
+    private void ResolveAnchoringByDescent(List<RankedRayCastResult> results, double maxRayLengthMm, double connectivityLayerDistanceMm)
+    {
+        if (_sliceDepth.Length == 0)
+            return;
+        bool exact = _layerGrid != null;
+        double tol = exact ? SimplifiedRayCaster.SliceContactToleranceMm : ContactTolerance;
+
+        // The polygon version walks every candidate of the batch at once, always visiting all their target
+        // slices; the same set here keeps the visited slices, and so the contact chain, the same.
+        var targets = new HashSet<int>();
+        foreach (var result in results)
+        {
+            double pointMax = result.Rays.Count == 0 ? 0 : result.Rays.Max(r => r.MaxDepth);
+            foreach (var ray in result.Rays)
+                if (ray.MaxDepthReachesContour && ray.MaxDepth > 0 && ray.MaxDepth < pointMax)
+                    targets.Add(SliceIndexNearestDepth(pointMax));
+        }
+
+        var visitOrder = SliceVisitOrder(connectivityLayerDistanceMm, targets);
+        foreach (var result in results)
+        {
+            double pointMax = result.Rays.Count == 0 ? 0 : result.Rays.Max(r => r.MaxDepth);
+            var origin = result.rayCastOrigin;
+            foreach (var ray in result.Rays)
+            {
+                if (!ray.MaxDepthReachesContour || ray.MaxDepth <= 0 || ray.MaxDepth >= pointMax)
+                    continue;
+
+                int target = SliceIndexNearestDepth(pointMax);
+                var (dx, dy, _, _) = RayDirection(ray.Orientation);
+                var column = exact ? null : Column(origin, ray.Orientation, maxRayLengthMm);
+                bool Reach(int s, double limit, out double reached) => exact
+                    ? ExactReach(_layerGrid!(_sliceLayer[s]), origin, dx, dy, limit, maxRayLengthMm, out reached)
+                    : column!.Span(_sliceLayer[s], limit, false, out _, out reached);
+
+                // seed: the stretch at the ray's own depth that starts where the ray entered it
+                int seedSlice = SliceIndexNearestDepth(ray.MaxDepth);
+                if (!Reach(seedSlice, ray.ClosestMaxDepthIntersection + tol, out double reach) || reach <= 0)
+                    continue;
+
+                foreach (int s in visitOrder)
+                {
+                    if (!(_sliceDepth[s] > ray.MaxDepth && s >= target))
+                        continue;
+                    if (!Reach(s, reach + tol, out double extended))
+                        break; // floating shelf
+                    reach = extended;
+                    if (s == target)
+                    {
+                        ray.AnchoredToGlobalMaxDepth = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>SimplifiedRayCaster.ExtendTiltedWallLevers on the depth map.</summary>
+    public void ExtendTiltedWallLevers(List<RankedRayCastResult> results, List<Path64> contourPaths, double maxRayLengthMm,
+        double connectivityLayerDistanceMm)
+    {
+        if (_sliceDepth.Length == 0)
+            return;
+        bool exact = _layerGrid != null;
+        double tol = exact ? SimplifiedRayCaster.SliceContactToleranceMm : ContactTolerance;
+        double deepest = _sliceDepth[0];
+        var visitOrder = SliceVisitOrder(connectivityLayerDistanceMm);
+
+        for (int i = 0; i < results.Count; i++)
+        {
+            double stableDepth = results[i].StableDepth;
+            if (stableDepth >= deepest - tol || contourPaths[i] == null)
+                continue;
+            var origin = results[i].rayCastOrigin;
+            foreach (var ray in results[i].Rays)
+            {
+                if (ray.MaxDepth != stableDepth || !ray.MaxDepthReachesContour || ray.MaxDepth <= 0)
+                    continue;
+                double cap = Math.Min(ContourReachAlong(contourPaths[i], origin, ray.Orientation), maxRayLengthMm);
+                if (cap <= Math.Max(ray.ClosestMaxDepthIntersection, ray.LeverLength) + SimplifiedRayCaster.TiltedWallMinExtensionMm)
+                    continue;
+
+                var (dx, dy, _, _) = RayDirection(ray.Orientation);
+                var column = Column(origin, ray.Orientation, maxRayLengthMm);
+                int seedSlice = SliceIndexNearestDepth(ray.MaxDepth);
+                double reach;
+                bool seeded = exact
+                    ? ExactReach(_layerGrid!(_sliceLayer[seedSlice]), origin, dx, dy, ray.ClosestMaxDepthIntersection + tol, maxRayLengthMm, out reach)
+                    : column.Span(_sliceLayer[seedSlice], ray.ClosestMaxDepthIntersection + tol, false, out _, out reach);
+                if (!seeded)
+                    continue;
+                double entry = ray.ClosestMaxDepthIntersection, depthReached = ray.MaxDepth;
+
+                foreach (int s in visitOrder)
+                {
+                    double depth = _sliceDepth[s];
+                    if (!(depth > depthReached + 1e-9))
+                        continue;
+
+                    double nextEntry, nextReach;
+                    if (exact)
+                    {
+                        var slice = _layerGrid!(_sliceLayer[s]);
+                        if (!ExactReach(slice, origin, dx, dy, reach + tol, maxRayLengthMm, out nextReach))
+                            break; // the wall ends here
+                        // The cells point to where the slice begins; with a wider reach, as they need, so they
+                        // still find it where the boundary lies a few cells off theirs.
+                        double rough = column.FirstHeld(_sliceLayer[s], reach + ContactTolerance, out double cellEntry, orMaybe: true)
+                            ? cellEntry : nextReach;
+                        nextEntry = Math.Min(ExactFirstEntry(slice, origin, dx, dy, rough, nextReach), nextReach);
+                    }
+                    else if (!column.Span(_sliceLayer[s], reach + tol, true, out nextEntry, out nextReach))
+                        break; // the wall ends here
+
+                    if (nextEntry > cap)
+                    {
+                        double t = (cap - entry) / Math.Max(nextEntry - entry, 1e-12);
+                        depthReached += Math.Clamp(t, 0.0, 1.0) * (depth - depthReached);
+                        entry = cap;
+                        break;
+                    }
+
+                    entry = Math.Max(entry, nextEntry);
+                    reach = nextReach;
+                    depthReached = depth;
+                }
+
+                if (depthReached > ray.MaxDepth + tol && entry > ray.LeverLength + tol)
+                {
+                    ray.TiltedWallLeverLength = entry;
+                    ray.TiltedWallDepth = depthReached;
+                }
+            }
+        }
+    }
+
+    private double ContourReachAlong(Path64 contour, Point64 origin, double orientation)
+    {
+        double cx = Math.Cos(orientation), cy = Math.Sin(orientation);
+        double reach = 0;
+        foreach (var v in contour)
+            reach = Math.Max(reach, (v.X - origin.X) * cx + (v.Y - origin.Y) * cy);
+        return reach * _mmPerUnit;
+    }
+
+    // ------------------------------------------------------------------------------------------------------
+    // Read off the per-level entries
+    // ------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// ParallelStabilityAnalyser.ResolveRampEndDepths without recasting. Cutting the ladder at level c and
+    /// recasting leaves the ray at the deepest level it reached among those at or above c - which, the levels
+    /// being nested, is its own deepest level or c itself - entered where the march already recorded.
+    /// </summary>
+    public void ResolveRampEndDepths(List<RankedRayCastResult> results, double rampFlatToleranceMm, double kneeMinLevelsBelowOwnDepth)
+    {
+        int levels = _levelDepth.Length;
+        if (results.Count == 0 || levels < 3 || _levelDepth[0] <= 0)
+            return;
+        int lastCut = levels - 2;
+
+        foreach (var result in results)
+            foreach (var ray in result.Rays)
+            {
+                if (ray.MaxDepth <= 0 || ray.LevelEntry == null)
+                    continue;
+                var entry = ray.LevelEntry;
+                double own = ray.ClosestMaxDepthIntersection;
+                int reached = Array.FindIndex(entry, e => !double.IsPositiveInfinity(e));
+                if (reached < 0)
+                    continue;
+
+                bool Moved(int cut)
+                {
+                    if (cut <= 0)
+                        return false;
+                    int level = Math.Max(reached, cut);
+                    return _levelDepth[level] > 0 && entry[level] < ray.ClosestContourIntersection
+                           && entry[level] < own - rampFlatToleranceMm;
+                }
+
+                int maxLevel = 0;
+                while (maxLevel < levels - 1 && _levelDepth[maxLevel] > ray.MaxDepth + rampFlatToleranceMm)
+                    maxLevel++;
+                int probe = maxLevel + 1;
+                if (probe > levels - 2 || Moved(probe))
+                    continue;   // still on its own taper
+                if (!Moved(lastCut))
+                    continue;
+
+                int lo = 0, hi = lastCut;
+                while (hi - lo > 1)
+                {
+                    int mid = (lo + hi) / 2;
+                    if (Moved(mid)) hi = mid; else lo = mid;
+                }
+
+                if (hi < 1)
+                    continue;
+                double kneeDepth = _levelDepth[hi];
+                double levelHere = _levelDepth[hi - 1] - kneeDepth;
+                if (kneeDepth < ray.MaxDepth - kneeMinLevelsBelowOwnDepth * levelHere)
+                    ray.RampEndDepth = kneeDepth;
+            }
+    }
+
+    /// <summary>SimplifiedRayCaster.SampleTaperProfiles, read off the per-level entries.</summary>
+    public void SampleTaperProfiles(List<RankedRayCastResult> results, IReadOnlyList<double> fractions)
+    {
+        foreach (var result in results)
+        {
+            double stableDepth = result.StableDepth;
+            foreach (var ray in result.Rays)
+            {
+                if (!(ray.MaxDepth == stableDepth || ray.AnchoredToGlobalMaxDepth) || ray.LevelEntry == null)
+                    continue;
+                double rampDepth = Math.Min(ray.RampEndDepth, stableDepth);
+                if (rampDepth <= 0 || ray.ClosestMaxDepthIntersection <= 0 || ray.ClosestContourIntersection <= 0)
+                    continue;
+
+                var samples = new List<(double, double)>();
+                var used = new HashSet<int>();
+                foreach (double fraction in fractions)
+                {
+                    int level = LevelNearestDepth(fraction * rampDepth, rampDepth);
+                    if (level < 0 || !used.Add(level))
+                        continue;
+                    double distance = ray.LevelEntry[level];
+                    if (double.IsPositiveInfinity(distance) || distance <= 0 || distance >= ray.ClosestMaxDepthIntersection)
+                        continue;
+                    samples.Add((distance, _levelDepth[level]));
+                }
+                if (samples.Count > 0)
+                    ray.TaperSamples = samples.OrderBy(t => t.Item1).ToArray();
+            }
+        }
+    }
+
+    private int LevelNearestDepth(double target, double rampDepth)
+    {
+        int best = -1;
+        double bestDelta = double.MaxValue;
+        for (int i = 0; i < _levelDepth.Length; i++)
+        {
+            double depth = _levelDepth[i];
+            if (depth <= 0 || depth >= rampDepth - 1e-9)
+                continue;
+            double delta = Math.Abs(depth - target);
+            if (delta < bestDelta) { bestDelta = delta; best = i; }
+        }
+        return best;
+    }
+
+    // ------------------------------------------------------------------------------------------------------
+    // Shrinkage factorisation
+    // ------------------------------------------------------------------------------------------------------
+
+    /// <summary>SimplifiedRayCaster.FactorizeRankedRayCastResut, with the fans cast on the region's edges.</summary>
+    public List<FactorizedRankedRayCastResult> Factorize(List<RankedRayCastResult> originalResults, LayerRegion region,
+        int rayCount, double maxRayLengthMm, double contourOffset)
+    {
+        var edgeGrid = EdgeGridOf(region);
+        double maxUnits = maxRayLengthMm / _mmPerUnit;
+        double angleStep = Math.PI * 2 / rayCount;
+        var cos = new double[rayCount];
+        var sin = new double[rayCount];
+        for (int d = 0; d < rayCount; d++)
+            (cos[d], sin[d], _, _) = RayDirection(d * angleStep);
+
+        SingleLayerRayCastResult Fan(double px, double py, double? clipAgainst = null, double lever = 0)
+        {
+            var orientation2Distance = new List<(double, double)>(rayCount);
+            bool inside = edgeGrid.Inside(px, py);
+            for (int d = 0; d < rayCount; d++)
+            {
+                double reach = inside ? edgeGrid.FirstCrossing(px, py, cos[d], sin[d], maxUnits) * _mmPerUnit : 0;
+                if (clipAgainst.HasValue)
+                {
+                    double back = -Math.Cos(d * angleStep - clipAgainst.Value);
+                    if (back > SimplifiedRayCaster.SlabClipMinCosine)
+                        reach = Math.Max(reach - lever / back, 0.0);
+                }
+                orientation2Distance.Add((d * angleStep, reach));
+            }
+            return new SingleLayerRayCastResult(orientation2Distance);
+        }
+
+        var results = new List<FactorizedRankedRayCastResult>(originalResults.Count);
+        foreach (var original in originalResults)
+        {
+            var origin = original.rayCastOrigin;
+            var center = Fan(origin.X, origin.Y);
+            var factorized = new List<FactorizedMidRayRep>(original.Rays.Count);
+            foreach (var ray in original.Rays)
+            {
+                double lever = Math.Max(ray.LeverLength, contourOffset);
+                // Where the polygon caster puts it: the rounded unit vector scaled by the lever, rounded again.
+                var (_, _, ux, uy) = RayDirection(ray.Orientation);
+                double midX = origin.X + Math.Round(ux * lever, MidpointRounding.AwayFromZero);
+                double midY = origin.Y + Math.Round(uy * lever, MidpointRounding.AwayFromZero);
+                var mid = Fan(midX, midY, ray.Orientation, lever);
+                factorized.Add(new FactorizedMidRayRep(ray,
+                    SimplifiedRayCaster.factorizeShrinkage(ray.Orientation, mid),
+                    SimplifiedRayCaster.factorizeShrinkage(ray.Orientation, center)));
+            }
+            results.Add(new FactorizedRankedRayCastResult(factorized, origin, original.StableDepth));
+        }
+        return results;
+    }
+}

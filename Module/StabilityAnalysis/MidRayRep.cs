@@ -71,6 +71,12 @@ public class MidRayRep
     /// </summary>
     public (double Distance, double Depth)[]? TaperSamples;
 
+    /// <summary>
+    /// Grid ray caster only: for every level of the depth ladder, deepest first, where along the ray it is
+    /// first entered, or +infinity. What the polygon caster recasts the ray for, recorded in one march.
+    /// </summary>
+    internal double[]? LevelEntry;
+
     /// <summary>The free length the cantilever is built on: the walked lever for a ray on a thin tilted wall, otherwise LeverLength.</summary>
     public double CantileverLeverLength => TiltedWallDepth > 0 ? TiltedWallLeverLength : LeverLength;
 

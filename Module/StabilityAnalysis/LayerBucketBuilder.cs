@@ -156,6 +156,73 @@ public sealed class LayerBucketBuilder
         return result;
     }
 
+    /// <summary>
+    /// The depth bucket's ladder without its geometry: the depth of every entry BuildDepthLayerBucket returns,
+    /// in the same order and after the same clamping and trimming, with the layer its window starts at. The
+    /// entry's region is exactly the set of points inside every layer from that birth layer up to this one,
+    /// which is all a grid needs to reproduce it - see GridRayCaster.
+    /// </summary>
+    public List<(double depth, int birthLayer)> BucketLevels(int layerIndex)
+    {
+        var plan = _bucketPlan[layerIndex];
+        var result = new List<(double, int)>(plan.Length);
+        foreach (var (depth, birthLayer) in plan)
+        {
+            double actual = Math.Min(depth, _height[layerIndex] - _height[birthLayer]);
+            if (result.Count == 0 || actual < result[^1].Item1 - 1e-9)
+                result.Add((actual, birthLayer));
+        }
+        return result;
+    }
+
+    /// <summary>The raw slices of BuildRawSlices without their geometry: depth and the layer each one is.</summary>
+    public List<(double depth, int layer)> SliceLevels(int layerIndex)
+    {
+        var plan = _slicePlan[layerIndex];
+        var result = new List<(double, int)>(plan.Length);
+        foreach (var (depth, birthLayer) in plan)
+        {
+            double actual = Math.Min(depth, _height[layerIndex] - _height[birthLayer]);
+            if (result.Count > 0 && actual >= result[^1].Item1 - 1e-9)
+                continue;
+            result.Add((actual, birthLayer));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Only the two entries of the depth bucket the fully stable check reads: the one nearest probeDepth -
+    /// chosen exactly as SimplifiedRayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint chooses it from
+    /// the full bucket - and the top layer. A handful of intersections instead of the whole ladder.
+    /// </summary>
+    public List<(double, Paths64)> BuildProbeBucket(int layerIndex, double probeDepth)
+    {
+        var levels = BucketLevels(layerIndex);
+        int chosen = -1;
+        double smallestDeviation = double.MaxValue;
+        for (int i = 0; i < levels.Count; i++)
+        {
+            if (levels[i].depth <= 0)
+                continue;
+            double deviation = Math.Abs(levels[i].depth - probeDepth);
+            if (deviation >= smallestDeviation)
+                continue;
+            smallestDeviation = deviation;
+            chosen = i;
+        }
+
+        var result = new List<(double, Paths64)>(2);
+        if (chosen >= 0)
+        {
+            Paths64 running = _layers[layerIndex];
+            for (int j = layerIndex - 1; j >= levels[chosen].birthLayer && running.Count > 0; j--)
+                running = Intersect(running, _layers[j]);
+            result.Add((levels[chosen].depth, running));
+        }
+        result.Add((0.0, _layers[layerIndex]));
+        return result;
+    }
+
     private static Paths64 Intersect(Paths64 subject, Paths64 clip)
     {
         var clipper = new Clipper64();

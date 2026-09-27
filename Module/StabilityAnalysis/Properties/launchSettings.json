@@ -2,8 +2,8 @@
   "profiles": {
     "StabilityAnalysis": {
       "commandName": "Project",
-      "commandLineArgs": "finger_20°6mm.cli output_finger20_6mm",
-      "workingDirectory": "C:\\Users\\JohnWilfriedSchlasch\\OneDrive - Oqton 3DXPERT US Corp\\Oqton Team - Simulation\\DevelopmentTopics\\NoSupport\\StabilityAnalysis\\CorrectnessTests"
+      "commandLineArgs": "layers.cli output",
+      "workingDirectory": "C:\\Users\\john.schlasche\\OneDrive - Oqton 3DXPERT US Corp\\Oqton Team - Simulation\\DevelopmentTopics\\NoSupport\\StabilityAnalysis\\TestDesigns\\AllTypes\\GMPPU_full"
     }
   }
 }

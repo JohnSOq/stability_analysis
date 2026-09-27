@@ -11,6 +11,20 @@ using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 
+/// <summary>How the rays of the stability analysis are cast.</summary>
+public enum StabilityAnalysisType
+{
+    /// <summary>Clipped against the polygons of each layer's depth bucket - see SimplifiedRayCaster.</summary>
+    Polygon,
+
+    /// <summary>
+    /// Cast on a grid depth map, every boundary that decides a result taken from the layers' own contours -
+    /// see GridRayCaster. Reproduces Polygon, several times faster on large parts. The layers are analysed one
+    /// after another, each with its points in parallel.
+    /// </summary>
+    DepthGrid
+}
+
 public class StabilityAnalysisSettings
 {
     public ProcessParameters ProcessParameters;
@@ -93,9 +107,17 @@ public class StabilityAnalysisSettings
     /// </summary>
     public double MaxRayLengthMm;
 
+    /// <summary>How the rays are cast - see StabilityAnalysisType.</summary>
+    public StabilityAnalysisType AnalysisType;
+
+    /// <summary>Cell size of the depth map, in mm, for StabilityAnalysisType.DepthGrid.</summary>
+    public double DepthGridCellMm = 0.05;
+
     public StabilityAnalysisSettings(double midDeformationScale, ProcessParameters processParameters,
-        double cantileverLeverLengthMm, double analysisLayerHeightMm, double anchorProbeDepthMm, double maxRayLengthMm)
+        double cantileverLeverLengthMm, double analysisLayerHeightMm, double anchorProbeDepthMm, double maxRayLengthMm,
+        StabilityAnalysisType analysisType = StabilityAnalysisType.Polygon)
     {
+        AnalysisType = analysisType;
         MidDeformationScale = midDeformationScale;
         ProcessParameters = processParameters;
         CantileverLeverLengthMm = cantileverLeverLengthMm;
