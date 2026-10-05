@@ -109,7 +109,16 @@ public class FactorizedMidRayRep : MidRayRep
     public double FactorizationAtMid;
     public double FactorizationDownCenter;
 
-    public FactorizedMidRayRep(MidRayRep baseRayRep, double factorizationAtMid, double factorizationDownCenter) : base(baseRayRep.Orientation, baseRayRep.ClosestContourIntersection, baseRayRep.MaxDepth, baseRayRep.ClosestMaxDepthIntersection, baseRayRep.MaxDepthReachesContour)
+    /// <summary>
+    /// How much of the shrinkage moment the cantilever keeps, from the top layer around the middle of its part on
+    /// the top layer - see SimplifiedRayCaster.FactorizeDownFaceMiddle. 1 unless more material lies on the tip's
+    /// side of that point than on the anchor's, as around the cantilevers of a dome, where the arc wraps round
+    /// the tip side.
+    /// </summary>
+    public double FactorizationDownMiddle = 1.0;
+
+    public FactorizedMidRayRep(MidRayRep baseRayRep, double factorizationAtMid, double factorizationDownCenter,
+        double factorizationDownMiddle = 1.0) : base(baseRayRep.Orientation, baseRayRep.ClosestContourIntersection, baseRayRep.MaxDepth, baseRayRep.ClosestMaxDepthIntersection, baseRayRep.MaxDepthReachesContour)
     {
         RampEndDepth = baseRayRep.RampEndDepth;
         LeverLength = baseRayRep.LeverLength;
@@ -118,6 +127,7 @@ public class FactorizedMidRayRep : MidRayRep
         TaperSamples = baseRayRep.TaperSamples;
         FactorizationAtMid = factorizationAtMid;
         FactorizationDownCenter = factorizationDownCenter;
+        FactorizationDownMiddle = factorizationDownMiddle;
     }
 }
 

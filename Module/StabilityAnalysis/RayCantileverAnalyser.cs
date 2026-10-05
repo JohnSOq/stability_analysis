@@ -212,7 +212,7 @@ public class RayCantileverAnalyser
         // 2.54% to 1.97% - and lifts the half-dome curve centres by 65-73%, the direction the FE wants.
         double hLoad = 0.5 * (hTip + hBase);
         double arm = 0.5 * Math.Max(hLoad - settings.ProcessParameters.SolidMeltPoolDepths, 0.0);
-        double m_eff = settings.ProcessParameters.SolidMeltPoolDepths * settings.ProcessParameters.totalShrinkage * arm;
+        double m_eff = settings.ProcessParameters.SolidMeltPoolDepths * settings.ProcessParameters.totalShrinkage * arm * DownMiddleFactor(ray, settings);
         double localForce = 0;
         double localTipMoment = -m_eff;
 
@@ -261,6 +261,8 @@ public class RayCantileverAnalyser
         var process = settings.ProcessParameters;
         double hTip = process.PowderMeltPoolDepth;
 
+        // Samples at the same distance - a cliff, every level from the shallow one down entered at once - come
+        // deepest first, so the profile steps straight to the deepest of them.
         // Distance and depth along the lever, which runs from the free edge - depth 0, the melt pool alone -
         // and so starts edgeBehind before the analysis point the ray and its samples are measured from. On a
         // straight wall the samples then lie on the straight line from the edge to the end point exactly: the
@@ -303,7 +305,7 @@ public class RayCantileverAnalyser
         double hBase = nodes[^1].h;
         double hLoad = flex.Area / lever;
         double arm = 0.5 * Math.Max(hLoad - process.SolidMeltPoolDepths, 0.0);
-        double m_eff = process.SolidMeltPoolDepths * process.totalShrinkage * arm;
+        double m_eff = process.SolidMeltPoolDepths * process.totalShrinkage * arm * DownMiddleFactor(ray, settings);
 
         double midLength = ray.ClosestContourIntersection - lDown;
         double anchorRotation = -GetAnchorRotation(process, midLength, hBase) * ray.FactorizationAtMid * settings.MidDeformationScale;
@@ -322,6 +324,11 @@ public class RayCantileverAnalyser
         globalLoad[1] += -s * localTipMoment;
         globalLoad[2] += c * localTipMoment;
     }
+
+    // The share of its shrinkage moment a cantilever keeps where the top layer around its middle reaches further
+    // to the tip's side than to the anchor's - see FactorizedMidRayRep.FactorizationDownMiddle.
+    private static double DownMiddleFactor(FactorizedMidRayRep ray, StabilityAnalysisSettings settings) =>
+        settings.FactorizeShrinkageAtCantileverMiddle ? ray.FactorizationDownMiddle : 1.0;
 
     private static double DepthAlong(List<(double s, double depth)> profile, double at)
     {

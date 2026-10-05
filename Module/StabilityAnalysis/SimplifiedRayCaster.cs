@@ -582,13 +582,14 @@ public class SimplifiedRayCaster
     /// the straight taper then makes the tip far too thick: 5 to 6 times too stiff for a tip moment at every
     /// dome height measured.
     ///
-    /// For each fraction, the bucket level nearest that fraction of the ray's ramp depth is intersected with
-    /// the ray, and the distance at which the ray enters it is the sample. The levels are nested, so the
+    /// Every bucket level strictly between the surface and the ray's ramp depth is intersected with the ray,
+    /// and the distance at which the ray enters it is a sample - or, given fractions, only the level nearest
+    /// each fraction of the ramp depth. The levels are nested, so the
     /// distances grow with depth. Walked rays are sampled the same way: the samples describe the part of
     /// their lever under the top contour, and the walk continues the profile from there - under a half dome
     /// every cantilever ray of a curve-centre point is walked, so skipping them would miss the domes entirely.
     /// </summary>
-    public void SampleTaperProfiles(List<RankedRayCastResult> results, List<(double, Paths64)> depthLayers, IReadOnlyList<double> fractions)
+    public void SampleTaperProfiles(List<RankedRayCastResult> results, List<(double, Paths64)> depthLayers, IReadOnlyList<double>? fractions)
     {
         var requests = new List<(MidRayRep ray, Point64 origin, Point64 end, int layer)>();
         foreach (var result in results)
@@ -605,6 +606,13 @@ public class SimplifiedRayCaster
 
                 var direction = RotateNormal(new Point64(MM2ClipperScale, 0), ray.Orientation);
                 var end = result.rayCastOrigin + new Point64(direction, ray.ClosestContourIntersection);
+                if (fractions == null)
+                {
+                    for (int layer = 0; layer < depthLayers.Count; layer++)
+                        if (depthLayers[layer].Item1 > 0 && depthLayers[layer].Item1 < rampDepth - 1e-9)
+                            requests.Add((ray, result.rayCastOrigin, end, layer));
+                    continue;
+                }
                 var layersForRay = new HashSet<int>();
                 foreach (double fraction in fractions)
                 {
@@ -648,7 +656,7 @@ public class SimplifiedRayCaster
         }
 
         foreach (var (ray, list) in samples)
-            ray.TaperSamples = list.OrderBy(t => t.Item1).ToArray();
+            ray.TaperSamples = list.OrderBy(t => t.Item1).ThenByDescending(t => t.Item2).ToArray();
     }
 
     // The bucket level whose depth is nearest the target, strictly between the surface and rampDepth, or -1.
@@ -871,6 +879,8 @@ public class SimplifiedRayCaster
         var requestOwners = new List<(int resultIndex, int rayIndex)>();
         var requestLever = new List<double>();
         var midRays = new List<(long tag, Point64 origin, Point64 rayEnd)>();
+        // and the down face fan, from the middle of the cantilever's part on the top layer - see FactorizeDownFaceMiddle
+        var downRays = new List<(long tag, Point64 origin, Point64 rayEnd)>();
 
         for (int i = 0; i < n; i++)
         {
@@ -889,6 +899,11 @@ public class SimplifiedRayCaster
 
                 var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), ray.Orientation);
                 var midIntersectionPoint = resultOrigin + new Point64(rayDirection, lever);
+                // The cantilever runs from the edge behind the analysis point - as far back as the centre fan's
+                // ray straight opposite this one reaches - to the end of its part on the top layer.
+                int opposite = ((int)Math.Round(ray.Orientation / angleStep) + rayCount / 2) % rayCount;
+                double edgeBehind = centerDistances[i * rayCount + opposite];
+                var downFaceMiddle = resultOrigin + new Point64(rayDirection, 0.5 * (ray.SurfaceLeverLength - edgeBehind));
 
                 for (int d = 0; d < rayCount; d++)
                 {
@@ -897,7 +912,23 @@ public class SimplifiedRayCaster
                     var vec = new Point64(dir, maxRayLength);
                     var rayEnd = new Point64(midIntersectionPoint.X + vec.X, midIntersectionPoint.Y + vec.Y);
                     midRays.Add((tag, midIntersectionPoint, rayEnd));
+                    downRays.Add((tag, downFaceMiddle, new Point64(downFaceMiddle.X + vec.X, downFaceMiddle.Y + vec.Y)));
                 }
+            }
+        }
+
+        var downFactorByRequest = new double[requestOwners.Count];
+        if (requestOwners.Count > 0)
+        {
+            var downDistances = BatchFirstContourIntersections(layerRegion.ContourAndHoles, downRays);
+            for (int requestIndex = 0; requestIndex < requestOwners.Count; requestIndex++)
+            {
+                var (resultIndex, rayIndex) = requestOwners[requestIndex];
+                var fan = new List<(double, double)>(rayCount);
+                for (int d = 0; d < rayCount; d++)
+                    fan.Add((d * angleStep, downDistances[requestIndex * rayCount + d]));
+                downFactorByRequest[requestIndex] = FactorizeDownFaceMiddle(originalResults[resultIndex].Rays[rayIndex].Orientation,
+                    new SingleLayerRayCastResult(fan));
             }
         }
 
@@ -934,6 +965,7 @@ public class SimplifiedRayCaster
         }
 
         // ---- Part C: combine, per result and per ray, exactly like the single-result overload's per-ray body. ----
+        int request = 0;
         for (int i = 0; i < n; i++)
         {
             var rays = originalResults[i].Rays;
@@ -944,7 +976,7 @@ public class SimplifiedRayCaster
                 var ray = rays[rIdx];
                 double centerFactor = factorizeShrinkage(ray.Orientation, centerResultPerAnalysis[i]);
                 double midIntersectionFactor = factorizeShrinkage(ray.Orientation, midResultByRequest[i][rIdx]);
-                factorizedRays.Add(new FactorizedMidRayRep(ray, midIntersectionFactor, centerFactor));
+                factorizedRays.Add(new FactorizedMidRayRep(ray, midIntersectionFactor, centerFactor, downFactorByRequest[request++]));
             }
 
             results.Add(new FactorizedRankedRayCastResult(factorizedRays, originalResults[i].rayCastOrigin, originalResults[i].StableDepth));
@@ -1093,6 +1125,27 @@ public class SimplifiedRayCaster
     // Below this the slab boundary is so far along the fan ray that the ray never leaves the cantilever's
     // own footprint, and the whole of it is dropped - which is what the slab says. Only guards the divide.
     internal const double SlabClipMinCosine = 1e-9;
+
+    /// <summary>
+    /// The share of its shrinkage moment a cantilever keeps, from a fan cast in the top layer at the middle of the
+    /// cantilever's part on it: the material the fan reaches towards the anchor, A, against the material it
+    /// reaches towards the tip, T, each ray weighted by how squarely it points that way. Where the anchor's side
+    /// holds at least as much - a finger growing out of its stem, a straight wall seen from its middle, a hollow
+    /// cone whose ring curves round the anchor's side - the cantilever keeps all of it. Around a dome the arc wraps
+    /// round the tip's side instead, and the material there, shrinking with it, pulls the overhang inwards: the
+    /// cantilever keeps 2A / (A + T), the anchor side's share of all of it against the even share of one half.
+    /// That is 1 + factorizeShrinkage of the same fan, the balance the other two factors are taken from.
+    /// </summary>
+    internal static double FactorizeDownFaceMiddle(double orientation, SingleLayerRayCastResult rayCasts)
+    {
+        double towardsAnchor = 0, towardsTip = 0;
+        foreach (var (direction, reach) in rayCasts.Orientation2ClosesContourIntersection)
+        {
+            double c = Math.Cos(direction - orientation) * reach;
+            if (c > 0) towardsAnchor += c; else towardsTip -= c;
+        }
+        return towardsTip <= towardsAnchor ? 1.0 : 2 * towardsAnchor / (towardsAnchor + towardsTip);
+    }
 
     internal static double factorizeShrinkage(double inwardOrientation, SingleLayerRayCastResult rayCasts)
     {

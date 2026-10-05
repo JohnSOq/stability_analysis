@@ -25,6 +25,20 @@ public enum StabilityAnalysisType
     DepthGrid
 }
 
+/// <summary>Where a cantilever ray's depth profile between tip and anchor is sampled - see SimplifiedRayCaster.SampleTaperProfiles.</summary>
+public enum TaperProfileResolution
+{
+    /// <summary>
+    /// At every level of the depth ladder: the profile as finely as the ladder holds it. A few samples snap to
+    /// the nearest level, and on an underside with a shelf in it a sample just above or just below the shelf's
+    /// depth puts the shelf's whole length into the profile or none of it.
+    /// </summary>
+    EveryLevel,
+
+    /// <summary>At the levels nearest a third and two thirds of the ray's ramp depth. Cheaper, kept for debugging.</summary>
+    TwoSamples
+}
+
 public class StabilityAnalysisSettings
 {
     public ProcessParameters ProcessParameters;
@@ -112,6 +126,15 @@ public class StabilityAnalysisSettings
 
     /// <summary>Cell size of the depth map, in mm, for StabilityAnalysisType.DepthGrid.</summary>
     public double DepthGridCellMm = 0.05;
+
+    /// <summary>How finely each cantilever's depth profile is sampled - see TaperProfileResolution.</summary>
+    public TaperProfileResolution TaperProfile = TaperProfileResolution.EveryLevel;
+
+    /// <summary>
+    /// Whether each cantilever's shrinkage moment is scaled by FactorizedMidRayRep.FactorizationDownMiddle, the
+    /// balance of top layer material around the middle of the cantilever.
+    /// </summary>
+    public bool FactorizeShrinkageAtCantileverMiddle = true;
 
     public StabilityAnalysisSettings(double midDeformationScale, ProcessParameters processParameters,
         double cantileverLeverLengthMm, double analysisLayerHeightMm, double anchorProbeDepthMm, double maxRayLengthMm,

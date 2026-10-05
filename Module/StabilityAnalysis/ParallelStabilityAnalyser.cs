@@ -25,8 +25,8 @@ public class ParallelStabilityAnalyser
     // Finer costs more Clipper passes; coarser risks breaking the contact chain on a steeply tilted thin
     // wall, where the wall shifts sideways by more than its own thickness between probed slices.
     private const double ConnectivityLayerDistanceMm = 0.1;
-    // Where between tip and anchor each cantilever's depth profile is sampled, as fractions of its ramp depth.
-    // Two samples resolve the convex profile under a curved underside; see SimplifiedRayCaster.SampleTaperProfiles.
+    // Where between tip and anchor each cantilever's depth profile is sampled with TaperProfileResolution.TwoSamples,
+    // as fractions of its ramp depth; see SimplifiedRayCaster.SampleTaperProfiles.
     private static readonly double[] TaperSampleFractions = { 1.0 / 3.0, 2.0 / 3.0 };
 
     // A contour point needs no stability analysis at all when the material below it falls away no steeper
@@ -351,10 +351,11 @@ public class ParallelStabilityAnalyser
             _rayCaster.ExtendTiltedWallLevers(raysInAllDirections, contourPaths, rawSlices, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
 
         // The cantilever's depth profile between tip and anchor, where the underside is curved rather than flat.
+        var taperFractions = settings.TaperProfile == TaperProfileResolution.TwoSamples ? TaperSampleFractions : null;
         if (grid != null)
-            grid.SampleTaperProfiles(raysInAllDirections, TaperSampleFractions);
+            grid.SampleTaperProfiles(raysInAllDirections, taperFractions);
         else
-            _rayCaster.SampleTaperProfiles(raysInAllDirections, depthLayers, TaperSampleFractions);
+            _rayCaster.SampleTaperProfiles(raysInAllDirections, depthLayers, taperFractions);
 
         if (grid == null && (layerIndex==129 || layerIndex==132) && topLayerRegion.Index==0)
             for (int kk = 0; kk < points.Count; kk++)

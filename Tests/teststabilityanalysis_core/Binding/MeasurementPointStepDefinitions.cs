@@ -1,4 +1,4 @@
-using NUnit.Framework;
+﻿using NUnit.Framework;
 using TechTalk.SpecFlow;
 
 namespace TestStabilityAnalysis
@@ -9,14 +9,27 @@ namespace TestStabilityAnalysis
         private static readonly Dictionary<string, MeasurementPoint> Requested = new Dictionary<string, MeasurementPoint>();
         private static readonly Dictionary<string, ResolvedPoint> Resolved = new Dictionary<string, ResolvedPoint>();
 
+        // The points each feature's own table names: an accuracy step looks at its feature's points only, while
+        // relations may name any point of any table.
+        private static readonly Dictionary<string, List<string>> PointsOfFeature = new Dictionary<string, List<string>>();
+
+        private readonly FeatureContext _feature;
+
+        public MeasurementPointStepDefinitions(FeatureContext feature)
+        {
+            _feature = feature;
+        }
+
         [Given(@"the measurement points")]
         public void GivenTheMeasurementPoints(Table table)
         {
             lock (Requested)
             {
-                if (Requested.Count > 0)
+                string title = _feature.FeatureInfo.Title;
+                if (PointsOfFeature.ContainsKey(title))
                     return;
 
+                var names = new List<string>();
                 foreach (var row in table.Rows)
                 {
                     var point = new MeasurementPoint
@@ -31,14 +44,30 @@ namespace TestStabilityAnalysis
                     string reference = row.ContainsKey("reference") ? row["reference"].Trim() : string.Empty;
                     if (reference.Length > 0)
                         point.Reference = Parse(reference);
+                    if (row.ContainsKey("fit"))
+                        point.InFit = row["fit"].Trim().ToLowerInvariant() != "no";
+                    string maxOff = row.ContainsKey("max off") ? row["max off"].Trim() : string.Empty;
+                    if (maxOff.Length > 0)
+                        point.MaxOff = ParseTolerance(maxOff);
 
+                    if (Requested.TryGetValue(point.Name, out var other))
+                        Assert.That(other.Component == point.Component && other.X == point.X && other.Y == point.Y && other.Z == point.Z,
+                            Is.True, $"'{point.Name}' is named by two tables, at two different places");
                     Requested[point.Name] = point;
+                    names.Add(point.Name);
                 }
+                PointsOfFeature[title] = names;
             }
         }
 
         private static double Parse(string text) =>
             double.Parse(text.Trim(), System.Globalization.CultureInfo.InvariantCulture);
+
+        private List<MeasurementPoint> PointsOfThisFeature()
+        {
+            lock (Requested)
+                return PointsOfFeature[_feature.FeatureInfo.Title].Select(n => Requested[n]).ToList();
+        }
 
         /// <summary>
         /// Resolving is deferred to first use and cached, so a component is only analysed when a scenario
@@ -52,13 +81,13 @@ namespace TestStabilityAnalysis
                     return already;
 
                 Assert.That(Requested.ContainsKey(name), Is.True,
-                    $"'{name}' is not in the measurement point table");
+                    $"'{name}' is not in any measurement point table");
 
                 var resolved = Analysed.Resolve(Requested[name]);
 
                 Assert.That(resolved.DistanceToRequested, Is.LessThanOrEqualTo(Analysed.MaxMatchDistanceMm),
-                    $"'{name}' at ({Requested[name].X}, {Requested[name].Y}, {Requested[name].Z}): nearest analysed point is " +
-                    $"{resolved.DistanceToRequested:F3}mm away at ({resolved.X:F3}, {resolved.Y:F3}, {resolved.Z:F3}). " +
+                    $"'{name}' at ({Requested[name].X}, {Requested[name].Y}, {Requested[name].Z}): " +
+                    $"nearest analysed point is {resolved.DistanceToRequested:F3}mm away at ({resolved.X:F3}, {resolved.Y:F3}, {resolved.Z:F3}). " +
                     "Either the coordinate is wrong, or that place is not analysed at all - a fully stable point " +
                     "is recorded with zero deformation and no ray data, and an unanalysed layer has none.");
 
@@ -97,6 +126,7 @@ namespace TestStabilityAnalysis
                 : $"{factor} x {right} = {factor} x {b.Deformation:E6} = {target:E6}";
             string detail = $"{left} = {a.Deformation:E6}, {described}, " +
                             $"off by {a.Deformation - target:E3} against a tolerance of {slack:E3} ({tolerance:P2})";
+            TestContext.Progress.WriteLine(detail);
 
             switch (relation.Trim().ToLowerInvariant())
             {
@@ -132,40 +162,44 @@ namespace TestStabilityAnalysis
         public void ThenHasAnEqualDeformationToAMultipleOf(string left, string factor, string right, string tolerance) =>
             Compare(left, "equal", factor, right, tolerance);
 
-        /// <summary>Prints every measurement point's resolved value - the quickest way to see where the
-        /// model currently sits when adding points or writing new relations.</summary>
+        /// <summary>Prints every measurement point's resolved value - the quickest way to see where the model
+        /// currently sits when adding points or writing new relations.</summary>
         [Then(@"the measurement point values are reported")]
         public void ThenTheMeasurementPointValuesAreReported()
         {
-            foreach (var point in Requested.Values.OrderBy(p => p.Component).ThenBy(p => p.Name))
+            foreach (var point in PointsOfThisFeature().OrderBy(p => p.Component).ThenBy(p => p.Name))
             {
                 var r = Get(point.Name);
-                TestContext.Progress.WriteLine($"POINT {point.Name,-28} {point.Component,-16} " +
+                TestContext.Progress.WriteLine($"POINT {point.Name,-28} {point.Component,-24} " +
                     $"asked ({point.X,9:F3},{point.Y,9:F3},{point.Z,7:F3}) matched ({r.X,9:F3},{r.Y,9:F3},{r.Z,7:F3}) " +
                     $"d={r.DistanceToRequested:F3}mm  deformation={r.Deformation:E6}");
             }
         }
 
         /// <summary>
-        /// Reports how well the model tracks the FE reference once calibration is taken out, by fitting the
-        /// single scale that best maps computed onto reference and reporting the residual. Deliberately not
-        /// an assertion: the tool is used by comparing geometries against each other, so absolute agreement
-        /// is a quality signal to watch while working, not a contract. The ordering assertions are the
-        /// contract.
+        /// How well the model tracks the FE reference once calibration is taken out: the single scale that best
+        /// maps computed onto reference, and the residual as a share of the reference RMS, over this feature's
+        /// points that take part in the fit. Then every point with a "max off" of its own, fitted or not, is held
+        /// to it at that scale.
+        ///
+        /// The ceiling and the per-point limits are a guard against breaking the model, not a target to tune
+        /// against. The tool is used by comparing geometries with each other, and the ratio relations are the
+        /// contract for that; absolute agreement is what to watch while working on the model. So each limit sits
+        /// a little above where the model is now: a point with a large limit is one the model is known to get
+        /// wrong, a point over its limit is one a change has made worse. Tighten them deliberately when the model
+        /// has improved for good.
         /// </summary>
-        [Then(@"the accuracy against the FE reference is reported")]
-        public void ThenTheAccuracyAgainstTheFeReferenceIsReported()
+        [Then(@"the error against the FE reference is at most (.*)")]
+        public void ThenTheErrorAgainstTheFeReferenceIsAtMost(string ceilingText)
         {
-            var withReference = Requested.Values.Where(p => p.Reference.HasValue).ToList();
-            if (withReference.Count == 0)
-            {
-                TestContext.Progress.WriteLine("ACCURACY: no measurement point carries a reference value - nothing to compare.");
-                return;
-            }
+            double ceiling = ParseTolerance(ceilingText);
 
-            var pairs = withReference
-                .Select(p => (computed: Get(p.Name).Deformation, reference: p.Reference!.Value, p.Name))
+            var all = PointsOfThisFeature()
+                .Where(p => p.Reference.HasValue)
+                .Select(p => (computed: Get(p.Name).Deformation, reference: p.Reference!.Value, p.Name, p.InFit, p.MaxOff))
                 .ToList();
+            var pairs = all.Where(t => t.InFit).ToList();
+            Assert.That(pairs, Is.Not.Empty, "no measurement point of this feature carries a reference value and takes part in the fit");
 
             // Least squares through the origin: the scale that minimises sum (s*computed - reference)^2.
             double numerator = pairs.Sum(t => t.computed * t.reference);
@@ -175,12 +209,33 @@ namespace TestStabilityAnalysis
 
             double rms = Math.Sqrt(pairs.Sum(t => Math.Pow(scale * t.computed - t.reference, 2)) / pairs.Count);
             double referenceRms = Math.Sqrt(pairs.Sum(t => t.reference * t.reference) / pairs.Count);
+            double error = rms / referenceRms;
 
-            TestContext.Progress.WriteLine($"ACCURACY over {pairs.Count} points: optimal scale = {scale:F4}, " +
-                                           $"RMS = {rms:E4} mm ({rms / referenceRms:P1} of reference RMS)");
-            foreach (var t in pairs.OrderByDescending(t => Math.Abs(scale * t.computed - t.reference)))
+            TestContext.Progress.WriteLine($"ACCURACY over {pairs.Count} points: " +
+                                           $"optimal scale = {scale:F4}, RMS = {rms:E4} mm ({error:P1} of reference RMS, ceiling {ceiling:P0})");
+
+            double Off((double computed, double reference, string Name, bool InFit, double? MaxOff) t) =>
+                (scale * t.computed - t.reference) / t.reference;
+            var broken = new List<string>();
+            foreach (var t in all.OrderByDescending(t => Math.Abs(Off(t))))
+            {
+                double off = Off(t);
+                bool over = t.MaxOff.HasValue && Math.Abs(off) > t.MaxOff.Value;
+                string limit = t.MaxOff.HasValue ? $"max {t.MaxOff.Value,4:0%}" : "no limit";
                 TestContext.Progress.WriteLine($"   {t.Name,-28} computed {t.computed:E4} scaled {scale * t.computed:E4} " +
-                                               $"reference {t.reference:E4} residual {scale * t.computed - t.reference:+0.00000E+00;-0.00000E+00}");
+                                               $"reference {t.reference:E4} off {off,7:+0.0%;-0.0%}  {limit}" +
+                                               $"{(t.InFit ? "" : "  (not fitted)")}{(over ? "  BROKEN" : "")}");
+                if (over)
+                    broken.Add($"{t.Name} is off by {off:+0.0%;-0.0%} against a limit of {t.MaxOff!.Value:0%}");
+            }
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(error, Is.LessThanOrEqualTo(ceiling),
+                    $"the error against the FE reference has risen to {error:P1} - the per-point table above shows where");
+                Assert.That(broken, Is.Empty, "points a change has moved past their own limit:" + Environment.NewLine +
+                                              string.Join(Environment.NewLine, broken));
+            });
         }
     }
 }

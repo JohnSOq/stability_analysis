@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using StabilityAnalysis;
 
 namespace TestStabilityAnalysis
@@ -12,6 +12,15 @@ namespace TestStabilityAnalysis
 
         /// <summary>Deformation measured by FE for this point, or null when none has been supplied.</summary>
         public double? Reference;
+
+        /// <summary>
+        /// Whether the point takes part in fitting the scale and in the overall error. Corners and cut ends do
+        /// not - FE gives them a higher deflection than real builds show - but are still held to MaxOff.
+        /// </summary>
+        public bool InFit = true;
+
+        /// <summary>How far, as a fraction of the reference, the scaled value may lie from it; null for no limit.</summary>
+        public double? MaxOff;
     }
 
     public sealed class ResolvedPoint
@@ -46,7 +55,8 @@ namespace TestStabilityAnalysis
         /// <summary>
         /// The settings every component is analysed with. Stated here rather than taken from Program.cs so a
         /// change there cannot silently redefine what this test compares against; a new default has to be
-        /// copied in deliberately.
+        /// copied in deliberately. The depth grid caster is the one that goes into production; DepthGridTests
+        /// check that it reproduces the polygon caster.
         /// </summary>
         public static StabilityAnalysisSettings ReferenceSettings()
         {
@@ -57,7 +67,7 @@ namespace TestStabilityAnalysis
                 totalShrinkage = 0.013
             };
 
-            return new StabilityAnalysisSettings(midDeformationScale: 1, process, cantileverLeverLengthMm: 1000.0,0.1,30,100)
+            return new StabilityAnalysisSettings(midDeformationScale: 1, process, cantileverLeverLengthMm: 1000.0,0.1,30,100, StabilityAnalysisType.DepthGrid)
             {
                 RayCount = 40,
                 SanitizeLayerGeometry = false

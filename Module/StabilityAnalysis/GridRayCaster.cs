@@ -287,11 +287,17 @@ public sealed class DepthMap
         _previousSpans = spans;
         _previousFirstNode = firstNode;
 
-        // as of this layer: which of its regions reach the plate
+        // as of this layer: which of its regions reach the plate. A region no cell centre lies in - a sliver at
+        // the very tip of a finger - stands on nothing the cells can show, so it is not called floating either.
+        var covered = new bool[regions.Count];
+        foreach (var row in spans)
+            if (row != null)
+                foreach (var (_, _, region) in row)
+                    covered[region] = true;
         _regionIndex = regions.Select(r => r.Index).ToArray();
         _regionReachesPlate = new bool[regions.Count];
         for (int r = 0; r < regions.Count; r++)
-            _regionReachesPlate[r] = Find(firstNode + r) == 0;
+            _regionReachesPlate[r] = !covered[r] || Find(firstNode + r) == 0;
     }
 }
 
@@ -782,8 +788,6 @@ public sealed class GridRayCaster
                 // From the bracket, not from where the level above began: on a cliff every layer shares that
                 // boundary, and the ray would start on it.
                 double from = bracket;
-                double ax = px + dx * from / _mmPerUnit, ay = py + dy * from / _mmPerUnit;
-                double searchLength = lengthUnits - from / _mmPerUnit;
 
                 // The level begins where the last of its layers to take the ray in does. Usually that is its
                 // birth layer, the deepest, which recedes furthest; but where a column narrows and widens again
@@ -791,26 +795,43 @@ public sealed class GridRayCaster
                 // does, and it is the first one down from the top the cells say is missing at the bracket.
                 double runAtBracket = kr[0] >= need - BracketRuns ? kr[0] : kr[bracketAt - 1];
                 int missing = _layer - (int)Math.Floor(runAtBracket + 1e-9);
-                double latest = double.NegativeInfinity;
+                int candidates = missing > _levelBirth[k] && missing < _layer ? 2 : 1;
+
+                // The first point from the bracket on that every candidate holds: each in turn either holds the
+                // ray where the search stands - its next crossing is a way out - or moves the search on to where
+                // it takes the ray in, after which the others are asked again. The bracket's run is that of a
+                // cell centre, so the search can start inside a layer the cells call missing; a first entry
+                // taken from there is where the layer takes the ray in again behind a gap further on, which put
+                // whole tapers on the far side of a groove.
+                double latest = from;
                 bool never = false;
-                for (int c = 0; c < 2 && !never; c++)
+                for (int c = 0, holding = 0, steps = 0; holding < candidates && steps < 4 * candidates; c = (c + 1) % candidates, steps++)
                 {
-                    int layer = c == 0 ? _levelBirth[k] : missing;
-                    if (c == 1 && (missing <= _levelBirth[k] || missing >= _layer))
-                        break;
-                    var grid = _layerGrid(layer);
-                    double found = grid.FirstEntry(ax, ay, dx, dy, searchLength);
-                    if (!double.IsPositiveInfinity(found))
-                        latest = Math.Max(latest, from + Math.Max(found, 0) * _mmPerUnit);
-                    // Not entered on the way out: never, unless the ray was inside the layer already where the
-                    // search began. Looked up even at the origin: the origin's run only says some layer of the
-                    // level is missing there, not which.
-                    else if (!grid.Inside(ax, ay))
-                        never = true;
+                    var grid = _layerGrid(c == 0 ? _levelBirth[k] : missing);
+                    double sx = px + dx * latest / _mmPerUnit, sy = py + dy * latest / _mmPerUnit;
+                    double next = grid.NextCrossing(sx, sy, dx, dy, lengthUnits - latest / _mmPerUnit, out bool entering);
+                    // No crossing on the way out: never, unless the ray is inside the layer already. Looked up
+                    // even at the origin: the origin's run only says some layer of the level is missing there,
+                    // not which. With nothing crossed, the rest of the ray is all inside or all outside, so it
+                    // is looked up half way along it - the search may stand right on a boundary the layers
+                    // share, a stem's edge under a finger, where inside or not is a matter of rounding.
+                    if (double.IsPositiveInfinity(next))
+                    {
+                        double half = 0.5 * (lengthUnits - latest / _mmPerUnit);
+                        if (!grid.Inside(sx + dx * half, sy + dy * half)) { never = true; break; }
+                        holding++;
+                    }
+                    else if (entering)
+                    {
+                        latest += next * _mmPerUnit;
+                        holding = 1;
+                    }
+                    else
+                        holding++;
                 }
                 if (never)
                     break;
-                if (double.IsNegativeInfinity(latest))
+                if (latest == from)
                     e = Math.Min(e, from);          // inside all of them where the search began
                 else if (RunAround(latest) >= need - 1 - BracketRuns)
                     e = latest;                     // only where the layers in between hold the ray as well
@@ -830,7 +851,10 @@ public sealed class GridRayCaster
 
         // Whether the deepest level runs out to the contour: SimplifiedRayCaster lets its stretch of the ray end
         // up to DepthRegionReachesContourToleranceMm short of the exit, so look just inside that - on the
-        // level's birth layer, the cells vouching for the layers above it.
+        // level's birth layer, the cells vouching for the layers above it. Counting the layers held there exactly
+        // settles a few more borderline rays, where a level's boundary passes within hundredths of a millimetre
+        // of the exit - but it asks for whatever layers the run there happens to end at, edge grids built for
+        // nothing else, and on a large part that doubled the whole analysis for a few points in a thousand.
         double reachT = Math.Max(exitMm - 0.9 * ReachesContourToleranceMm, 0);
         double qx = px + dx * reachT / _mmPerUnit, qy = py + dy * reachT / _mmPerUnit;
         bool reaches = entry[deepest] >= reachT
@@ -1385,7 +1409,7 @@ public sealed class GridRayCaster
     }
 
     /// <summary>SimplifiedRayCaster.SampleTaperProfiles, read off the per-level entries.</summary>
-    public void SampleTaperProfiles(List<RankedRayCastResult> results, IReadOnlyList<double> fractions)
+    public void SampleTaperProfiles(List<RankedRayCastResult> results, IReadOnlyList<double>? fractions)
     {
         foreach (var result in results)
         {
@@ -1399,19 +1423,31 @@ public sealed class GridRayCaster
                     continue;
 
                 var samples = new List<(double, double)>();
-                var used = new HashSet<int>();
-                foreach (double fraction in fractions)
+                void Sample(int level)
                 {
-                    int level = LevelNearestDepth(fraction * rampDepth, rampDepth);
-                    if (level < 0 || !used.Add(level))
-                        continue;
                     double distance = ray.LevelEntry[level];
                     if (double.IsPositiveInfinity(distance) || distance <= 0 || distance >= ray.ClosestMaxDepthIntersection)
-                        continue;
+                        return;
                     samples.Add((distance, _levelDepth[level]));
                 }
+                if (fractions == null)
+                {
+                    for (int level = 0; level < _levelDepth.Length; level++)
+                        if (_levelDepth[level] > 0 && _levelDepth[level] < rampDepth - 1e-9)
+                            Sample(level);
+                }
+                else
+                {
+                    var used = new HashSet<int>();
+                    foreach (double fraction in fractions)
+                    {
+                        int level = LevelNearestDepth(fraction * rampDepth, rampDepth);
+                        if (level >= 0 && used.Add(level))
+                            Sample(level);
+                    }
+                }
                 if (samples.Count > 0)
-                    ray.TaperSamples = samples.OrderBy(t => t.Item1).ToArray();
+                    ray.TaperSamples = samples.OrderBy(t => t.Item1).ThenByDescending(t => t.Item2).ToArray();
             }
         }
     }
@@ -1479,9 +1515,16 @@ public sealed class GridRayCaster
                 double midX = origin.X + Math.Round(ux * lever, MidpointRounding.AwayFromZero);
                 double midY = origin.Y + Math.Round(uy * lever, MidpointRounding.AwayFromZero);
                 var mid = Fan(midX, midY, ray.Orientation, lever);
+                // The middle of the cantilever, from the edge behind the analysis point - as far back as the centre
+                // fan's ray straight opposite reaches - to the end of its part on the top layer.
+                int opposite = ((int)Math.Round(ray.Orientation / angleStep) + rayCount / 2) % rayCount;
+                double down = 0.5 * (ray.SurfaceLeverLength - center.Orientation2ClosesContourIntersection[opposite].Item2);
+                var downFace = Fan(origin.X + Math.Round(ux * down, MidpointRounding.AwayFromZero),
+                                   origin.Y + Math.Round(uy * down, MidpointRounding.AwayFromZero));
                 factorized.Add(new FactorizedMidRayRep(ray,
                     SimplifiedRayCaster.factorizeShrinkage(ray.Orientation, mid),
-                    SimplifiedRayCaster.factorizeShrinkage(ray.Orientation, center)));
+                    SimplifiedRayCaster.factorizeShrinkage(ray.Orientation, center),
+                    SimplifiedRayCaster.FactorizeDownFaceMiddle(ray.Orientation, downFace)));
             }
             results.Add(new FactorizedRankedRayCastResult(factorized, origin, original.StableDepth));
         }
