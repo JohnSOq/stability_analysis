@@ -1483,21 +1483,12 @@ public sealed class GridRayCaster
         for (int d = 0; d < rayCount; d++)
             (cos[d], sin[d], _, _) = RayDirection(d * angleStep);
 
-        SingleLayerRayCastResult Fan(double px, double py, double? clipAgainst = null, double lever = 0)
+        SingleLayerRayCastResult Fan(double px, double py)
         {
             var orientation2Distance = new List<(double, double)>(rayCount);
             bool inside = edgeGrid.Inside(px, py);
             for (int d = 0; d < rayCount; d++)
-            {
-                double reach = inside ? edgeGrid.FirstCrossing(px, py, cos[d], sin[d], maxUnits) * _mmPerUnit : 0;
-                if (clipAgainst.HasValue)
-                {
-                    double back = -Math.Cos(d * angleStep - clipAgainst.Value);
-                    if (back > SimplifiedRayCaster.SlabClipMinCosine)
-                        reach = Math.Max(reach - lever / back, 0.0);
-                }
-                orientation2Distance.Add((d * angleStep, reach));
-            }
+                orientation2Distance.Add((d * angleStep, inside ? edgeGrid.FirstCrossing(px, py, cos[d], sin[d], maxUnits) * _mmPerUnit : 0));
             return new SingleLayerRayCastResult(orientation2Distance);
         }
 
@@ -1506,25 +1497,24 @@ public sealed class GridRayCaster
         {
             var origin = original.rayCastOrigin;
             var center = Fan(origin.X, origin.Y);
+            double nearestEdge = center.Orientation2ClosesContourIntersection.Min(q => q.Item2);
             var factorized = new List<FactorizedMidRayRep>(original.Rays.Count);
             foreach (var ray in original.Rays)
             {
                 double lever = Math.Max(ray.LeverLength, contourOffset);
-                // Where the polygon caster puts it: the rounded unit vector scaled by the lever, rounded again.
+                // Where the polygon caster puts its points: the rounded unit vector scaled by the distance, rounded again.
                 var (_, _, ux, uy) = RayDirection(ray.Orientation);
-                double midX = origin.X + Math.Round(ux * lever, MidpointRounding.AwayFromZero);
-                double midY = origin.Y + Math.Round(uy * lever, MidpointRounding.AwayFromZero);
-                var mid = Fan(midX, midY, ray.Orientation, lever);
-                // The middle of the cantilever, from the edge behind the analysis point - as far back as the centre
-                // fan's ray straight opposite reaches - to the end of its part on the top layer.
+                SingleLayerRayCastResult FanAlongRay(double distance) =>
+                    Fan(origin.X + Math.Round(ux * distance, MidpointRounding.AwayFromZero), origin.Y + Math.Round(uy * distance, MidpointRounding.AwayFromZero));
+                // see SimplifiedRayCaster.FactorizeRankedRayCastResut for both fans
+                var midRegion = FanAlongRay(lever + 0.5 * Math.Max(ray.ClosestContourIntersection - lever, 0.0));
                 int opposite = ((int)Math.Round(ray.Orientation / angleStep) + rayCount / 2) % rayCount;
-                double down = 0.5 * (ray.SurfaceLeverLength - center.Orientation2ClosesContourIntersection[opposite].Item2);
-                var downFace = Fan(origin.X + Math.Round(ux * down, MidpointRounding.AwayFromZero),
-                                   origin.Y + Math.Round(uy * down, MidpointRounding.AwayFromZero));
+                double edgeBehind = Math.Min(center.Orientation2ClosesContourIntersection[opposite].Item2, 2 * nearestEdge);
+                var downFace = FanAlongRay(0.5 * (ray.SurfaceLeverLength - edgeBehind));
                 factorized.Add(new FactorizedMidRayRep(ray,
-                    SimplifiedRayCaster.factorizeShrinkage(ray.Orientation, mid),
+                    SimplifiedRayCaster.FactorizeTipSide(ray.Orientation, midRegion),
                     SimplifiedRayCaster.factorizeShrinkage(ray.Orientation, center),
-                    SimplifiedRayCaster.FactorizeDownFaceMiddle(ray.Orientation, downFace)));
+                    SimplifiedRayCaster.FactorizeTipSide(ray.Orientation, downFace)));
             }
             results.Add(new FactorizedRankedRayCastResult(factorized, origin, original.StableDepth));
         }

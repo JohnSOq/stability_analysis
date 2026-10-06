@@ -106,12 +106,17 @@ public class MidRayRep
 
 public class FactorizedMidRayRep : MidRayRep
 {
+    /// <summary>
+    /// How much of the anchor rotation the cantilever keeps, from the top layer around the middle of the mid region
+    /// beyond its end - see SimplifiedRayCaster.FactorizeTipSide. 1 unless more material lies on the tip's side of
+    /// that point than on the anchor's.
+    /// </summary>
     public double FactorizationAtMid;
     public double FactorizationDownCenter;
 
     /// <summary>
-    /// How much of the shrinkage moment the cantilever keeps, from the top layer around the middle of its part on
-    /// the top layer - see SimplifiedRayCaster.FactorizeDownFaceMiddle. 1 unless more material lies on the tip's
+    /// How much of the shrinkage moment the cantilever keeps, from the top layer around the middle of its
+    /// overhanging section - see SimplifiedRayCaster.FactorizeTipSide. 1 unless more material lies on the tip's
     /// side of that point than on the anchor's, as around the cantilevers of a dome, where the arc wraps round
     /// the tip side.
     /// </summary>

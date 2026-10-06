@@ -825,7 +825,7 @@ public class SimplifiedRayCaster
     ///    per-ray loop - it doesn't actually depend on which ray you're on (only factorizeShrinkage's use of
     ///    the ray's Orientation does). The original recomputed it once per ray anyway; here it's computed once
     ///    per result and all results' center fans are batched into a single Execute, regardless of StableDepth.
-    ///  - "mid intersection" ray-fan: one per (result, ray) pair, cast from that ray's cantilever end against
+    ///  - the mid region and down face ray-fans: one each per (result, ray) pair, cast along that ray against
     ///    the same layerRegion - so this is one Execute for every ray of every result, instead of one per ray
     ///    per direction.
     /// Every ray-fan direction is itself tagged via Point64.Z and a ZCallback (same mechanism as
@@ -868,18 +868,24 @@ public class SimplifiedRayCaster
             centerResultPerAnalysis[i] = new SingleLayerRayCastResult(orientation2Distance);
         }
 
-        // ---- Part B: "mid intersection" ray-fan, one per (result, ray). ----
-        // midResultByRequest[i][rIdx] holds the fan for the rIdx-th ray of originalResults[i].
-        //
-        // Cast from the end of the cantilever, against the same layerRegion the centre fan uses. That is the
-        // region midLength is measured against, so the factor and the load it scales finally describe the
-        // same material; and the cantilever end is always inside it, since the lever never runs past the
-        // contour. One shared clip region means the whole thing is a single batch.
+        // ---- Part B: the mid region and down face ray-fans, one each per (result, ray). ----
+        // Both are cast along the ray, against the same layerRegion the centre fan uses, and each factorizes the
+        // load driven by the part of the ray it sits in the middle of - see FactorizeTipSide:
+        //  - the mid region fan, from the middle of the top layer the ray still crosses beyond the cantilever's
+        //    end - the region whose length drives the anchor rotation (RayCantileverAnalyser.GetAnchorRotation).
+        //    Cast from where that region starts instead, with the cantilever's own band cut out and the plain
+        //    balance of the two sides, a finger root's stem top stood against nothing but the sliver beyond the
+        //    tip line and kept 0.94, while a dome's arms turned the factor negative; across the FE reference set
+        //    that gave 14.4% of the reference RMS against 13.5% from the middle.
+        //  - the down face fan, from the middle of the overhanging section: from the free edge behind the analysis
+        //    point to the end of the cantilever's part on the top layer. The edge is where the cantilever itself
+        //    takes it (RayCantileverAnalyser.EdgeBehind): back along the ray to the nearest edge, which the centre
+        //    fan's shortest ray measures, but at most twice as far. The centre fan's opposite ray alone runs along
+        //    the edge for a ray that does, and put that ray's fan behind the analysis point.
+        // One shared clip region means each is a single batch.
         var midResultByRequest = new SingleLayerRayCastResult[n][];
         var requestOwners = new List<(int resultIndex, int rayIndex)>();
-        var requestLever = new List<double>();
         var midRays = new List<(long tag, Point64 origin, Point64 rayEnd)>();
-        // and the down face fan, from the middle of the cantilever's part on the top layer - see FactorizeDownFaceMiddle
         var downRays = new List<(long tag, Point64 origin, Point64 rayEnd)>();
 
         for (int i = 0; i < n; i++)
@@ -887,6 +893,9 @@ public class SimplifiedRayCaster
             var rays = originalResults[i].Rays;
             midResultByRequest[i] = new SingleLayerRayCastResult[rays.Count];
             var resultOrigin = originalResults[i].rayCastOrigin;
+            double nearestEdge = double.MaxValue;
+            for (int d = 0; d < rayCount; d++)
+                nearestEdge = Math.Min(nearestEdge, centerDistances[i * rayCount + d]);
 
             for (int rIdx = 0; rIdx < rays.Count; rIdx++)
             {
@@ -895,14 +904,11 @@ public class SimplifiedRayCaster
 
                 int requestIndex = requestOwners.Count;
                 requestOwners.Add((i, rIdx));
-                requestLever.Add(lever);
 
                 var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), ray.Orientation);
-                var midIntersectionPoint = resultOrigin + new Point64(rayDirection, lever);
-                // The cantilever runs from the edge behind the analysis point - as far back as the centre fan's
-                // ray straight opposite this one reaches - to the end of its part on the top layer.
+                var midRegionMiddle = resultOrigin + new Point64(rayDirection, lever + 0.5 * Math.Max(ray.ClosestContourIntersection - lever, 0.0));
                 int opposite = ((int)Math.Round(ray.Orientation / angleStep) + rayCount / 2) % rayCount;
-                double edgeBehind = centerDistances[i * rayCount + opposite];
+                double edgeBehind = Math.Min(centerDistances[i * rayCount + opposite], 2 * nearestEdge);
                 var downFaceMiddle = resultOrigin + new Point64(rayDirection, 0.5 * (ray.SurfaceLeverLength - edgeBehind));
 
                 for (int d = 0; d < rayCount; d++)
@@ -910,8 +916,7 @@ public class SimplifiedRayCaster
                     long tag = requestIndex * (long)rayCount + d + 1;
                     var dir = RotateNormal(new Point64(clipperUnitLength, 0), d * angleStep);
                     var vec = new Point64(dir, maxRayLength);
-                    var rayEnd = new Point64(midIntersectionPoint.X + vec.X, midIntersectionPoint.Y + vec.Y);
-                    midRays.Add((tag, midIntersectionPoint, rayEnd));
+                    midRays.Add((tag, midRegionMiddle, new Point64(midRegionMiddle.X + vec.X, midRegionMiddle.Y + vec.Y)));
                     downRays.Add((tag, downFaceMiddle, new Point64(downFaceMiddle.X + vec.X, downFaceMiddle.Y + vec.Y)));
                 }
             }
@@ -921,46 +926,20 @@ public class SimplifiedRayCaster
         if (requestOwners.Count > 0)
         {
             var downDistances = BatchFirstContourIntersections(layerRegion.ContourAndHoles, downRays);
-            for (int requestIndex = 0; requestIndex < requestOwners.Count; requestIndex++)
-            {
-                var (resultIndex, rayIndex) = requestOwners[requestIndex];
-                var fan = new List<(double, double)>(rayCount);
-                for (int d = 0; d < rayCount; d++)
-                    fan.Add((d * angleStep, downDistances[requestIndex * rayCount + d]));
-                downFactorByRequest[requestIndex] = FactorizeDownFaceMiddle(originalResults[resultIndex].Rays[rayIndex].Orientation,
-                    new SingleLayerRayCastResult(fan));
-            }
-        }
-
-        if (requestOwners.Count > 0)
-        {
             var midDistances = BatchFirstContourIntersections(layerRegion.ContourAndHoles, midRays);
-
             for (int requestIndex = 0; requestIndex < requestOwners.Count; requestIndex++)
             {
                 var (resultIndex, rayIndex) = requestOwners[requestIndex];
-                double lever = requestLever[requestIndex];
-                double rayOrientation = originalResults[resultIndex].Rays[rayIndex].Orientation;
-
-                var orientation2Distance = new List<(double, double)>(rayCount);
+                var downFan = new List<(double, double)>(rayCount);
+                var midFan = new List<(double, double)>(rayCount);
                 for (int d = 0; d < rayCount; d++)
                 {
-                    double orientation = d * angleStep;
-                    double reach = midDistances[requestIndex * rayCount + d];
-
-                    // Drop whatever the cantilever already spans. Everything on the analysis point's side of
-                    // the line through it perpendicular to this ray IS the beam, so counting it here counts
-                    // the same material twice - and it lies squarely opposite the mid region, so on a finger
-                    // only twice as wide as the lever it cancels the mid region exactly and the factor
-                    // collapses to zero. A fan ray leaning back by alpha leaves that slab at lever/cos(alpha).
-                    double back = -Math.Cos(orientation - rayOrientation);
-                    if (back > SlabClipMinCosine)
-                        reach = Math.Max(reach - lever / back, 0.0);
-
-                    orientation2Distance.Add((orientation, reach));
+                    downFan.Add((d * angleStep, downDistances[requestIndex * rayCount + d]));
+                    midFan.Add((d * angleStep, midDistances[requestIndex * rayCount + d]));
                 }
-
-                midResultByRequest[resultIndex][rayIndex] = new SingleLayerRayCastResult(orientation2Distance);
+                downFactorByRequest[requestIndex] = FactorizeTipSide(originalResults[resultIndex].Rays[rayIndex].Orientation,
+                    new SingleLayerRayCastResult(downFan));
+                midResultByRequest[resultIndex][rayIndex] = new SingleLayerRayCastResult(midFan);
             }
         }
 
@@ -975,8 +954,8 @@ public class SimplifiedRayCaster
             {
                 var ray = rays[rIdx];
                 double centerFactor = factorizeShrinkage(ray.Orientation, centerResultPerAnalysis[i]);
-                double midIntersectionFactor = factorizeShrinkage(ray.Orientation, midResultByRequest[i][rIdx]);
-                factorizedRays.Add(new FactorizedMidRayRep(ray, midIntersectionFactor, centerFactor, downFactorByRequest[request++]));
+                double midRegionFactor = FactorizeTipSide(ray.Orientation, midResultByRequest[i][rIdx]);
+                factorizedRays.Add(new FactorizedMidRayRep(ray, midRegionFactor, centerFactor, downFactorByRequest[request++]));
             }
 
             results.Add(new FactorizedRankedRayCastResult(factorizedRays, originalResults[i].rayCastOrigin, originalResults[i].StableDepth));
@@ -1122,21 +1101,22 @@ public class SimplifiedRayCaster
         }
     }
 
-    // Below this the slab boundary is so far along the fan ray that the ray never leaves the cantilever's
-    // own footprint, and the whole of it is dropped - which is what the slab says. Only guards the divide.
-    internal const double SlabClipMinCosine = 1e-9;
-
     /// <summary>
-    /// The share of its shrinkage moment a cantilever keeps, from a fan cast in the top layer at the middle of the
-    /// cantilever's part on it: the material the fan reaches towards the anchor, A, against the material it
-    /// reaches towards the tip, T, each ray weighted by how squarely it points that way. Where the anchor's side
-    /// holds at least as much - a finger growing out of its stem, a straight wall seen from its middle, a hollow
-    /// cone whose ring curves round the anchor's side - the cantilever keeps all of it. Around a dome the arc wraps
-    /// round the tip's side instead, and the material there, shrinking with it, pulls the overhang inwards: the
-    /// cantilever keeps 2A / (A + T), the anchor side's share of all of it against the even share of one half.
-    /// That is 1 + factorizeShrinkage of the same fan, the balance the other two factors are taken from.
+    /// The share a cantilever keeps of what a part of its ray drives, from a fan cast in the top layer at the middle
+    /// of that part: the material the fan reaches towards the anchor, A, against the material it reaches towards
+    /// the tip, T, each ray weighted by how squarely it points that way. Where the anchor's side holds at least as
+    /// much - a finger growing out of its stem, a straight wall seen from its middle, a hollow cone whose ring
+    /// curves round the anchor's side - the cantilever keeps all of it. Around a dome the arc wraps round the tip's
+    /// side instead, and the material there, shrinking with it, pulls the overhang inwards: the cantilever keeps
+    /// 2A / (A + T), the anchor side's share of all of it against the even share of one half - 1 + factorizeShrinkage
+    /// of the same fan where T is the larger.
+    ///
+    /// Taken twice per ray: in the middle of the overhanging section, for the shrinkage moment
+    /// (FactorizedMidRayRep.FactorizationDownMiddle), and in the middle of the mid region beyond it, for the anchor
+    /// rotation that region drives (FactorizedMidRayRep.FactorizationAtMid). Either fan sees its own part of the
+    /// ray evenly on both sides, so only what lies beyond that part tips the balance.
     /// </summary>
-    internal static double FactorizeDownFaceMiddle(double orientation, SingleLayerRayCastResult rayCasts)
+    internal static double FactorizeTipSide(double orientation, SingleLayerRayCastResult rayCasts)
     {
         double towardsAnchor = 0, towardsTip = 0;
         foreach (var (direction, reach) in rayCasts.Orientation2ClosesContourIntersection)

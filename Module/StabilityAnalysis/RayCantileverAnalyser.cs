@@ -187,20 +187,9 @@ public class RayCantileverAnalyser
         globalStiffness[4] += s * c * (g - d);
         globalStiffness[5] += g * s * s + d * c * c;
 
-        // Shrinkage moment: the shrinkage force of the sheet that re-solidifies in this pass, acting at its
-        // eccentricity from the neutral axis. Its thickness is SolidMeltPoolDepths, not the powder layer
-        // thickness - re-scanning a layer with no new powder adds zero layer thickness and still curls the
-        // part.
-        //
-        // The arm is the gap between where the force acts and what resists it: the sheet's own centroid sits
-        // half its thickness below the top surface, the neutral axis sits at mid-depth, so the arm is
-        // (h - SolidMeltPoolDepths)/2 rather than h/2. A section that is nothing but the re-melted sheet has
-        // no eccentricity and cannot curl at all; h/2 would hand it a moment anyway, and the difference is
-        // largest exactly at the thin overhang tips where stability is decided.
-        //
-        // Deliberately the plain mean depth and not hBend: the load is a distributed eigenstrain, whose tip
-        // deflection weights the span by (L-x) against 1/h(x)^2, not the (L-x)^2 against 1/h(x)^3 that sets
-        // the bending stiffness. The mean tracks the exact tapered integral to within ~15%; hBend does not.
+        // Shrinkage: the sheet that re-solidifies in this pass curls every section it lies on - see
+        // ShrinkageTipMoment, which turns that curl, integrated over the cantilever's own depth profile, into
+        // the tip moment that bends this cantilever as far.
         //
         // Not scaled by FactorizationDownCenter. That factor balances how far the TOP layer reaches ahead of
         // the point against how far it reaches behind, so on a thin wall it measures the wall's thickness:
@@ -210,10 +199,7 @@ public class RayCantileverAnalyser
         // quarters of the 4mm one where the FE has them equal. Measured over all 89 FE reference points,
         // dropping it takes the error from 29.2% to 25.2% of reference RMS - the test's own 13 points from
         // 2.54% to 1.97% - and lifts the half-dome curve centres by 65-73%, the direction the FE wants.
-        double hLoad = 0.5 * (hTip + hBase);
-        double arm = 0.5 * Math.Max(hLoad - settings.ProcessParameters.SolidMeltPoolDepths, 0.0);
-        double m_eff = settings.ProcessParameters.SolidMeltPoolDepths * settings.ProcessParameters.totalShrinkage * arm * DownMiddleFactor(ray, settings);
-        double localForce = 0;
+        double m_eff = ShrinkageTipMoment(new[] { (0.0, hTip), (lever, hBase) }, settings.ProcessParameters, I_eff, lever) * DownMiddleFactor(ray, settings);
         double localTipMoment = -m_eff;
 
 
@@ -251,9 +237,8 @@ public class RayCantileverAnalyser
     /// term that of s/I, all over the lever. Inverting that 2x2 is exact for any profile; for a prismatic beam
     /// it is 12I/L^3, 6I/L^2, 4I/L. The anchor's rotation enters through the same stiffness: turning the whole
     /// lever rigidly moves the tip by (-theta L, theta) with no internal force, so holding the tip against it
-    /// takes K (-theta L, theta). The shrinkage moment uses the profile's mean depth, which on a straight
-    /// taper is the same plain mean AddStiffnessAndRHS takes. Torsion keeps the single-depth form, on the
-    /// depth that gives the same tip deflection per tip force.
+    /// takes K (-theta L, theta). The shrinkage moment comes from the same profile - see ShrinkageTipMoment.
+    /// Torsion keeps the single-depth form, on the depth that gives the same tip deflection per tip force.
     /// </summary>
     private void AddProfiledCantilever(FactorizedMidRayRep ray, StabilityAnalysisSettings settings, double lDown,
         double edgeBehind, double measuredAnchor, double rampDepth, double[] globalStiffness, double[] globalLoad)
@@ -303,9 +288,7 @@ public class RayCantileverAnalyser
         double g = RectTorsionConstant(hBend, hTip) / (2.0 * (1.0 + 0.3) * lever);
 
         double hBase = nodes[^1].h;
-        double hLoad = flex.Area / lever;
-        double arm = 0.5 * Math.Max(hLoad - process.SolidMeltPoolDepths, 0.0);
-        double m_eff = process.SolidMeltPoolDepths * process.totalShrinkage * arm * DownMiddleFactor(ray, settings);
+        double m_eff = ShrinkageTipMoment(nodes, process, I_eff, lever) * DownMiddleFactor(ray, settings);
 
         double midLength = ray.ClosestContourIntersection - lDown;
         double anchorRotation = -GetAnchorRotation(process, midLength, hBase) * ray.FactorizationAtMid * settings.MidDeformationScale;
@@ -384,6 +367,64 @@ public class RayCantileverAnalyser
                                               - (Math.Log(h0) + 2 * alpha / h0 - alpha * alpha / (2 * h0 * h0)));
         }
         return (f1, fs, fss, area);
+    }
+
+    /// <summary>
+    /// The tip moment that bends a cantilever of stiffness i (E = 1) and span lever as far as the shrinking sheet
+    /// curls it free - see FreeCurlDeflection. Under a tip moment a beam deflects M L^2 / 2I, so M = 2 I w0 / L^2.
+    ///
+    /// A pure moment, rather than the tip force and moment that would also reproduce the free tip's rotation: the
+    /// rays of a point all share its rotation, and two opposite rays whose curvature lies near their tips - every
+    /// taper from the melt pool - then hold each other into a negative deflection. Along the arc of a dome, where a
+    /// straight ray only deepens because the arc curves away from it, that turned the curved overhangs negative.
+    /// </summary>
+    private static double ShrinkageTipMoment(IReadOnlyList<(double s, double h)> nodes, ProcessParameters process, double i, double lever) =>
+        2 * i * FreeCurlDeflection(nodes, process.SolidMeltPoolDepths, process.totalShrinkage) / (lever * lever);
+
+    /// <summary>
+    /// How far the tip of a free cantilever curls when the sheet re-solidifying on top of it shrinks, E = 1: every
+    /// section of depth h bends by kappa = 6 eps ts (h - ts) / h^3, and the tip moves w0 = int kappa s ds. That is
+    /// the sheet's force eps ts acting at its eccentricity (h - ts) / 2 from the neutral axis, over h^3 / 12; a
+    /// section no deeper than the sheet has no eccentricity and does not curl. ts is SolidMeltPoolDepths, not the
+    /// powder layer thickness - re-scanning a layer with no new powder adds no thickness and still curls the part.
+    ///
+    /// The thin tip curls most, so the profile matters. One moment taken from the profile's mean depth, as before,
+    /// curled every taper from the melt pool only 0.68 times as far as this integral; a 2D plane-stress FE section
+    /// of the same profile agrees with the integral to within 3%. On a prismatic beam the two are the same.
+    /// </summary>
+    /// <param name="nodes">Distance from the tip and section depth, the tip first; linear in between.</param>
+    public static double FreeCurlDeflection(IReadOnlyList<(double s, double h)> nodes, double ts, double eps)
+    {
+        double w = 0;
+        for (int k = 1; k < nodes.Count; k++)
+        {
+            var (s0, h0) = nodes[k - 1];
+            var (s1, h1) = nodes[k];
+            if (s1 <= s0 || Math.Max(h0, h1) <= ts)
+                continue;
+            // only the part deeper than the sheet curls
+            if (h0 < ts) { s0 += (ts - h0) / (h1 - h0) * (s1 - s0); h0 = ts; }
+            else if (h1 < ts) { s1 = s0 + (ts - h0) / (h1 - h0) * (s1 - s0); h1 = ts; }
+            double length = s1 - s0;
+
+            if (Math.Abs(h1 - h0) < NearlyUniformSegment * Math.Min(h0, h1))
+            {
+                // Nearly prismatic: as in ProfileFlexibility, five Gauss points where the closed form cancels.
+                for (int q = 0; q < GaussNodes.Length; q++)
+                {
+                    double t = 0.5 * (1 + GaussNodes[q]);
+                    double sq = s0 + t * length, hq = h0 + t * (h1 - h0);
+                    w += 0.5 * GaussWeights[q] * length * (hq - ts) / (hq * hq * hq) * sq;
+                }
+                continue;
+            }
+
+            // h = alpha + beta s; (h - ts) s / h^3 ds integrates in u = h to (ln u + (ts + alpha) / u - ts alpha / 2u^2) / beta^2.
+            double beta = (h1 - h0) / length;
+            double alpha = h0 - beta * s0;
+            w += (Math.Log(h1 / h0) + (ts + alpha) * (1 / h1 - 1 / h0) - 0.5 * ts * alpha * (1 / (h1 * h1) - 1 / (h0 * h0))) / (beta * beta);
+        }
+        return 6 * eps * ts * w;
     }
 
     private const double NearlyUniformSegment = 0.05;
