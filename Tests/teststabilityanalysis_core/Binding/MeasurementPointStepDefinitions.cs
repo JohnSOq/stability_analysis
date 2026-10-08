@@ -177,10 +177,10 @@ namespace TestStabilityAnalysis
         }
 
         /// <summary>
-        /// How well the model tracks the FE reference once calibration is taken out: the single scale that best
-        /// maps computed onto reference, and the residual as a share of the reference RMS, over this feature's
-        /// points that take part in the fit. Then every point with a "max off" of its own, fitted or not, is held
-        /// to it at that scale.
+        /// How well the model tracks the reference - the FE reference set, or the 2D sections of the extruded
+        /// parts - once calibration is taken out: the single scale that best maps computed onto reference, and the
+        /// residual as a share of the reference RMS, over this feature's points that take part in the fit. Then
+        /// every point with a "max off" of its own, fitted or not, is held to it at that scale.
         ///
         /// The ceiling and the per-point limits are a guard against breaking the model, not a target to tune
         /// against. The tool is used by comparing geometries with each other, and the ratio relations are the
@@ -189,8 +189,8 @@ namespace TestStabilityAnalysis
         /// wrong, a point over its limit is one a change has made worse. Tighten them deliberately when the model
         /// has improved for good.
         /// </summary>
-        [Then(@"the error against the FE reference is at most (.*)")]
-        public void ThenTheErrorAgainstTheFeReferenceIsAtMost(string ceilingText)
+        [Then(@"the error against the (FE|2D section) reference is at most (.*)")]
+        public void ThenTheErrorAgainstTheReferenceIsAtMost(string kind, string ceilingText)
         {
             double ceiling = ParseTolerance(ceilingText);
 
@@ -232,7 +232,7 @@ namespace TestStabilityAnalysis
             Assert.Multiple(() =>
             {
                 Assert.That(error, Is.LessThanOrEqualTo(ceiling),
-                    $"the error against the FE reference has risen to {error:P1} - the per-point table above shows where");
+                    $"the error against the {kind} reference has risen to {error:P1} - the per-point table above shows where");
                 Assert.That(broken, Is.Empty, "points a change has moved past their own limit:" + Environment.NewLine +
                                               string.Join(Environment.NewLine, broken));
             });
