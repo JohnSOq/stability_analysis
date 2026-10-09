@@ -1404,7 +1404,10 @@ public sealed class GridRayCaster
                 double kneeDepth = _levelDepth[hi];
                 double levelHere = _levelDepth[hi - 1] - kneeDepth;
                 if (kneeDepth < ray.MaxDepth - kneeMinLevelsBelowOwnDepth * levelHere)
+                {
                     ray.RampEndDepth = kneeDepth;
+                    ray.RampNextDepth = _levelDepth[hi - 1];
+                }
             }
     }
 
@@ -1472,8 +1475,10 @@ public sealed class GridRayCaster
     // ------------------------------------------------------------------------------------------------------
 
     /// <summary>SimplifiedRayCaster.FactorizeRankedRayCastResut, with the fans cast on the region's edges.</summary>
+    /// <param name="contourPoints">Each result's contour point, the free edge its analysis point sits in from - see
+    /// SimplifiedRayCaster.FactorizeTipSide.</param>
     public List<FactorizedRankedRayCastResult> Factorize(List<RankedRayCastResult> originalResults, LayerRegion region,
-        int rayCount, double maxRayLengthMm, double contourOffset)
+        int rayCount, double maxRayLengthMm, double contourOffset, IReadOnlyList<Point64>? contourPoints = null)
     {
         var edgeGrid = EdgeGridOf(region);
         double maxUnits = maxRayLengthMm / _mmPerUnit;
@@ -1493,28 +1498,26 @@ public sealed class GridRayCaster
         }
 
         var results = new List<FactorizedRankedRayCastResult>(originalResults.Count);
-        foreach (var original in originalResults)
+        for (int k = 0; k < originalResults.Count; k++)
         {
+            var original = originalResults[k];
             var origin = original.rayCastOrigin;
             var center = Fan(origin.X, origin.Y);
             double nearestEdge = center.Orientation2ClosesContourIntersection.Min(q => q.Item2);
             var factorized = new List<FactorizedMidRayRep>(original.Rays.Count);
             foreach (var ray in original.Rays)
             {
-                double lever = Math.Max(ray.LeverLength, contourOffset);
-                // Where the polygon caster puts its points: the rounded unit vector scaled by the distance, rounded again.
-                var (_, _, ux, uy) = RayDirection(ray.Orientation);
-                SingleLayerRayCastResult FanAlongRay(double distance) =>
-                    Fan(origin.X + Math.Round(ux * distance, MidpointRounding.AwayFromZero), origin.Y + Math.Round(uy * distance, MidpointRounding.AwayFromZero));
-                // see SimplifiedRayCaster.FactorizeRankedRayCastResut for both fans
-                var midRegion = FanAlongRay(lever + 0.5 * Math.Max(ray.ClosestContourIntersection - lever, 0.0));
                 int opposite = ((int)Math.Round(ray.Orientation / angleStep) + rayCount / 2) % rayCount;
                 double edgeBehind = Math.Min(center.Orientation2ClosesContourIntersection[opposite].Item2, 2 * nearestEdge);
-                var downFace = FanAlongRay(0.5 * (ray.SurfaceLeverLength - edgeBehind));
-                factorized.Add(new FactorizedMidRayRep(ray,
-                    SimplifiedRayCaster.FactorizeTipSide(ray.Orientation, midRegion),
-                    SimplifiedRayCaster.factorizeShrinkage(ray.Orientation, center),
-                    SimplifiedRayCaster.FactorizeTipSide(ray.Orientation, downFace)));
+                var (normal, offset) = SimplifiedRayCaster.InwardNormal(origin, contourPoints?[k], ray.Orientation, _mmPerUnit);
+                var (overhang, overhangSide, mid, midSide) = SimplifiedRayCaster.RegionMiddles(ray, normal, offset, edgeBehind);
+                // the middles where they are, not rounded to whole units as the polygon caster places them
+                double rx = Math.Cos(ray.Orientation) / _mmPerUnit, ry = Math.Sin(ray.Orientation) / _mmPerUnit;
+                SingleLayerRayCastResult FanAlongRay(double distance) => Fan(origin.X + rx * distance, origin.Y + ry * distance);
+                double down = SimplifiedRayCaster.FactorizeTipSide(FanAlongRay(overhang).Orientation2ClosesContourIntersection, normal, overhangSide);
+                double atMid = double.IsNaN(mid) ? 1.0
+                    : SimplifiedRayCaster.FactorizeTipSide(FanAlongRay(mid).Orientation2ClosesContourIntersection, normal, midSide);
+                factorized.Add(new FactorizedMidRayRep(ray, atMid, SimplifiedRayCaster.factorizeShrinkage(ray.Orientation, center), down));
             }
             results.Add(new FactorizedRankedRayCastResult(factorized, origin, original.StableDepth));
         }

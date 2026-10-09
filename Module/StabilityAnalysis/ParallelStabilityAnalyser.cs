@@ -350,6 +350,7 @@ public class ParallelStabilityAnalyser
         else
             _rayCaster.ExtendTiltedWallLevers(raysInAllDirections, contourPaths, rawSlices, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
 
+
         // The cantilever's depth profile between tip and anchor, where the underside is curved rather than flat.
         var taperFractions = settings.TaperProfile == TaperProfileResolution.TwoSamples ? TaperSampleFractions : null;
         if (grid != null)
@@ -385,9 +386,10 @@ public class ParallelStabilityAnalyser
             selectedRaysAtTip.Add(new RankedRayCastResult(raysForCantilevers.ToList(), ray.rayCastOrigin, maxDepth));
         }
 
+        var edgePoints = points.Select(p => contourPoints[p.contourPointIndex].contourPoint).ToList();
         var factorizedRayResults = grid != null
-            ? grid.Factorize(selectedRaysAtTip, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0)
-            : _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0);
+            ? grid.Factorize(selectedRaysAtTip, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0, edgePoints)
+            : _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0, edgePoints);
 
         for (int k = 0; k < points.Count; k++)
         {
@@ -570,7 +572,10 @@ public class ParallelStabilityAnalyser
                 double kneeDepth = depthLayers[lvl].Item1;
                 double levelHere = depthLayers[lvl - 1].Item1 - kneeDepth;
                 if (kneeDepth < r.MaxDepth - KneeMinLevelsBelowOwnDepth * levelHere)
+                {
                     r.RampEndDepth = kneeDepth;
+                    r.RampNextDepth = depthLayers[lvl - 1].Item1;
+                }
             }
     }
 

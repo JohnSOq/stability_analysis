@@ -210,16 +210,21 @@ public class RayCantileverAnalyser
         // being analysed.
         var midLength = ray.ClosestContourIntersection - lDown;
         // The depth the cantilever attaches over, which is its own base section - not the stable depth read
-        // at the tip. The FE reference this rotation is fitted to measures the chord across exactly that
-        // height, on a body taken as unbounded below, so the body's own thickness never enters. Using the
+        // at the tip. The 2D reference the anchor's motion is fitted to has the cantilever's root exactly that
+        // deep, on a body taken as unbounded below, so the body's own thickness never enters. Using the
         // tip's stable depth made the rotation depend on how much part happened to lie under the point being
         // analysed: on a uniform bar, two points at different heights got 3.00 and 6.12 for a region that is
         // identical in both cases.
         var midThickness = hBase;
-        double anchorRotation = -GetAnchorRotation(settings.ProcessParameters, midLength, midThickness)*ray.FactorizationAtMid*settings.MidDeformationScale; //negative rotation = tip goes up
+        double anchorRotation = -GetAnchorRotation(settings.ProcessParameters, midLength, midThickness)*MidFactor(ray)*settings.MidDeformationScale; //negative rotation = tip goes up
         double localTipForce = -6* I_eff * anchorRotation / (lever * lever) ;
         double localTipMomentFromAnchor = -2 * I_eff * anchorRotation / lever;
         localTipMoment += localTipMomentFromAnchor;
+        // The anchor lifts as well as turns - see GetAnchorLift - and lifting the whole lever rigidly moves the tip
+        // by (w, 0), held by K (w, 0).
+        double anchorLift = GetAnchorLift(settings.ProcessParameters, midLength, midThickness) * MidFactor(ray) * settings.MidDeformationScale;
+        localTipForce += a * anchorLift;
+        localTipMoment += b * anchorLift;
 
         //rotate local load to global system
         globalLoad[0] += localTipForce;
@@ -235,9 +240,9 @@ public class RayCantileverAnalyser
     /// The tip stiffness comes from the flexibility of that profile: with s running from the tip and E = 1,
     /// deflection per tip force is the integral of s^2/I, rotation per tip moment that of 1/I, and the cross
     /// term that of s/I, all over the lever. Inverting that 2x2 is exact for any profile; for a prismatic beam
-    /// it is 12I/L^3, 6I/L^2, 4I/L. The anchor's rotation enters through the same stiffness: turning the whole
+    /// it is 12I/L^3, 6I/L^2, 4I/L. The anchor's motion enters through the same stiffness: turning the whole
     /// lever rigidly moves the tip by (-theta L, theta) with no internal force, so holding the tip against it
-    /// takes K (-theta L, theta). The shrinkage moment comes from the same profile - see ShrinkageTipMoment.
+    /// takes K (-theta L, theta), and lifting it by w takes K (w, 0). The shrinkage moment comes from the same profile - see ShrinkageTipMoment.
     /// Torsion keeps the single-depth form, on the depth that gives the same tip deflection per tip force.
     /// </summary>
     private void AddProfiledCantilever(FactorizedMidRayRep ray, StabilityAnalysisSettings settings, double lDown,
@@ -262,8 +267,23 @@ public class RayCantileverAnalyser
             if (edgeBehind + distance > last.s && distance < measuredAnchor && depth > last.depth && depth < rampDepth)
                 profile.Add((edgeBehind + distance, depth));
         }
-        profile.Add((edgeBehind + measuredAnchor, rampDepth));
-        if (ray.TiltedWallDepth > rampDepth && ray.TiltedWallLeverLength > measuredAnchor)
+        // Where the ramp ends in a cliff, its last level was crossed before the anchor, and the depth at the anchor
+        // lies between that level and the next one, which the ray only reached at the cliff itself - see
+        // MidRayRep.RampNextDepth. The probe sees nothing in between, so taking the level made every such anchor up
+        // to one level too shallow - 1.32 instead of 1.54mm on a 20 degree finger - and the anchor's rotation and
+        // lift grow as that depth shrinks. The ramp's own slope, carried on to the anchor, finds the depth, held
+        // inside that bracket.
+        double anchorDepth = rampDepth;
+        double nextDepth = Math.Min(ray.RampNextDepth, ray.MaxDepth);
+        if (rampDepth == ray.RampEndDepth && nextDepth > rampDepth && profile.Count >= 2)
+        {
+            var (s0, d0) = profile[^2];
+            var (s1, d1) = profile[^1];
+            if (s1 > s0 && d1 > d0)
+                anchorDepth = Math.Clamp(d1 + (d1 - d0) / (s1 - s0) * (edgeBehind + measuredAnchor - s1), rampDepth, nextDepth);
+        }
+        profile.Add((edgeBehind + measuredAnchor, anchorDepth));
+        if (ray.TiltedWallDepth > anchorDepth && ray.TiltedWallLeverLength > measuredAnchor)
             profile.Add((edgeBehind + ray.TiltedWallLeverLength, ray.TiltedWallDepth));
 
         // The same profile as section depths over the lever: cut at the lever, or held at the ramp depth
@@ -291,9 +311,12 @@ public class RayCantileverAnalyser
         double m_eff = ShrinkageTipMoment(nodes, process, I_eff, lever) * DownMiddleFactor(ray, settings);
 
         double midLength = ray.ClosestContourIntersection - lDown;
-        double anchorRotation = -GetAnchorRotation(process, midLength, hBase) * ray.FactorizationAtMid * settings.MidDeformationScale;
+        double anchorRotation = -GetAnchorRotation(process, midLength, hBase) * MidFactor(ray) * settings.MidDeformationScale;
         double localTipForce = -6 * I_eff * anchorRotation / (lever * lever);
         double localTipMoment = -m_eff - 2 * I_eff * anchorRotation / lever;
+        double anchorLift = GetAnchorLift(process, midLength, hBase) * MidFactor(ray) * settings.MidDeformationScale;
+        localTipForce += a * anchorLift;
+        localTipMoment += b * anchorLift;
 
         double c = Math.Cos(ray.Orientation);
         double s = Math.Sin(ray.Orientation);
@@ -310,6 +333,10 @@ public class RayCantileverAnalyser
 
     // The share of its shrinkage moment a cantilever keeps where the top layer around its middle reaches further
     // to the tip's side than to the anchor's - see FactorizedMidRayRep.FactorizationDownMiddle.
+    // The shares a cantilever keeps of what the mid region and its own overhang drive - see
+    // FactorizedMidRayRep.FactorizationAtMid and FactorizationDownMiddle.
+    private static double MidFactor(FactorizedMidRayRep ray) => ray.FactorizationAtMid;
+
     private static double DownMiddleFactor(FactorizedMidRayRep ray, StabilityAnalysisSettings settings) =>
         settings.FactorizeShrinkageAtCantileverMiddle ? ray.FactorizationDownMiddle : 1.0;
 
@@ -456,45 +483,40 @@ public class RayCantileverAnalyser
     }
 
 
-    // Fitted to a 2D plane-strain FE reference: a block that continues far below the surface, free vertical
-    // face, fully fixed far underneath, carrying a shrinking sheet of SolidMeltPoolDepths on top. The
-    // rotation is the chord the attached cantilever actually sees - the horizontal displacement at the top
-    // of the free face minus that at depth midHeight, over midHeight. That chord is the only measure that
-    // converges: the fixed/free corner is a stress singularity, so a local slope up the face keeps climbing
-    // under mesh refinement while the chord is stable from the coarsest mesh.
+    // How the mid region moves the cantilever's root as the sheet on it shrinks: it turns by GetAnchorRotation and
+    // lifts by GetAnchorLift, and beyond about a millimetre from the root the cantilever follows as a rigid body.
+    // Measured in the 2D sections of SectionReferenceSet - sheet only on the mid region - the share of the edge's
+    // deflection this causes is w + theta L to within 0.2% on every finger root, whatever the overhang angle.
     //
-    // It replaces a linear midlengths/midHeight law, which was wrong in both directions - roughly ten times
-    // too small for sub-millimetre spans and two to three times too large past ~15mm. Two things the FE says
-    // and the old form could not express:
+    // Fitted to a 2D plane-stress block that stands in for any mid region: span wide with its far face free, 10mm
+    // deep and fixed underneath, the sheet SolidMeltPoolDepths deep shrinking over its whole top. On its near face an
+    // elastic arm as deep as the cantilever's root (midHeight) and four times as long, carrying no sheet: w and theta
+    // are its rigid motion. The arm is the cantilever's own root holding the face; a face held perfectly flat instead
+    // turns 6-18% too little and lifts up to 63% too little against the fingers, a free face turns far too much. The
+    // block with the arm gives the fingers' rotation to within 0-12% and their lift to within 6%.
     //
-    //  - the rotation SATURATES with span. It is an edge effect generated in a boundary layer next to the
-    //    free face, not something the whole span contributes to, so beyond a few boundary-layer widths extra
-    //    length adds nothing. The width goes as sqrt(SolidMeltPoolDepths*midHeight) - the square root of the
-    //    height, not the height.
-    //  - it falls as midHeight^-0.76, not 1/midHeight, and flattens out entirely once midHeight drops to
-    //    about the sheet thickness, where the chord reaches the surface shear strain and can go no higher.
+    //  - the rotation goes as 1/midHeight and saturates with span on the scale of midHeight: once the span is a few
+    //    times the root depth, more mid region adds nothing.
+    //  - the lift grows with the logarithm of span/midHeight and is nothing once the span is shorter than the root
+    //    is deep. On a short lever it is most of the anchor's share: a third to two thirds of it a quarter of a
+    //    millimetre into a finger.
     //
-    // Valid to ~12% for midHeight 0.6..2.3mm and midlengths above 0.6mm, which is the whole range reachable
-    // while StabilityAnalysisSettings.AnchorProbeDepthMm is 2.0 (midHeight = PowderMeltPoolDepth + a stable
-    // depth that the probe caps at 2). Raising that probe depth walks out of the fitted range - at midHeight
-    // 6.3 the error reaches 27% - so the two settings have to move together.
-    private const double AnchorRotationScale = 6.203;
-    private const double AnchorRotationHeightExponent = -0.760;
-    private const double AnchorRotationSpanFactor = 2.700;
+    // Fitted over midHeight 0.4..4mm and spans 0.3..40mm, the rotation to within 15% wherever it is not near zero,
+    // the lift to within 0.3um up to 20mm of span. Both are linear in the sheet's depth and strain.
+    private const double AnchorRotationScale = 4.4933;
+    private const double AnchorRotationSpanFactor = 1.6533;
+    private const double AnchorRotationSpanExponent = 1.3732;
+    private const double AnchorLiftScale = 1.1332;
 
     private double GetAnchorRotation(ProcessParameters process, double midlengths, double midHeight)
     {
-        double ts = process.SolidMeltPoolDepths;
         double span = Math.Max(midlengths, 0.0);
-        double boundaryLayer = AnchorRotationSpanFactor * Math.Sqrt(ts * midHeight);
-        double saturation = 1.0 - Math.Exp(-span / boundaryLayer);
-
-        return AnchorRotationScale * process.totalShrinkage * ts
-               * Math.Pow(midHeight, AnchorRotationHeightExponent) * saturation;
+        double saturation = 1.0 - Math.Exp(-Math.Pow(span / (AnchorRotationSpanFactor * midHeight), AnchorRotationSpanExponent));
+        return AnchorRotationScale * process.totalShrinkage * process.SolidMeltPoolDepths / midHeight * saturation;
     }
 
-
-
+    private static double GetAnchorLift(ProcessParameters process, double midlengths, double midHeight) =>
+        AnchorLiftScale * process.totalShrinkage * process.SolidMeltPoolDepths * Math.Log(Math.Max(midlengths / midHeight, 1.0));
 
     #endregion
 

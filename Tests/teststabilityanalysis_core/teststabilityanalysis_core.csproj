@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Module\StabilityAnalysis\StabilityAnalysis.csproj" />
+    <ProjectReference Include="..\..\StandaloneTools\SectionReferenceTool\SectionReferenceTool\SectionReferenceTool.csproj" />
   </ItemGroup>
 
   <ItemGroup>

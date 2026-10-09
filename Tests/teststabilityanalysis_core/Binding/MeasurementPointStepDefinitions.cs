@@ -60,7 +60,7 @@ namespace TestStabilityAnalysis
             }
         }
 
-        private static double Parse(string text) =>
+        internal static double Parse(string text) =>
             double.Parse(text.Trim(), System.Globalization.CultureInfo.InvariantCulture);
 
         private List<MeasurementPoint> PointsOfThisFeature()
@@ -146,7 +146,7 @@ namespace TestStabilityAnalysis
         }
 
         /// <summary>Accepts either a fraction (0.05) or a percentage (5%).</summary>
-        private static double ParseTolerance(string text)
+        internal static double ParseTolerance(string text)
         {
             text = text.Trim();
             return text.EndsWith("%")

@@ -39,6 +39,13 @@ public class MidRayRep
     public double RampEndDepth;
 
     /// <summary>
+    /// Where RampEndDepth is a knee, the probe level just deeper than it: the ray only reached that level at its
+    /// anchor, the cliff into the body, so the taper's depth at the anchor lies between the two. Infinite where
+    /// there is no knee.
+    /// </summary>
+    public double RampNextDepth = double.PositiveInfinity;
+
+    /// <summary>
     /// Free length of the outer cantilever: the distance to this ray's anchor, but never longer than
     /// StabilityAnalysisSettings.CantileverLeverLengthMm. Capped here rather than in the cantilever model so
     /// that everything downstream agrees on where the cantilever ends - the mid region begins there, and the
@@ -107,18 +114,17 @@ public class MidRayRep
 public class FactorizedMidRayRep : MidRayRep
 {
     /// <summary>
-    /// How much of the anchor rotation the cantilever keeps, from the top layer around the middle of the mid region
-    /// beyond its end - see SimplifiedRayCaster.FactorizeTipSide. 1 unless more material lies on the tip's side of
-    /// that point than on the anchor's.
+    /// How much of the anchor's motion the cantilever keeps, from the mid region of the top layer around its middle -
+    /// see SimplifiedRayCaster.FactorizeTipSide. 1 unless more of it lies on the tip's side of that point than on the
+    /// anchor's, and 1 where the ray has no mid region.
     /// </summary>
     public double FactorizationAtMid;
     public double FactorizationDownCenter;
 
     /// <summary>
-    /// How much of the shrinkage moment the cantilever keeps, from the top layer around the middle of its
-    /// overhanging section - see SimplifiedRayCaster.FactorizeTipSide. 1 unless more material lies on the tip's
-    /// side of that point than on the anchor's, as around the cantilevers of a dome, where the arc wraps round
-    /// the tip side.
+    /// How much of the shrinkage moment the cantilever keeps, from the overhang of the top layer around its middle -
+    /// see SimplifiedRayCaster.FactorizeTipSide. 1 unless more of it lies on the tip's side of that point than on the
+    /// anchor's, as around the cantilevers of a dome, where the ring wraps round the tip side.
     /// </summary>
     public double FactorizationDownMiddle = 1.0;
 
@@ -126,6 +132,7 @@ public class FactorizedMidRayRep : MidRayRep
         double factorizationDownMiddle = 1.0) : base(baseRayRep.Orientation, baseRayRep.ClosestContourIntersection, baseRayRep.MaxDepth, baseRayRep.ClosestMaxDepthIntersection, baseRayRep.MaxDepthReachesContour)
     {
         RampEndDepth = baseRayRep.RampEndDepth;
+        RampNextDepth = baseRayRep.RampNextDepth;
         LeverLength = baseRayRep.LeverLength;
         TiltedWallLeverLength = baseRayRep.TiltedWallLeverLength;
         TiltedWallDepth = baseRayRep.TiltedWallDepth;
