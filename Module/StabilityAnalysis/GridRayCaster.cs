@@ -889,7 +889,7 @@ public sealed class GridRayCaster
     /// the ray for what follows, where it enters every other level.
     /// </summary>
     public List<PointRays> CastRays(List<Point64> analysisPoints, LayerRegion region,
-        double maxRayLengthMm, int rayCount, double connectivityLayerDistanceMm)
+        double maxRayLengthMm, int rayCount)
     {
         var edgeGrid = EdgeGridOf(region);
         double maxUnits = maxRayLengthMm / _mmPerUnit;
@@ -931,7 +931,6 @@ public sealed class GridRayCaster
             results.Add(new PointRays(rays, origin, stableDepth));
         }
 
-        ResolveAnchoringByDescent(results, maxRayLengthMm, connectivityLayerDistanceMm);
         return results;
     }
 
@@ -1115,13 +1114,13 @@ public sealed class GridRayCaster
     }
 
     // PolygonRayCaster.SliceVisitOrder over the slice depths: shallowest first, spaced, deepest always.
-    private int[] SliceVisitOrder(double minSpacingMm, ICollection<int>? alwaysVisit = null)
+    private int[] SliceVisitOrder(double minSpacingMm)
     {
         var order = new List<int>();
         double lastDepth = double.NegativeInfinity;
         for (int s = _sliceDepth.Length - 1; s >= 0; s--)
         {
-            if (s == 0 || minSpacingMm <= 0 || _sliceDepth[s] - lastDepth >= minSpacingMm - 1e-9 || (alwaysVisit != null && alwaysVisit.Contains(s)))
+            if (s == 0 || minSpacingMm <= 0 || _sliceDepth[s] - lastDepth >= minSpacingMm - 1e-9)
             {
                 lastDepth = _sliceDepth[s];
                 order.Add(s);
@@ -1201,88 +1200,27 @@ public sealed class GridRayCaster
     // How far either side of the cells' first stretch the slice's own first boundary is looked for.
     private const int FirstEntryWindowCells = 20;
 
-    /// <summary>PolygonRayCaster.ResolveAnchoringByDescent on the depth map.</summary>
-    private void ResolveAnchoringByDescent(List<PointRays> results, double maxRayLengthMm, double connectivityLayerDistanceMm)
-    {
-        if (_sliceDepth.Length == 0)
-            return;
-        bool exact = _layerGrid != null;
-        double tol = exact ? PolygonRayCaster.SliceContactToleranceMm : ContactTolerance;
-
-        // The polygon version walks every candidate of the batch at once, always visiting all their target
-        // slices; the same set here keeps the visited slices, and so the contact chain, the same.
-        var targets = new HashSet<int>();
-        foreach (var result in results)
-        {
-            double pointMax = result.Rays.Count == 0 ? 0 : result.Rays.Max(r => r.MaxDepth);
-            foreach (var ray in result.Rays)
-                if (ray.MaxDepthReachesExit && ray.MaxDepth > 0 && ray.MaxDepth < pointMax)
-                    targets.Add(SliceIndexNearestDepth(pointMax));
-        }
-
-        var visitOrder = SliceVisitOrder(connectivityLayerDistanceMm, targets);
-        foreach (var result in results)
-        {
-            double pointMax = result.Rays.Count == 0 ? 0 : result.Rays.Max(r => r.MaxDepth);
-            var origin = result.AnalysisPoint;
-            foreach (var ray in result.Rays)
-            {
-                if (!ray.MaxDepthReachesExit || ray.MaxDepth <= 0 || ray.MaxDepth >= pointMax)
-                    continue;
-
-                int target = SliceIndexNearestDepth(pointMax);
-                var (dx, dy, _, _) = RayDirection(ray.Orientation);
-                var column = exact ? null : Column(origin, ray.Orientation, maxRayLengthMm);
-                bool Reach(int s, double limit, out double reached) => exact
-                    ? ExactReach(_layerGrid!(_sliceLayer[s]), origin, dx, dy, limit, maxRayLengthMm, out reached)
-                    : column!.Span(_sliceLayer[s], limit, false, out _, out reached);
-
-                // seed: the stretch at the ray's own depth that starts where the ray entered it
-                int seedSlice = SliceIndexNearestDepth(ray.MaxDepth);
-                if (!Reach(seedSlice, ray.AnchorDistance + tol, out double reach) || reach <= 0)
-                    continue;
-
-                foreach (int s in visitOrder)
-                {
-                    if (!(_sliceDepth[s] > ray.MaxDepth && s >= target))
-                        continue;
-                    if (!Reach(s, reach + tol, out double extended))
-                        break; // floating shelf
-                    reach = extended;
-                    if (s == target)
-                    {
-                        ray.AnchoredByDescent = true;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
     /// <summary>PolygonRayCaster.WalkDownTiltedWalls on the depth map.</summary>
     public void WalkDownTiltedWalls(List<PointRays> results, List<Path64> contourPaths, double maxRayLengthMm,
         double connectivityLayerDistanceMm)
     {
-        if (_sliceDepth.Length == 0)
+        if (_sliceDepth.Length == 0 || _levelDepth.Length == 0)
             return;
         bool exact = _layerGrid != null;
         double tol = exact ? PolygonRayCaster.SliceContactToleranceMm : ContactTolerance;
-        double deepest = _sliceDepth[0];
+        double deepestLevel = _levelDepth[0];
         var visitOrder = SliceVisitOrder(connectivityLayerDistanceMm);
 
         for (int i = 0; i < results.Count; i++)
         {
-            double stableDepth = results[i].StableDepth;
-            if (stableDepth >= deepest - tol || contourPaths[i] == null)
+            if (contourPaths[i] == null)
                 continue;
             var origin = results[i].AnalysisPoint;
             foreach (var ray in results[i].Rays)
             {
-                if (ray.MaxDepth != stableDepth || !ray.MaxDepthReachesExit || ray.MaxDepth <= 0)
+                if (!ray.MaxDepthReachesExit || ray.MaxDepth <= 0 || ray.MaxDepth >= deepestLevel - PolygonRayCaster.SliceContactToleranceMm)
                     continue;
                 double cap = Math.Min(ContourReachAlong(contourPaths[i], origin, ray.Orientation), maxRayLengthMm);
-                if (cap <= Math.Max(ray.AnchorDistance, ray.CappedAnchorDistance) + PolygonRayCaster.MinWalkExtensionMm)
-                    continue;
 
                 var (dx, dy, _, _) = RayDirection(ray.Orientation);
                 var column = Column(origin, ray.Orientation, maxRayLengthMm);
@@ -1293,12 +1231,12 @@ public sealed class GridRayCaster
                     : column.Span(_sliceLayer[seedSlice], ray.AnchorDistance + tol, false, out _, out reach);
                 if (!seeded)
                     continue;
-                double entry = ray.AnchorDistance, depthReached = ray.MaxDepth;
+                var trace = new PolygonRayCaster.WalkTrace(ray.AnchorDistance, ray.MaxDepth);
 
                 foreach (int s in visitOrder)
                 {
                     double depth = _sliceDepth[s];
-                    if (!(depth > depthReached + 1e-9))
+                    if (!(depth > trace.Depth + 1e-9))
                         continue;
 
                     double nextEntry, nextReach;
@@ -1316,24 +1254,11 @@ public sealed class GridRayCaster
                     else if (!column.Span(_sliceLayer[s], reach + tol, true, out nextEntry, out nextReach))
                         break; // the wall ends here
 
-                    if (nextEntry > cap)
-                    {
-                        double t = (cap - entry) / Math.Max(nextEntry - entry, 1e-12);
-                        depthReached += Math.Clamp(t, 0.0, 1.0) * (depth - depthReached);
-                        entry = cap;
-                        break;
-                    }
-
-                    entry = Math.Max(entry, nextEntry);
+                    trace.Step(nextEntry, depth);
                     reach = nextReach;
-                    depthReached = depth;
                 }
 
-                if (depthReached > ray.MaxDepth + tol && entry > ray.CappedAnchorDistance + tol)
-                {
-                    ray.WalkLength = entry;
-                    ray.WalkDepth = depthReached;
-                }
+                trace.Finish(ray, cap, _levelDepth, connectivityLayerDistanceMm);
             }
         }
     }
@@ -1419,7 +1344,7 @@ public sealed class GridRayCaster
             double stableDepth = result.StableDepth;
             foreach (var ray in result.Rays)
             {
-                if (!(ray.MaxDepth == stableDepth || ray.AnchoredByDescent) || ray.LevelEntry == null)
+                if (ray.LevelEntry == null)
                     continue;
                 double rampDepth = Math.Min(ray.RampEndDepth, stableDepth);
                 if (rampDepth <= 0 || ray.AnchorDistance <= 0 || ray.ExitDistance <= 0)

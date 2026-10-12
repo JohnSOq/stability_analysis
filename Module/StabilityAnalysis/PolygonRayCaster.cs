@@ -110,7 +110,7 @@ public class PolygonRayCaster
     /// ZCallback propagates that id onto any newly created intersection point.
     /// </summary>
     public List<PointRays> CastRays(List<Point64> analysisPoints, List<(double, Paths64)> depthLadder, LayerRegion layerRegion,
-         double maxRayLengths, int rayCount, List<(double depth, Paths64 slice)> rawSlices = null, double connectivityLayerDistanceMm = 0)
+         double maxRayLengths, int rayCount)
     {
         int pointCount = analysisPoints.Count;
         var results = new List<PointRays>(pointCount);
@@ -235,7 +235,6 @@ public class PolygonRayCaster
         }
 
         // --- Step 3: assemble one PointRays per analysis point ---
-        var pointMaxDepth = new double[pointCount];
         for (int p = 0; p < pointCount; p++)
         {
             var rays = new List<Ray>();
@@ -246,165 +245,10 @@ public class PolygonRayCaster
                     rays.Add(rep);
             }
 
-            if (rays.Count == 0)
-            {
-                pointMaxDepth[p] = 1;
-                results.Add(new PointRays(rays, analysisPoints[p], 1));
-            }
-            else
-            {
-                double maxDepth = rays.Max(c => c.MaxDepth);
-                pointMaxDepth[p] = maxDepth;
-                results.Add(new PointRays(rays, analysisPoints[p], maxDepth));
-            }
+            results.Add(new PointRays(rays, analysisPoints[p], rays.Count == 0 ? 1 : rays.Max(c => c.MaxDepth)));
         }
-
-        // --- Step 4: for rays that stopped short of their point's deepest anchor, decide whether they are
-        // nonetheless anchored, by walking down the slice stack. ---
-        ResolveAnchoringByDescent(midRayReps, rayOrigin, pointMaxDepth, rawSlices, rayCount, maxRayLengths, angleStep, connectivityLayerDistanceMm);
 
         return results;
-    }
-
-    /// <summary>
-    /// A ray that only reached a shallow depth can still be properly anchored: on a tilted wall the material
-    /// continues downwards and outwards, just not within the current contour. The depth ladder cannot show
-    /// this because every entry is intersected with the current layer, so this works on the un-intersected
-    /// slices instead.
-    ///
-    /// Starting from the stretch of the ray that lies inside the slice at the depth the ray reached, step one
-    /// layer deeper at a time and extend that stretch only through segments that actually overlap it. If the
-    /// stretch ever extends as far as where the ray enters the slice at the point's deepest anchor, there is
-    /// a continuous run of material from the ray out to that anchor and the ray counts as anchored. If the
-    /// overlap breaks first, the material ends - a floating shelf - and it does not.
-    ///
-    /// Only rays that reached the contour at a depth below their point's maximum are candidates, which on
-    /// real geometry is a small percentage, so the walk is cheap despite being iterative.
-    /// </summary>
-    private void ResolveAnchoringByDescent(Ray[] midRayReps, Point64[] rayOrigin, double[] pointMaxDepth,
-        List<(double depth, Paths64 slice)> rawSlices, int rayCount, double maxRayLengths, double angleStep,
-        double connectivityLayerDistanceMm)
-    {
-        if (rawSlices == null || rawSlices.Count == 0)
-            return;
-
-        var candidates = new List<int>();
-        for (int ix = 0; ix < midRayReps.Length; ix++)
-        {
-            var rep = midRayReps[ix];
-            if (rep == null || !rep.MaxDepthReachesExit)
-                continue;
-            if (rep.MaxDepth <= 0 || rep.MaxDepth >= pointMaxDepth[ix / rayCount])
-                continue; // no depth reached, or already at the point's deepest anchor
-            candidates.Add(ix);
-        }
-        if (candidates.Count == 0)
-            return;
-
-        // Full-length rays: the anchoring material is outside the current contour, so the rays truncated at
-        // the contour exit in step 1 would never reach it.
-        Point64 FullRayEnd(int ix)
-        {
-            var direction = RotateNormal(new Point64(MM2ClipperScale, 0), (ix % rayCount) * angleStep);
-            var vector = new Point64(direction, maxRayLengths);
-            return new Point64(rayOrigin[ix].X + vector.X, rayOrigin[ix].Y + vector.Y);
-        }
-
-        // The slice each candidate has to get down to: the one at its own point's deepest anchor. Reaching it
-        // is decided by the walk below and nothing else. An earlier version instead measured, on that slice
-        // alone, how far along the ray the deep material starts, and called the ray anchored as soon as its
-        // reach passed that distance. That is not a connectivity test: wherever the analysis point happened to
-        // sit above deep material - an overhang over a base, the very case this is meant to reject - the
-        // distance came out as zero and every candidate was anchored before the walk had taken a single step.
-        var targetSliceIndex = new int[midRayReps.Length];
-        var targetSlices = new HashSet<int>();
-        foreach (var group in candidates.ToLookup(ix => pointMaxDepth[ix / rayCount]))
-        {
-            int si = SliceIndexNearestDepth(rawSlices, group.Key);
-            targetSlices.Add(si);
-            foreach (var ix in group)
-                targetSliceIndex[ix] = si;
-        }
-
-        // Reach along each ray, seeded from the slice at the depth the ray itself reached.
-        var reach = new double[midRayReps.Length];
-        var walking = new HashSet<int>();
-        foreach (var group in candidates.ToLookup(ix => midRayReps[ix].MaxDepth))
-        {
-            var startSlice = SliceNearestDepth(rawSlices, group.Key);
-            var rays = group.Select(ix => ((long)ix + 1, rayOrigin[ix], FullRayEnd(ix))).ToList();
-
-            StreamChunkedIntersections(startSlice, rays, ChunkSizeLongRays, (tag, path) =>
-            {
-                int ix = (int)(tag - 1);
-                double entry = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[0])) * Clipper2MMSCale;
-                double exit = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[1])) * Clipper2MMSCale;
-                // the stretch the ray is actually on: the first segment at or beyond where it entered
-                if (entry <= midRayReps[ix].AnchorDistance + SliceContactToleranceMm && exit > reach[ix])
-                    reach[ix] = exit;
-            });
-
-            // A candidate reached a depth above its point's deepest anchor, so it can never be anchored here
-            // at its own seed depth - it has to earn it by descending.
-            foreach (var ix in group)
-            {
-                if (reach[ix] > 0)
-                    walking.Add(ix);
-            }
-        }
-
-        // Step downwards, extending reach only through overlapping material. The step need not be every
-        // layer: connectivityLayerDistanceMm sets how far apart the probed slices are. Coarser is cheaper but
-        // can break the contact chain on a steeply tilted thin wall, where consecutive probed slices have
-        // shifted sideways further than the wall is thick. The deepest slice is always probed so the target
-        // depth is reachable.
-        foreach (int s in SliceVisitOrder(rawSlices, connectivityLayerDistanceMm, targetSlices))
-        {
-            if (walking.Count == 0)
-                break;
-            var (depth, slice) = rawSlices[s];
-            // Slices are ordered deepest first, so a ray is still on its way down while s is at or above its
-            // target index. Comparing indices rather than depths means the target slice is hit exactly, even
-            // when the probed depths do not land on it.
-            var stillWalking = walking.Where(ix => depth > midRayReps[ix].MaxDepth && s >= targetSliceIndex[ix]).ToList();
-            if (stillWalking.Count == 0)
-                continue;
-
-            var extended = new double[midRayReps.Length];
-            var touched = new bool[midRayReps.Length];
-            var rays = stillWalking.Select(ix => ((long)ix + 1, rayOrigin[ix], FullRayEnd(ix))).ToList();
-
-            StreamChunkedIntersections(slice, rays, ChunkSizeLongRays, (tag, path) =>
-            {
-                int ix = (int)(tag - 1);
-                double entry = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[0])) * Clipper2MMSCale;
-                double exit = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[1])) * Clipper2MMSCale;
-                if (entry > reach[ix] + SliceContactToleranceMm)
-                    return; // starts beyond what we can reach, so it is a separate piece of material
-
-                touched[ix] = true;
-                if (exit > extended[ix])
-                    extended[ix] = exit;
-            });
-
-            foreach (var ix in stillWalking)
-            {
-                // The chain continues as long as something at this depth overlaps it. It does not have to
-                // reach further out than before: a wall that leans inwards as it goes down is still one
-                // continuous piece of material, and demanding growth at every step would break it.
-                if (!touched[ix])
-                {
-                    walking.Remove(ix); // material ended before connecting - floating shelf
-                    continue;
-                }
-                reach[ix] = extended[ix];
-                if (s == targetSliceIndex[ix])
-                {
-                    midRayReps[ix].AnchoredByDescent = true;
-                    walking.Remove(ix);
-                }
-            }
-        }
     }
 
     /// <summary>
@@ -418,47 +262,46 @@ public class PolygonRayCaster
     /// hollow cone deflects the same from 2mm to 8mm of wall, while the model, pivoting at the wall, gave the
     /// 2mm one a fifth of the 8mm.
     ///
-    /// Candidates are rays whose reached depth region runs out to the top contour and that stopped above the
-    /// deepest slice. From the stretch of the ray inside the slice at its own depth, step one slice deeper at
-    /// a time through overlapping material - the connectivity rule of ResolveAnchoringByDescent - and note
-    /// where along the ray the material at each depth begins. That entry distance is the lever to a pivot at
-    /// that depth. The walk stops when the chain breaks, at the deepest slice, or once the entry passes the
-    /// ray's cap, where the depth is interpolated to the cap.
+    /// Candidates are all rays whose reached depth region runs out to the top contour and that stopped above
+    /// the deepest level of the depth ladder - as deep as the part goes within the probe window. From the
+    /// stretch of the ray inside the slice at its own depth, step one slice deeper at a time through
+    /// overlapping material - material starting beyond the stretch reached so far is a separate piece, a
+    /// floating shelf, and does not continue the chain - and note where along the ray the material at each
+    /// depth begins. That entry distance is the lever to a pivot at that depth. The walk stops when the chain
+    /// breaks or at the deepest slice. How deep it got is the ray's ReachedDepth, which picks the spider; where
+    /// along the ray it reached each depth is its WalkProfile.
     ///
-    /// The cap is what keeps this to walls, and it is the ray's own: how far the point's contour carries on in
-    /// the ray's direction, measured from the analysis point. A ring's outer contour runs on round to the far
-    /// side, so the ray crossing its wall may walk the whole way down; a finger's contour goes no further in
-    /// that direction than the finger's own inner face - right where the ray already reached its maximum
-    /// depth - so it is not walked at all. A ray whose cap does not pass its original point of maximum depth
-    /// is never a candidate: there is no contour out there for a longer lever to belong to.
+    /// The cap does not stop the walk: how far the point's contour carries on in the ray's direction,
+    /// measured from the analysis point. A ring's outer contour runs on round to the far side, so the ray
+    /// crossing its wall walks down inside its cap; a finger's contour goes no further in that direction than
+    /// the finger's own inner face, so a finger's walk runs on under powder past it. Only the top layer
+    /// shrinks, so the cantilever curls out to the cap and no further - the cap node, Ray.CapDistance.
     /// </summary>
     /// <param name="contourPaths">Per result, the contour path its analysis point was sampled from.</param>
+    /// <param name="levelDepths">The depth ladder's levels, deepest first, which ReachedDepth is read on.</param>
     public void WalkDownTiltedWalls(List<PointRays> results, List<Path64> contourPaths,
-        List<(double depth, Paths64 slice)> rawSlices, double maxRayLengths, double connectivityLayerDistanceMm)
+        List<(double depth, Paths64 slice)> rawSlices, IReadOnlyList<double> levelDepths, double maxRayLengths,
+        double connectivityLayerDistanceMm)
     {
-        if (rawSlices == null || rawSlices.Count == 0)
+        if (rawSlices == null || rawSlices.Count == 0 || levelDepths.Count == 0)
             return;
 
-        double deepest = rawSlices[0].depth; // slices are ordered deepest first
+        double deepestLevel = levelDepths[0]; // both are ordered deepest first
 
         var candidates = new List<(int result, Ray ray)>();
         var caps = new List<double>();
         for (int i = 0; i < results.Count; i++)
         {
-            double stableDepth = results[i].StableDepth;
-            if (stableDepth >= deepest - SliceContactToleranceMm || contourPaths[i] == null)
-                continue; // already anchored as deep as the part goes
+            if (contourPaths[i] == null)
+                continue;
             foreach (var ray in results[i].Rays)
             {
-                // Only rays that will carry a cantilever, and only those whose depth region runs out to the
-                // contour - a ray stopped short by the geometry of the top layer alone is not on a wall.
-                if (ray.MaxDepth != stableDepth || !ray.MaxDepthReachesExit || ray.MaxDepth <= 0)
+                // Only rays whose depth region runs out to the contour - a ray stopped short by the geometry
+                // of the top layer alone is not on a wall - and that are not already as deep as the part goes.
+                if (!ray.MaxDepthReachesExit || ray.MaxDepth <= 0 || ray.MaxDepth >= deepestLevel - SliceContactToleranceMm)
                     continue;
-                double cap = Math.Min(ContourReachAlong(contourPaths[i], results[i].AnalysisPoint, ray.Orientation), maxRayLengths);
-                if (cap <= Math.Max(ray.AnchorDistance, ray.CappedAnchorDistance) + MinWalkExtensionMm)
-                    continue; // the contour never carries on past where this ray already reached its depth
                 candidates.Add((i, ray));
-                caps.Add(cap);
+                caps.Add(Math.Min(ContourReachAlong(contourPaths[i], results[i].AnalysisPoint, ray.Orientation), maxRayLengths));
             }
         }
         if (candidates.Count == 0)
@@ -480,8 +323,7 @@ public class PolygonRayCaster
 
         // Seed: the stretch of the ray inside the slice at its own depth, starting where it entered it.
         var reach = new double[n];
-        var entry = new double[n];
-        var depthReached = new double[n];
+        var trace = new WalkTrace[n];
         var walking = new HashSet<int>();
         foreach (var group in Enumerable.Range(0, n).ToLookup(c => candidates[c].ray.MaxDepth))
         {
@@ -498,14 +340,15 @@ public class PolygonRayCaster
                 if (!seeded[c] || segmentExit > reach[c])
                 {
                     reach[c] = segmentExit;
-                    entry[c] = candidates[c].ray.AnchorDistance;
-                    depthReached[c] = candidates[c].ray.MaxDepth;
                     seeded[c] = true;
                 }
             });
             foreach (int c in group)
                 if (seeded[c])
+                {
+                    trace[c] = new WalkTrace(candidates[c].ray.AnchorDistance, candidates[c].ray.MaxDepth);
                     walking.Add(c);
+                }
         }
 
         foreach (int s in SliceVisitOrder(rawSlices, connectivityLayerDistanceMm))
@@ -513,7 +356,7 @@ public class PolygonRayCaster
             if (walking.Count == 0)
                 break;
             var (depth, slice) = rawSlices[s];
-            var stepping = walking.Where(c => depth > depthReached[c] + 1e-9).ToList();
+            var stepping = walking.Where(c => depth > trace[c].Depth + 1e-9).ToList();
             if (stepping.Count == 0)
                 continue;
 
@@ -543,40 +386,123 @@ public class PolygonRayCaster
                     continue;
                 }
 
-                double cap = caps[c];
-                if (nextEntry[c] > cap)
-                {
-                    // The pivot would sit further out than the edge supports: stop at the cap, with the depth
-                    // the wall has there.
-                    double t = (cap - entry[c]) / Math.Max(nextEntry[c] - entry[c], 1e-12);
-                    depthReached[c] += Math.Clamp(t, 0.0, 1.0) * (depth - depthReached[c]);
-                    entry[c] = cap;
-                    walking.Remove(c);
-                    continue;
-                }
-
-                entry[c] = Math.Max(entry[c], nextEntry[c]);
+                trace[c].Step(nextEntry[c], depth);
                 reach[c] = nextReach[c];
-                depthReached[c] = depth;
             }
         }
 
         for (int c = 0; c < n; c++)
+            trace[c]?.Finish(candidates[c].ray, caps[c], levelDepths, connectivityLayerDistanceMm);
+    }
+
+    /// <summary>
+    /// One ray's walk down a wall, recorded the same way by both casters: the pivot so far - where along the
+    /// ray the material at the depth reached begins - and every depth on the way, as the walk's depth profile.
+    /// </summary>
+    internal sealed class WalkTrace
+    {
+        private readonly List<(double Distance, double Depth)> _points = new();
+
+        public double Entry { get; private set; }
+        public double Depth { get; private set; }
+
+        /// <param name="entry">Where along the ray it reached its MaxDepth: the walk starts from there.</param>
+        public WalkTrace(double entry, double depth)
         {
-            var ray = candidates[c].ray;
-            // Only a walk that actually carried the pivot further out than the ray's own lever counts. A wall
-            // that falls straight down keeps its entry where it was and is left alone.
-            if (depthReached[c] > ray.MaxDepth + SliceContactToleranceMm && entry[c] > ray.CappedAnchorDistance + SliceContactToleranceMm)
+            Entry = entry;
+            Depth = depth;
+            _points.Add((entry, depth));
+        }
+
+        /// <summary>
+        /// One slice deeper, whose material begins nextEntry along the ray. Where that is nearer than the pivot
+        /// so far - a wall leaning back in - the pivot stays: the material out to it is all still there. Where
+        /// the pivot does not move the wall drops straight down there, which the profile keeps as a step: the
+        /// depth on arriving and the deepest it drops to, at the same distance.
+        /// </summary>
+        public void Step(double nextEntry, double depth)
+        {
+            Entry = Math.Max(Entry, nextEntry);
+            Depth = depth;
+            var last = _points[^1];
+            if (Entry > last.Distance + SliceContactToleranceMm)
+                _points.Add((Entry, depth));
+            else if (_points.Count >= 2 && _points[^2].Distance >= last.Distance - SliceContactToleranceMm)
+                _points[^1] = (last.Distance, depth); // further down the same drop
+            else
+                _points.Add((last.Distance, depth));
+        }
+
+        /// <summary>
+        /// Writes the walk onto the ray: how deep it reached, read on the depth ladder, and where it carried the
+        /// pivot out past the ray's own lever, the walked cantilever with its depth profile and its cap.
+        /// </summary>
+        /// <param name="depthStep">How far apart the walk probed its slices; the profile is kept to that.</param>
+        public void Finish(Ray ray, double cap, IReadOnlyList<double> levelDepths, double depthStep)
+        {
+            ray.ReachedDepth = Math.Max(ray.MaxDepth, LevelAtOrAbove(levelDepths, Depth));
+            // Only a walk that actually carried the pivot further out than the ray's own lever lengthens the
+            // cantilever. A wall that falls straight down keeps its entry where it was and is left alone.
+            if (!(Depth > ray.MaxDepth + SliceContactToleranceMm && Entry > ray.CappedAnchorDistance + SliceContactToleranceMm))
+                return;
+            ray.WalkLength = Entry;
+            ray.WalkDepth = Depth;
+            ray.CapDistance = cap;
+            var kept = Simplify(_points, depthStep);
+            ray.WalkProfile = kept.Skip(1).ToArray(); // without the start, which the cantilever has as its anchor
+        }
+
+        // The deepest ladder level no deeper than depth.
+        private static double LevelAtOrAbove(IReadOnlyList<double> levelDepths, double depth)
+        {
+            foreach (double level in levelDepths)
+                if (level <= depth + SliceContactToleranceMm)
+                    return level;
+            return 0;
+        }
+
+        // Douglas-Peucker on depth: drops the points that lie within one probed step of the straight line through
+        // the ones kept, which the walk could not tell from that line anyway. A straight wall comes down to its
+        // two ends, a wall that stays thin and then drops into a stem to its bend and the drop.
+        private static List<(double Distance, double Depth)> Simplify(List<(double Distance, double Depth)> points, double tolerance)
+        {
+            var keep = new bool[points.Count];
+            keep[0] = keep[^1] = true;
+            var stack = new Stack<(int, int)>();
+            stack.Push((0, points.Count - 1));
+            while (stack.Count > 0)
             {
-                ray.WalkLength = entry[c];
-                ray.WalkDepth = depthReached[c];
+                var (a, b) = stack.Pop();
+                if (b - a < 2)
+                    continue;
+                var (s0, d0) = points[a];
+                var (s1, d1) = points[b];
+                int worst = -1;
+                double worstOff = tolerance;
+                for (int k = a + 1; k < b; k++)
+                {
+                    // the points between two at one distance are on that drop
+                    double line = s1 > s0 ? d0 + (d1 - d0) * (points[k].Distance - s0) / (s1 - s0) : points[k].Depth;
+                    double off = Math.Abs(points[k].Depth - line);
+                    if (off > worstOff)
+                    {
+                        worstOff = off;
+                        worst = k;
+                    }
+                }
+                if (worst < 0)
+                    continue;
+                keep[worst] = true;
+                stack.Push((a, worst));
+                stack.Push((worst, b));
             }
+            return points.Where((_, k) => keep[k]).ToList();
         }
     }
 
     /// <summary>
-    /// Samples the real depth profile of every cantilever ray at a few intermediate depths and stores it in
-    /// Ray.DepthProfile. The cantilever model otherwise joins the tip to the ray's end point with a
+    /// Samples the real depth profile of every ray it is given - the spider's - at a few intermediate depths
+    /// and stores it in Ray.DepthProfile. The cantilever model otherwise joins the tip to the ray's end point with a
     /// straight taper. That is exact on a flat wall at one angle, but a curved underside steepens as it goes
     /// down - under a half dome the radial ray gains depth slowly near the tip and fast further out - and
     /// the straight taper then makes the tip far too thick: 5 to 6 times too stiff for a tip moment at every
@@ -597,9 +523,6 @@ public class PolygonRayCaster
             double stableDepth = result.StableDepth;
             foreach (var ray in result.Rays)
             {
-                // Only rays that will carry a cantilever.
-                if (!(ray.MaxDepth == stableDepth || ray.AnchoredByDescent))
-                    continue;
                 double rampDepth = Math.Min(ray.RampEndDepth, stableDepth);
                 if (rampDepth <= 0 || ray.AnchorDistance <= 0 || ray.ExitDistance <= 0)
                     continue;
@@ -679,11 +602,6 @@ public class PolygonRayCaster
         return best;
     }
 
-    // A ray is only walked when its contour carries on at least this far past where the ray already reached
-    // its depth. Below it the difference is the sagitta of a curved face across a narrow feature - 0.07mm
-    // across a 6mm finger cut from a 68mm radius - not a wall carrying on.
-    internal const double MinWalkExtensionMm = 0.1;
-
     /// <summary>The path of contourAndHoles that contourPoint lies on, or nearest to.</summary>
     public static Path64 PathContaining(Point64 contourPoint, Paths64 contourAndHoles)
     {
@@ -730,16 +648,13 @@ public class PolygonRayCaster
     }
 
     // Indices of the slices to probe, shallowest first, spaced at least the given distance apart. The deepest
-    // slice and every slice in alwaysVisit are included whatever the spacing, so a ray's target depth is
-    // never skipped over. A non-positive distance probes every slice.
-    private static IEnumerable<int> SliceVisitOrder(List<(double depth, Paths64 slice)> rawSlices, double minSpacingMm,
-        ICollection<int> alwaysVisit = null)
+    // slice is included whatever the spacing. A non-positive distance probes every slice.
+    private static IEnumerable<int> SliceVisitOrder(List<(double depth, Paths64 slice)> rawSlices, double minSpacingMm)
     {
         double lastDepth = double.NegativeInfinity;
         for (int s = rawSlices.Count - 1; s >= 0; s--)
         {
-            if (s == 0 || minSpacingMm <= 0 || rawSlices[s].depth - lastDepth >= minSpacingMm - 1e-9
-                || (alwaysVisit != null && alwaysVisit.Contains(s)))
+            if (s == 0 || minSpacingMm <= 0 || rawSlices[s].depth - lastDepth >= minSpacingMm - 1e-9)
             {
                 lastDepth = rawSlices[s].depth;
                 yield return s;

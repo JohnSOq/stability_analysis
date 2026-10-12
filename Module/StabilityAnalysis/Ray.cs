@@ -20,14 +20,6 @@ public class Ray
     public bool MaxDepthReachesExit;
 
     /// <summary>
-    /// True when a continuous run of material connects this ray to the deepest anchor found at its analysis
-    /// point, established by walking down the un-intersected slices (see
-    /// PolygonRayCaster.ResolveAnchoringByDescent). Lets a ray on a tilted wall count as anchored even
-    /// though it never reached the deepest depth itself, while still rejecting a floating shelf.
-    /// </summary>
-    public bool AnchoredByDescent;
-
-    /// <summary>
     /// Depth at which this ray's own taper stops rising, i.e. the last depth reached strictly nearer than
     /// the anchor. Where a thin feature runs into a much deeper body - a finger growing off a block - the
     /// depths from here up to MaxDepth are all first reached at the same distance, because the ladder
@@ -65,11 +57,34 @@ public class Ray
     /// runs down, not a sheet as deep as the wall is thick, so the cantilever takes both its span and its root
     /// depth from where the walk down the wall ended.
     ///
-    /// Deliberately kept on the ray and nowhere else: the point's StableDepth, the ray selection, the
-    /// factorization and the mid region all still see the ray as it was cast.
+    /// The point's StableDepth, the factorization and the mid region still see the ray as it was cast; only
+    /// the spider looks at how deep the walk got - see ReachedDepth.
     /// </summary>
     public double WalkLength;
     public double WalkDepth;
+
+    /// <summary>
+    /// How deep this ray reaches: its MaxDepth, or the depth its walk got down to where that is deeper, read on
+    /// the depth ladder so that it compares with the MaxDepth of the point's other rays. The spider takes the
+    /// rays reaching the deepest of their point. Counts a walk whose wall falls straight down as well, which
+    /// does not lengthen the cantilever and leaves WalkLength at zero.
+    /// </summary>
+    public double ReachedDepth;
+
+    /// <summary>
+    /// The walk's own depth profile past where the ray reached its MaxDepth: where along the ray each depth is
+    /// first reached, the last entry being (WalkLength, WalkDepth). The cantilever follows it rather than a
+    /// straight line to the walk's end, which a wall that stays thin until it drops into a stem is not. Null
+    /// for every ray that was not walked.
+    /// </summary>
+    public (double Distance, double Depth)[]? WalkProfile;
+
+    /// <summary>
+    /// The cap: how far the point's contour reaches in this ray's direction, from the analysis point. A walk
+    /// that runs on past it carries on under powder, outside the top layer, so the shrinkage only curls the
+    /// cantilever out to here - the cap node. Infinite for every ray that was not walked.
+    /// </summary>
+    public double CapDistance = double.PositiveInfinity;
 
     /// <summary>
     /// Where along the ray a few intermediate depths are first reached, shallowest first - see
@@ -108,6 +123,7 @@ public class Ray
         MaxDepthReachesExit = maxDepthReachesExit;
         RampEndDepth = maxDepth;
         CappedAnchorDistance = anchorDistance;
+        ReachedDepth = maxDepth;
     }
 }
 
@@ -136,6 +152,9 @@ public class FactorizedRay : Ray
         CappedAnchorDistance = baseRay.CappedAnchorDistance;
         WalkLength = baseRay.WalkLength;
         WalkDepth = baseRay.WalkDepth;
+        ReachedDepth = baseRay.ReachedDepth;
+        WalkProfile = baseRay.WalkProfile;
+        CapDistance = baseRay.CapDistance;
         DepthProfile = baseRay.DepthProfile;
         MidFactor = midFactor;
         CenterFactor = centerFactor;

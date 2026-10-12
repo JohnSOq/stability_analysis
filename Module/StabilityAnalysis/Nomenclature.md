@@ -34,15 +34,21 @@ material below. It loads them with the sheet's shrinkage and solves for the poin
    - The ray leaves the top layer at its **exit**.
 
 4. **Walk.** Sometimes a ray stays at its deepest level all the way out to its exit: a thin tilted wall, such as a
-   cone. The ray then **walks** down that wall past the exit. Its cantilever becomes longer and deeper.
+   cone or a finger. The ray then **walks** down the material below, layer by layer, for as long as it stays
+   connected, down to the probe window or the part's bottom. How deep it gets is its **reached depth**; where it
+   reached each depth is its **walk profile**. Where the walk carries the ray's end further out, its cantilever
+   becomes longer and deeper.
 
-5. **The point's cantilevers.** The point's **stable depth** is the deepest MaxDepth of all its rays. Only the rays
-   that reach it carry a cantilever. Together they are the **spider**.
+5. **The point's cantilevers.** The rays that reach the deepest reached depth of the point, in the top layer or by
+   walking, carry a cantilever. Together they are the **spider**.
 
 6. **Each cantilever.** It is a beam from the free edge to its **end**: the anchor, or for a walked ray the walk's
-   end. Its depth follows the depth profile, plus the *0.3mm* **melt-pool lip** under it. Two things make its tip
-   rise:
-   - **Curl.** The shrinking sheet on top of the cantilever bends the cantilever itself, like a bimetal strip.
+   end. Its depth follows the depth profile and then the walk profile, plus the *0.3mm* **melt-pool lip** under it.
+   Two things make its tip rise:
+   - **Curl.** The shrinking sheet on top of the cantilever bends the cantilever itself, like a bimetal strip. Only
+     the top layer shrinks, so a walk that runs on past the **cap** - as far as the point's contour reaches in the
+     ray's direction - curls only its **curling part**, out to the **cap node**. The **non-curling part** beyond
+     lies under powder: it only adds to the cantilever's length and stiffness.
    - **Anchor rotation.** The sheet also shrinks on the **mid region**, the top layer behind the cantilever's end.
      That region curls up too, so the cantilever's end turns by theta. The cantilever follows as a rigid body, so its
      tip rises by theta·L. How much the end turns comes from the **anchor law**, fitted to 2D simulations of a
@@ -56,10 +62,11 @@ material below. It loads them with the sheet's shrinkage and solves for the poin
 8. **Combine.** The spider's cantilevers are joined at the analysis point and share one motion of the point: its
    rise and its two tilts. Each brings its own full curl and its own anchor rotation; solving the 3x3 system finds
    the motion that balances them all, and its rise is the deflection.
-   - A wider part has more cantilevers reaching the stable depth at an angle, longer than the one along the normal,
-     so it deflects more. How much more depends on its shape: from 2mm to 40mm wide, a 30 degree knee gains nothing,
-     a finger 1.3-1.6 times, a wall 1.6 times. The FE puts 10mm wide parts at 1.28 times 2mm ones, and experiments
-     show corners deflecting more than the middle of an edge. Width and corners are an open issue.
+   - A wider part has more cantilevers reaching the deepest depth at an angle, longer than the one along the normal,
+     so it deflects more. How much more depends on its shape: from 2mm to 40mm wide, a 30 degree knee gained nothing,
+     a finger 1.3-1.6 times, a wall 1.6 times (measured before the walk-based spider). The FE puts 10mm wide parts at
+     1.28 times 2mm ones, and experiments show corners deflecting more than the middle of an edge. Width and corners
+     are an open issue.
 
 ---
 
@@ -144,21 +151,32 @@ rises a little as a whole (the lift, section 6), which the model leaves out.
   =========================================+===================== MaxDepth
 ```
 
-### 3.5 Walk down a thin tilted wall (cone)
+### 3.5 Walk down a thin tilted wall: cone and finger
 
 ```
-        top layer ring
-  free  +====+                       the ray exits the top layer at the ring's inner contour,
-  edge   \    \                      then walks down the wall layer by layer while it stays connected,
-          \    \                     no further along the ray than the point's own contour reaches (the cap)
-           \    \
-            \    \
-             \____\ <- the walk's end: the cantilever's end, walked length along the ray, walked depth
-  ======================================== plate
+  cone (tip at the bottom), radial ray              thin leaning finger, ray across it
+
+  free edge +====+ <- exit   cap: the far           free edge +====+ <- exit = cap
+             \    \          side of the ring                  \    \
+              \    \                                            \    \    the walk runs on past the cap,
+               \    \   the walk ends at the                     \    \   under powder
+                \____\  bottom, inside the cap                    \____\  <- the walk's end
+  =================================== plate         =================================== plate
+
+  [tip]-----------curl-----------[walk's end]       [tip]--curl--[cap node]--no curl--[walk's end]
 ```
 
-The walked cantilever is the full wedge from the free edge to the walk's end. A thin cone shell is treated as stiff
-as a solid wedge, which is how the model represents the ring's 3D stiffening. A walked cantilever has no mid region.
+The ray walks down the connected material layer by layer, from where it reached its MaxDepth, until the material
+ends or the probe window or the part's bottom is reached. Where along the ray the material at each depth begins is
+the walk profile: the cantilever's depth beyond its anchor follows it, so a wall that stays thin and then drops into
+a stem stays thin up to the stem. The walked cantilever is the full wedge from the free edge to the walk's end: a
+thin cone shell is treated as stiff as a solid wedge, which is how the model represents the ring's 3D stiffening. A
+walked cantilever has no mid region.
+
+The cap is how far the point's own contour reaches in the ray's direction. Only the top layer shrinks, so the curl
+stops at the cap node; past it the cantilever bends only as the rest of the spider makes it. On its own, a walked
+finger's cantilever therefore deflects exactly as the unwalked one (`TaperProfileTests`); the walk only changes how
+firmly it holds the point among the other cantilevers. Without the cap node the 2D error was 22%.
 
 ### 3.6 The block the anchor law was fitted to
 
@@ -204,10 +222,12 @@ as a solid wedge, which is how the model represents the ring's 3D stiffening. A 
 | MaxDepth | `MaxDepth` | The deepest level the ray reaches before its exit. | |
 | Anchor | `AnchorDistance` | Where the ray first reaches its MaxDepth. | |
 | Ramp end, knee | `RampEndDepth`, `RampNextDepth` | Where the depth profile ends in a cliff into a deeper body, the knee: ramp end is the last level before it, next level the first after. The depth at the anchor lies between the two. | 2026-09-18, 2026-10-09 |
-| Walk | `WalkLength`, `WalkDepth` | Following a thin tilted wall down past the exit (3.5): walked length and walked depth. | 2026-09-25 |
-| Cap | `ContourReachAlong` | How far along the ray a walk may go: as far as the point's own contour reaches in that direction. | 2026-09-25 |
-| Stable depth | `StableDepth` | The deepest MaxDepth of all the point's rays. | 2026-07 |
-| Spider | `spider` | The point's cantilevers: those of its rays that reach the stable depth. | 2026-07 |
+| Walk | `WalkLength`, `WalkDepth` | Following the connected material down past the exit (3.5): walked length and walked depth, where the walk carried the ray's end further out. Every ray whose MaxDepth reaches its exit walks. | 2026-09-25, every ray *uncommitted* |
+| Reached depth | `ReachedDepth` | How deep the ray reaches: its MaxDepth, or how deep its walk got where that is deeper, read on the depth ladder. | *uncommitted* |
+| Walk profile | `WalkProfile` | Where along the ray the walk reached each depth, past the anchor: the cantilever's depth there. | *uncommitted* |
+| Cap | `ContourReachAlong`, `CapDistance` | How far the point's own contour reaches in the ray's direction. Where the curl stops (cap node). Until *uncommitted* it stopped the walk. | 2026-09-25 |
+| Stable depth | `StableDepth` | The deepest MaxDepth of all the point's rays. The cantilever's own depth profile ends no deeper. | 2026-07 |
+| Spider | `spider` | The point's cantilevers: those of its rays that reach the deepest reached depth of the point. | 2026-07, by reached depth *uncommitted* |
 
 ### Cantilever and its loads
 
@@ -220,7 +240,9 @@ as a solid wedge, which is how the model represents the ring's 3D stiffening. A 
 | Root depth | h, `rootDepth` | How deep the cantilever is at its end: from the top surface down to its underside there, plus the 0.3mm lip. A finger's own thickness where it meets its stem; a wedge standing on the plate, its whole height there. | |
 | Sheet | ts, `SolidMeltPoolDepths` (*0.1*) | The top of the top layer, re-melted and shrinking in this pass. | |
 | Shrinkage | eps, `totalShrinkage` (*0.013*) | The sheet's strain. | |
-| Curl | w0, `FreeCurlDeflection` | How far the sheet on the cantilever bends the cantilever's own tip up, integrated over its depth profile. | 2026-10-06 |
+| Curl | w0, `FreeCurlDeflection` | How far the sheet on the cantilever bends the cantilever's own tip up, integrated over its depth profile out to the cap node. | 2026-10-06 |
+| Cap node | `CurlingPart` | The point on a walked cantilever at the cap. The curl acts from the free edge to here only. | *uncommitted* |
+| Curling part, non-curling part | | A walked cantilever's stretch from the free edge to the cap node, under the top layer, and the stretch beyond it, under powder. A cantilever whose end lies inside its cap curls all along. | *uncommitted* |
 | Mid region | | The top layer behind the cantilever's end. Along the ray it runs from the end to the exit; as an area (factorization, 3.3) it is everything from the split to the contour. A walked cantilever has none. | |
 | Span | `span` | The mid region's length along the ray. | |
 | Anchor rotation | theta, `GetAnchorRotation` | How far the mid region turns the cantilever's end when the sheet on it shrinks (3.2). Larger for a thinner root, growing with span until the span is a few root depths. | 2026-06 |
@@ -260,7 +282,7 @@ The code measures most lengths from the analysis point, the lever L from the fre
 | `edgeBehind` | How far behind the analysis point the free edge lies along the ray: contourOffset / cos a, with a the ray's angle to the inward normal (cos at least 0.5). |
 | `LengthBeforeExit`, `LengthPastExit` | The part of the cantilever before the exit, and the walked part after it. |
 | `MaxDepthReachesExit` | The ray stays at its MaxDepth out to its exit. A ray needs it to walk. |
-| `AnchoredByDescent` | Anchored through a connected run down the raw slices, though the ray did not reach the stable depth itself. Such rays also join the spider. |
+| `WalkTrace` | One ray's walk as both casters record it: the end so far, and the walk profile, kept to within one probed step (`ConnectivityLayerDistanceMm`, *0.1*) of the straight line between the points it keeps. |
 | `CenterFactor` | Computed from the analysis point's own fan; not used. |
 | `MidDeformationScale` | Scales the anchor rotation (*1*). |
 | `ShrinkageTipMoment` | The tip moment that bends a cantilever as far as its curl. |
@@ -282,6 +304,8 @@ Terms you may meet in older commits or notes, no longer in the model.
 | Block depth D | How deep the body under the mid region reaches before the plate holds it, which capped the lift's span at 2.125 D and cut the rotation where D < 2h. Tried 2026-10-12, never committed. | never committed |
 | Share along the normal | Each cantilever's curl counted times cos²a and its anchor rotation times cos a, a its angle to the inward normal: the part as a cylinder bent about its free edge. Every straight extrusion then deflected as its 2D section at any width, which removed the real width effect and gave corners no extra. Tried 2026-10-12, never committed. | never committed |
 | Shared anchor rotation | Every cantilever taking the anchor rotation found along the ray nearest the normal. Went with the share along the normal. | never committed |
+| Anchored by descent (`AnchoredByDescent`, `ResolveAnchoringByDescent`) | A ray whose MaxDepth reaches its exit but stays above the stable depth joined the spider when the material below it, followed down layer by layer through overlapping slices, reached the stable depth. The walk now follows every such ray and the spider takes it by its reached depth: dropping the rule changed no value in either reference set. It also measured against the stable depth rather than the deepest reached depth, and could have added a ray shallower than the others. | *uncommitted* |
+| Cap as the walk's stop | Only the spider's rays walked, the spider being the rays at the stable depth, and the walk stopped at the cap with the depth interpolated there (`MinWalkExtensionMm`: a ray whose cap did not pass its anchor by 0.1mm did not walk). Fingers were never walked; a dome's radial rays stopped at the outer edge of the top layer. | *uncommitted* |
 
 ---
 
@@ -297,7 +321,7 @@ Renamed 2026-10-12 to the terms above, behaviour unchanged; older commits and no
 | `LayerBucketBuilder`, `BuildDepthLayerBucket`, `BucketLevels`, `BuildProbeBucket`, `depthLayers` | `DepthLadderBuilder`, `BuildDepthLadder`, `LadderLevels`, `BuildProbeLevels`, `depthLadder` |
 | `SimplifiedRayCaster`, `ComputeRankedRaysInAllDirections`, `ComputeRankedRays`, `FactorizeRankedRayCastResut` | `PolygonRayCaster`, `CastRays`, `CastRays`, `Factorize` |
 | `ClosestContourIntersection`, `ClosestMaxDepthIntersection` | `ExitDistance`, `AnchorDistance` |
-| `MaxDepthReachesContour`, `AnchoredToGlobalMaxDepth` | `MaxDepthReachesExit`, `AnchoredByDescent` |
+| `MaxDepthReachesContour`, `AnchoredToGlobalMaxDepth` | `MaxDepthReachesExit`, `AnchoredByDescent` (removed, section 6) |
 | `LeverLength`, `CantileverLeverLength`, `lDown`, `measuredAnchor` | `CappedAnchorDistance`, `EndDistance`, `endDistance`, `anchorDistance` |
 | `SurfaceLeverLength`, `SubsurfaceLeverLength` | `LengthBeforeExit`, `LengthPastExit` |
 | `TiltedWallLeverLength`, `TiltedWallDepth`, `ExtendTiltedWallLevers`, `TiltedWallMinExtensionMm` | `WalkLength`, `WalkDepth`, `WalkDownTiltedWalls`, `MinWalkExtensionMm` |

@@ -144,9 +144,10 @@ public class RayCantileverAnalyser
             depthAtEnd = ray.WalkDepth;
         }
 
-        // A ray whose depth profile was sampled between tip and anchor follows that profile rather than a
-        // straight taper - see PolygonRayCaster.SampleDepthProfiles and AddProfiledCantilever.
-        if (ray.DepthProfile is { Length: > 0 })
+        // A ray whose depth profile was sampled between tip and anchor, or whose walk recorded one past it,
+        // follows that profile rather than a straight taper - see PolygonRayCaster.SampleDepthProfiles,
+        // Ray.WalkProfile and AddProfiledCantilever.
+        if (ray.DepthProfile is { Length: > 0 } || ray.WalkProfile != null)
         {
             AddProfiledCantilever(ray, settings, endDistance, edgeBehind, anchorDistance, rampDepth, globalStiffness, globalLoad);
             return;
@@ -198,7 +199,8 @@ public class RayCantileverAnalyser
         // quarters of the 4mm one where the FE has them equal. Measured over all 89 FE reference points,
         // dropping it takes the error from 29.2% to 25.2% of reference RMS - the test's own 13 points from
         // 2.54% to 1.97% - and lifts the half-dome curve centres by 65-73%, the direction the FE wants.
-        double m_eff = ShrinkageTipMoment(new[] { (0.0, lip), (lever, rootDepth) }, settings.ProcessParameters, I_eff, lever) * OverhangFactorOf(ray, settings);
+        var taper = new List<(double s, double h)> { (0.0, lip), (lever, rootDepth) };
+        double m_eff = ShrinkageTipMoment(CurlingPart(taper, ray, edgeBehind), settings.ProcessParameters, I_eff, lever) * OverhangFactorOf(ray, settings);
         double localTipMoment = -m_eff;
 
 
@@ -254,7 +256,7 @@ public class RayCantileverAnalyser
         // finger and stiffened every straight wall.
         double lever = endDistance + edgeBehind;
         var profile = new List<(double s, double depth)> { (0.0, 0.0) };
-        foreach (var (distance, depth) in ray.DepthProfile!)
+        foreach (var (distance, depth) in ray.DepthProfile ?? Array.Empty<(double, double)>())
         {
             var last = profile[^1];
             if (edgeBehind + distance > last.s && distance < anchorDistance && depth > last.depth && depth < rampDepth)
@@ -276,8 +278,17 @@ public class RayCantileverAnalyser
                 anchorDepth = Math.Clamp(d1 + (d1 - d0) / (s1 - s0) * (edgeBehind + anchorDistance - s1), rampDepth, nextDepth);
         }
         profile.Add((edgeBehind + anchorDistance, anchorDepth));
+        // A walked ray carries on down its wall as the walk found it, which ends at (WalkLength, WalkDepth). A
+        // wall that stays thin and then drops into a stem stays thin up to the stem; a straight line to the
+        // walk's end would spread the stem's depth back along it. Where the wall drops straight down the
+        // profile steps down at one distance.
         if (ray.WalkDepth > anchorDepth && ray.WalkLength > anchorDistance)
-            profile.Add((edgeBehind + ray.WalkLength, ray.WalkDepth));
+            foreach (var (distance, depth) in ray.WalkProfile ?? new[] { (ray.WalkLength, ray.WalkDepth) })
+            {
+                var last = profile[^1];
+                if (depth > last.depth)
+                    profile.Add((Math.Max(edgeBehind + distance, last.s), depth));
+            }
 
         // The same profile as section depths over the lever: cut at the lever, or held at the ramp depth
         // beyond the end point where the lever is floored past it.
@@ -301,7 +312,7 @@ public class RayCantileverAnalyser
         double g = RectTorsionConstant(hBend, lip) / (2.0 * (1.0 + 0.3) * lever);
 
         double rootDepth = nodes[^1].h;
-        double m_eff = ShrinkageTipMoment(nodes, process, I_eff, lever) * OverhangFactorOf(ray, settings);
+        double m_eff = ShrinkageTipMoment(CurlingPart(nodes, ray, edgeBehind), process, I_eff, lever) * OverhangFactorOf(ray, settings);
 
         double span = ray.ExitDistance - endDistance;
         double anchorRotation = -GetAnchorRotation(process, span, rootDepth) * ray.MidFactor * settings.MidDeformationScale;
@@ -329,18 +340,33 @@ public class RayCantileverAnalyser
     private static double OverhangFactorOf(FactorizedRay ray, StabilityAnalysisSettings settings) =>
         settings.UseOverhangFactor ? ray.OverhangFactor : 1.0;
 
+    // The depth of a piecewise linear profile at a distance; where the profile steps down at that distance, the
+    // deepest of the step.
     private static double DepthAlong(List<(double s, double depth)> profile, double at)
     {
         for (int k = 1; k < profile.Count; k++)
         {
-            if (at <= profile[k].s)
-            {
-                var (s0, d0) = profile[k - 1];
-                var (s1, d1) = profile[k];
+            var (s0, d0) = profile[k - 1];
+            var (s1, d1) = profile[k];
+            if (at < s1)
                 return d0 + (d1 - d0) * (at - s0) / (s1 - s0);
-            }
         }
         return profile[^1].depth;
+    }
+
+    /// <summary>
+    /// The part of a cantilever's section depths that the shrinkage curls: out to the cap node, where a walk
+    /// ran on past the point's own contour - see Ray.CapDistance. Beyond it the wall lies under powder: no
+    /// sheet re-solidifies on it, so it bends only as the rest of the spider makes it, through the stiffness.
+    /// </summary>
+    private static List<(double s, double h)> CurlingPart(List<(double s, double h)> nodes, Ray ray, double edgeBehind)
+    {
+        double capAt = edgeBehind + ray.CapDistance;
+        if (!(capAt < nodes[^1].s))
+            return nodes;
+        var part = nodes.TakeWhile(node => node.s < capAt).ToList();
+        part.Add((capAt, DepthAlong(nodes, capAt)));
+        return part;
     }
 
     /// <summary>Flexibility integrals of a cantilever over a piecewise linear depth profile, E = 1, I = h^3/12.</summary>

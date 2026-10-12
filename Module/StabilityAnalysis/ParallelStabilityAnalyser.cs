@@ -325,8 +325,8 @@ public class ParallelStabilityAnalyser
 
         var analysisPointList = points.Select(t => t.analysisPoint).ToList();
         var pointRays = grid != null
-            ? grid.CastRays(analysisPointList, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, ConnectivityLayerDistanceMm)
-            : _rayCaster.CastRays(analysisPointList, depthLadder, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
+            ? grid.CastRays(analysisPointList, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount)
+            : _rayCaster.CastRays(analysisPointList, depthLadder, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount);
         // Cap the lever here, before the factorization or the cantilever model look at these rays, so all
         // three agree on where the cantilever ends.
         foreach (var result in pointRays)
@@ -336,11 +336,11 @@ public class ParallelStabilityAnalyser
         if (grid != null)
             grid.ResolveRampEndDepths(pointRays, RampFlatToleranceMm, KneeMinLevelsBelowOwnDepth);
         else
-            ResolveRampEndDepths(analysisPointList, pointRays, depthLadder, topLayerRegion, settings, rawSlices!);
+            ResolveRampEndDepths(analysisPointList, pointRays, depthLadder, topLayerRegion, settings);
 
-        // Rays on a thin tilted wall pivot where the wall reaches its base, not at the wall's inner face -
-        // but only as far as the point's own contour carries on in the ray's direction, which is what leaves
-        // fingers alone.
+        // Rays on a thin tilted wall pivot where the wall reaches its base, not at the wall's inner face. The
+        // walk also tells how deep each ray really reaches, which picks the spider below; and where it runs on
+        // past the point's own contour in the ray's direction, the cantilever only curls out to there.
         var contourPaths = new List<Path64>(points.Count);
         for (int k = 0; k < points.Count; k++)
             contourPaths.Add(PolygonRayCaster.PathContaining(contourPoints[points[k].contourPointIndex].contourPoint,
@@ -348,15 +348,25 @@ public class ParallelStabilityAnalyser
         if (grid != null)
             grid.WalkDownTiltedWalls(pointRays, contourPaths, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
         else
-            _rayCaster.WalkDownTiltedWalls(pointRays, contourPaths, rawSlices, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
+            _rayCaster.WalkDownTiltedWalls(pointRays, contourPaths, rawSlices, depthLadder.Select(level => level.Item1).ToList(),
+                settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
 
+        // The spider: the rays reaching the deepest any ray of the point reaches, in the top layer or down a
+        // wall.
+        var spider = new List<PointRays>(pointRays.Count);
+        foreach (var result in pointRays)
+        {
+            double deepest = result.Rays.Count > 0 ? result.Rays.Max(r => r.ReachedDepth) : result.StableDepth;
+            var cantileverRays = result.Rays.Where(r => r.ReachedDepth >= deepest - 1e-9);
+            spider.Add(new PointRays(cantileverRays.ToList(), result.AnalysisPoint, result.StableDepth));
+        }
 
         // The cantilever's depth profile between tip and anchor, where the underside is curved rather than flat.
         var profileFractions = settings.DepthProfile == DepthProfileResolution.TwoSamples ? ProfileSampleFractions : null;
         if (grid != null)
-            grid.SampleDepthProfiles(pointRays, profileFractions);
+            grid.SampleDepthProfiles(spider, profileFractions);
         else
-            _rayCaster.SampleDepthProfiles(pointRays, depthLadder, profileFractions);
+            _rayCaster.SampleDepthProfiles(spider, depthLadder, profileFractions);
 
         if (grid == null && (layerIndex==129 || layerIndex==132) && topLayerRegion.Index==0)
             for (int kk = 0; kk < points.Count; kk++)
@@ -367,7 +377,7 @@ public class ParallelStabilityAnalyser
                 for (int lvl = 0; lvl < depthLadder.Count; lvl++)
                 {
                     var rr = _rayCaster.CastRays(one, depthLadder.Skip(lvl).ToList(), topLayerRegion,
-                        settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
+                        settings.MaxRayLengthMm, settings.RayCount);
                     if (rr.Count == 0) continue;
                     foreach (var ray in rr[0].Rays)
                         if (Math.Abs(ray.Orientation * 180 / Math.PI - 270) < 0.5 && ray.MaxDepth > 0)
@@ -376,15 +386,6 @@ public class ParallelStabilityAnalyser
                 var seen = new HashSet<double>();
                 Console.WriteLine($"PROF L{layerIndex} ori=270 : " + string.Join("  ", prof.Where(t => seen.Add(t.d)).OrderBy(t => t.d).Select(t => $"{t.d:F2}@{t.x:F3}")));
             }
-
-        var spider = new List<PointRays>(pointRays.Count);
-        for (int k = 0; k < pointRays.Count; k++)
-        {
-            PointRays ray = pointRays[k];
-            double maxDepth = ray.StableDepth;
-            var cantileverRays = ray.Rays.Where(r => r.MaxDepth == maxDepth || r.AnchoredByDescent);
-            spider.Add(new PointRays(cantileverRays.ToList(), ray.AnalysisPoint, maxDepth));
-        }
 
         var edgePoints = points.Select(p => contourPoints[p.contourPointIndex].contourPoint).ToList();
         var factorizedPointRays = grid != null
@@ -461,8 +462,7 @@ public class ParallelStabilityAnalyser
     /// deep resolution is a tenth of a millimetre and cost whole regions their knee.
     /// </summary>
     private void ResolveRampEndDepths(List<Point64> analysisPoints, List<PointRays> rays,
-        List<(double, Paths64)> depthLadder, LayerRegion topLayerRegion, StabilityAnalysisSettings settings,
-        List<(double depth, Paths64 slice)> rawSlices)
+        List<(double, Paths64)> depthLadder, LayerRegion topLayerRegion, StabilityAnalysisSettings settings)
     {
         if (rays.Count == 0 || depthLadder.Count < 3)
             return;
@@ -504,8 +504,7 @@ public class ParallelStabilityAnalyser
             int probeLevel = grp.Key + 1;
             if (probeLevel > depthLadder.Count - 2) continue;
             var pts = grp.Select(kv => kv.Key.Item1).Distinct().ToList();
-            var moved = EvaluateCut(analysisPoints, pts, probeLevel, depthLadder, topLayerRegion, settings,
-                rawSlices, ownAnchor);
+            var moved = EvaluateCut(analysisPoints, pts, probeLevel, depthLadder, topLayerRegion, settings, ownAnchor);
             foreach (var kv in grp)
                 if (!moved.ContainsKey(kv.Key))
                     candidates.Add(kv.Key);          // anchor did not move: a face, worth locating
@@ -523,7 +522,7 @@ public class ParallelStabilityAnalyser
         var hi = new Dictionary<(int, double), int>();
 
         var shallowest = EvaluateCut(analysisPoints, candidates.Select(k => k.Item1).Distinct().ToList(), lastCut,
-            depthLadder, topLayerRegion, settings, rawSlices, ownAnchor);
+            depthLadder, topLayerRegion, settings, ownAnchor);
         foreach (var key in shallowest.Keys)
             if (candidates.Contains(key))
             {
@@ -545,8 +544,7 @@ public class ParallelStabilityAnalyser
 
             foreach (var kv in mids)
             {
-                var res = EvaluateCut(analysisPoints, kv.Value, kv.Key, depthLadder, topLayerRegion, settings,
-                    rawSlices, ownAnchor);
+                var res = EvaluateCut(analysisPoints, kv.Value, kv.Key, depthLadder, topLayerRegion, settings, ownAnchor);
                 foreach (var key in hi.Keys.ToList())
                 {
                     if (hi[key] - lo[key] <= 1 || (lo[key] + hi[key]) / 2 != kv.Key) continue;
@@ -586,7 +584,7 @@ public class ParallelStabilityAnalyser
     /// </summary>
     private Dictionary<(int, double), double> EvaluateCut(List<Point64> analysisPoints, List<int> pointIndices,
         int cut, List<(double, Paths64)> depthLadder, LayerRegion topLayerRegion, StabilityAnalysisSettings settings,
-        List<(double depth, Paths64 slice)> rawSlices, Dictionary<(int, double), double> ownAnchor)
+        Dictionary<(int, double), double> ownAnchor)
     {
         var nearer = new Dictionary<(int, double), double>();
         if (cut <= 0 || pointIndices.Count == 0)
@@ -594,8 +592,7 @@ public class ParallelStabilityAnalyser
 
         var ordered = pointIndices.OrderBy(i => i).ToList();
         var res = _rayCaster.CastRays(ordered.Select(i => analysisPoints[i]).ToList(),
-            depthLadder.Skip(cut).ToList(), topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices,
-            ConnectivityLayerDistanceMm);
+            depthLadder.Skip(cut).ToList(), topLayerRegion, settings.MaxRayLengthMm, settings.RayCount);
 
         for (int q = 0; q < res.Count; q++)
             foreach (var r in res[q].Rays)

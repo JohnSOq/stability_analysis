@@ -50,9 +50,9 @@ Background:
 		| name          | component                       |         x |         y |      z | reference   | fit | max off |
 		| A15@3.24      | A_finger_15deg_y2mm             |     4.896 |     1.000 |   3.24 | 0.0241727   | yes |     42% |
 		| A15@3.75      | A_finger_15deg_y2mm             |     6.799 |     1.000 |   3.75 | 0.064676    | yes |     10% |
-		| A15@4.26      | A_finger_15deg_y2mm             |     8.702 |     1.000 |   4.26 | 0.0942285   | yes |      7% |
-		| A15@4.74      | A_finger_15deg_y2mm             |    10.494 |     1.000 |   4.74 | 0.11596     | yes |     12% |
-		| A15@5.25      | A_finger_15deg_y2mm             |    12.397 |     1.000 |   5.25 | 0.11125     | yes |      7% |
+		| A15@4.26      | A_finger_15deg_y2mm             |     8.702 |     1.000 |   4.26 | 0.0942285   | yes |      6% |
+		| A15@4.74      | A_finger_15deg_y2mm             |    10.494 |     1.000 |   4.74 | 0.11596     | yes |     11% |
+		| A15@5.25      | A_finger_15deg_y2mm             |    12.397 |     1.000 |   5.25 | 0.11125     | yes |      5% |
 		| A15@5.76      | A_finger_15deg_y2mm             |    14.300 |     1.000 |   5.76 | 0.111134    | yes |      5% |
 		| A15@6.24      | A_finger_15deg_y2mm             |    16.092 |     1.000 |   6.24 | 0.111137    | yes |      5% |
 		| A15@6.75      | A_finger_15deg_y2mm             |    17.995 |     1.000 |   6.75 | 0.111137    | yes |      5% |
@@ -60,34 +60,34 @@ Background:
 		| B15@3.75      | B_double_finger_15deg_y2mm      |     4.799 |     1.000 |   3.75 | 0.0646479   | yes |     10% |
 		| B15@4.26      | B_double_finger_15deg_y2mm      |     6.702 |     1.000 |   4.26 | 0.0941725   | yes |      5% |
 		| B15@4.74      | B_double_finger_15deg_y2mm      |     8.494 |     1.000 |   4.74 | 0.11593     | yes |     10% |
-		| B15@5.25      | B_double_finger_15deg_y2mm      |    10.397 |     1.000 |   5.25 | 0.111195    | yes |      7% |
+		| B15@5.25      | B_double_finger_15deg_y2mm      |    10.397 |     1.000 |   5.25 | 0.111195    | yes |      4% |
 		| B15@5.76      | B_double_finger_15deg_y2mm      |    12.300 |     1.000 |   5.76 | 0.111135    | yes |      5% |
 		| B15@6.24      | B_double_finger_15deg_y2mm      |    14.092 |     1.000 |   6.24 | 0.111137    | yes |      5% |
 		| B15@6.75      | B_double_finger_15deg_y2mm      |    15.995 |     1.000 |   6.75 | 0.111137    | yes |      5% |
 		| B15L@4.26     | B_double_finger_15deg_y2mm      |    -6.702 |     1.000 |   4.26 | 0.0941725   | yes |      5% |
-		| B15L@5.25     | B_double_finger_15deg_y2mm      |   -10.397 |     1.000 |   5.25 | 0.111195    | yes |      7% |
+		| B15L@5.25     | B_double_finger_15deg_y2mm      |   -10.397 |     1.000 |   5.25 | 0.111195    | yes |      4% |
 		| B15L@6.24     | B_double_finger_15deg_y2mm      |   -14.092 |     1.000 |   6.24 | 0.111137    | yes |      5% |
 		| C15@3.24      | C_stacked_fingers_15deg_y2mm    |     4.896 |     1.000 |   3.24 | 0.0241727   | yes |     42% |
 		| C15@3.75      | C_stacked_fingers_15deg_y2mm    |     6.799 |     1.000 |   3.75 | 0.064676    | yes |     10% |
-		| C15@4.26      | C_stacked_fingers_15deg_y2mm    |     8.702 |     1.000 |   4.26 | 0.0942285   | yes |      7% |
-		| C15@4.74      | C_stacked_fingers_15deg_y2mm    |    10.494 |     1.000 |   4.74 | 0.11596     | yes |     12% |
-		| C15@5.25      | C_stacked_fingers_15deg_y2mm    |    12.397 |     1.000 |   5.25 | 0.120945    | yes |     16% |
+		| C15@4.26      | C_stacked_fingers_15deg_y2mm    |     8.702 |     1.000 |   4.26 | 0.0942285   | yes |      6% |
+		| C15@4.74      | C_stacked_fingers_15deg_y2mm    |    10.494 |     1.000 |   4.74 | 0.11596     | yes |     11% |
+		| C15@5.25      | C_stacked_fingers_15deg_y2mm    |    12.397 |     1.000 |   5.25 | 0.120945    | yes |     13% |
 		| C15@5.76      | C_stacked_fingers_15deg_y2mm    |    14.300 |     1.000 |   5.76 | 0.115329    | yes |      5% |
 		| C15@6.24      | C_stacked_fingers_15deg_y2mm    |    16.092 |     1.000 |   6.24 | 0.112789    | yes |      4% |
 		| C15@6.75      | C_stacked_fingers_15deg_y2mm    |    17.995 |     1.000 |   6.75 | 0.111253    | yes |      5% |
 		| C15u@7.26     | C_stacked_fingers_15deg_y2mm    |     4.970 |     1.000 |   7.26 | 0.0255395   | yes |      4% |
 		| C15u@7.74     | C_stacked_fingers_15deg_y2mm    |     6.762 |     1.000 |   7.74 | 0.0642284   | yes |      5% |
 		| C15u@8.25     | C_stacked_fingers_15deg_y2mm    |     8.665 |     1.000 |   8.25 | 0.0935139   | yes |      8% |
-		| C15u@8.76     | C_stacked_fingers_15deg_y2mm    |    10.568 |     1.000 |   8.76 | 0.116858    | yes |     11% |
+		| C15u@8.76     | C_stacked_fingers_15deg_y2mm    |    10.568 |     1.000 |   8.76 | 0.116858    | yes |     10% |
 		| C15u@9.24     | C_stacked_fingers_15deg_y2mm    |    12.360 |     1.000 |   9.24 | 0.111244    | yes |      5% |
 		| C15u@9.75     | C_stacked_fingers_15deg_y2mm    |    14.263 |     1.000 |   9.75 | 0.111134    | yes |      5% |
-		| C15u@10.26    | C_stacked_fingers_15deg_y2mm    |    16.166 |     1.000 |  10.26 | 0.111137    | yes |      7% |
+		| C15u@10.26    | C_stacked_fingers_15deg_y2mm    |    16.166 |     1.000 |  10.26 | 0.111137    | yes |      6% |
 		| C15u@10.74    | C_stacked_fingers_15deg_y2mm    |    17.958 |     1.000 |  10.74 | 0.111137    | yes |      4% |
 		| D15@3.24      | D_finger_into_wall_15deg_y2mm   |     4.896 |     1.000 |   3.24 | 0.0241727   | yes |     42% |
 		| D15@3.75      | D_finger_into_wall_15deg_y2mm   |     6.799 |     1.000 |   3.75 | 0.064676    | yes |     10% |
-		| D15@4.26      | D_finger_into_wall_15deg_y2mm   |     8.702 |     1.000 |   4.26 | 0.0942285   | yes |      7% |
-		| D15@4.74      | D_finger_into_wall_15deg_y2mm   |    10.494 |     1.000 |   4.74 | 0.11596     | yes |     12% |
-		| D15@5.25      | D_finger_into_wall_15deg_y2mm   |    12.397 |     1.000 |   5.25 | 0.11125     | yes |      7% |
+		| D15@4.26      | D_finger_into_wall_15deg_y2mm   |     8.702 |     1.000 |   4.26 | 0.0942285   | yes |      6% |
+		| D15@4.74      | D_finger_into_wall_15deg_y2mm   |    10.494 |     1.000 |   4.74 | 0.11596     | yes |     11% |
+		| D15@5.25      | D_finger_into_wall_15deg_y2mm   |    12.397 |     1.000 |   5.25 | 0.11125     | yes |      5% |
 		| D15@5.76      | D_finger_into_wall_15deg_y2mm   |    14.300 |     1.000 |   5.76 | 0.111134    | yes |      5% |
 		| D15@6.24      | D_finger_into_wall_15deg_y2mm   |    16.092 |     1.000 |   6.24 | 0.111137    | yes |      5% |
 		| D15@6.75      | D_finger_into_wall_15deg_y2mm   |    17.995 |     1.000 |   6.75 | 0.111137    | yes |      5% |
@@ -95,25 +95,25 @@ Background:
 		| A20@3.75      | A_finger_20deg_y2mm             |     6.061 |     1.000 |   3.75 | 0.0395294   | yes |     13% |
 		| A20@4.26      | A_finger_20deg_y2mm             |     7.462 |     1.000 |   4.26 | 0.0556072   | yes |      5% |
 		| A20@4.74      | A_finger_20deg_y2mm             |     8.781 |     1.000 |   4.74 | 0.0672744   | yes |     11% |
-		| A20@5.25      | A_finger_20deg_y2mm             |    10.182 |     1.000 |   5.25 | 0.0609416   | yes |      6% |
-		| A20@5.76      | A_finger_20deg_y2mm             |    11.583 |     1.000 |   5.76 | 0.060826    | yes |      6% |
-		| A20@6.24      | A_finger_20deg_y2mm             |    12.902 |     1.000 |   6.24 | 0.0608349   | yes |      6% |
-		| A20@6.75      | A_finger_20deg_y2mm             |    14.303 |     1.000 |   6.75 | 0.0608358   | yes |      6% |
-		| A20@7.26      | A_finger_20deg_y2mm             |    15.704 |     1.000 |   7.26 | 0.0608138   | yes |      6% |
-		| A20@7.74      | A_finger_20deg_y2mm             |    17.023 |     1.000 |   7.74 | 0.0608357   | yes |      6% |
+		| A20@5.25      | A_finger_20deg_y2mm             |    10.182 |     1.000 |   5.25 | 0.0609416   | yes |      4% |
+		| A20@5.76      | A_finger_20deg_y2mm             |    11.583 |     1.000 |   5.76 | 0.060826    | yes |      5% |
+		| A20@6.24      | A_finger_20deg_y2mm             |    12.902 |     1.000 |   6.24 | 0.0608349   | yes |      4% |
+		| A20@6.75      | A_finger_20deg_y2mm             |    14.303 |     1.000 |   6.75 | 0.0608358   | yes |      5% |
+		| A20@7.26      | A_finger_20deg_y2mm             |    15.704 |     1.000 |   7.26 | 0.0608138   | yes |      5% |
+		| A20@7.74      | A_finger_20deg_y2mm             |    17.023 |     1.000 |   7.74 | 0.0608357   | yes |      5% |
 		| B20@3.24      | B_double_finger_20deg_y2mm      |     2.659 |     1.000 |   3.24 | 0.0163842   | yes |     35% |
 		| B20@3.75      | B_double_finger_20deg_y2mm      |     4.061 |     1.000 |   3.75 | 0.0395076   | yes |     12% |
 		| B20@4.26      | B_double_finger_20deg_y2mm      |     5.462 |     1.000 |   4.26 | 0.0555719   | yes |      4% |
 		| B20@4.74      | B_double_finger_20deg_y2mm      |     6.781 |     1.000 |   4.74 | 0.0672672   | yes |      9% |
-		| B20@5.25      | B_double_finger_20deg_y2mm      |     8.182 |     1.000 |   5.25 | 0.0608914   | yes |      6% |
-		| B20@5.76      | B_double_finger_20deg_y2mm      |     9.583 |     1.000 |   5.76 | 0.060826    | yes |      6% |
-		| B20@6.24      | B_double_finger_20deg_y2mm      |    10.902 |     1.000 |   6.24 | 0.0608351   | yes |      6% |
-		| B20@6.75      | B_double_finger_20deg_y2mm      |    12.303 |     1.000 |   6.75 | 0.0608358   | yes |      6% |
-		| B20@7.26      | B_double_finger_20deg_y2mm      |    13.704 |     1.000 |   7.26 | 0.0608138   | yes |      6% |
-		| B20@7.74      | B_double_finger_20deg_y2mm      |    15.023 |     1.000 |   7.74 | 0.0608357   | yes |      6% |
+		| B20@5.25      | B_double_finger_20deg_y2mm      |     8.182 |     1.000 |   5.25 | 0.0608914   | yes |      4% |
+		| B20@5.76      | B_double_finger_20deg_y2mm      |     9.583 |     1.000 |   5.76 | 0.060826    | yes |      5% |
+		| B20@6.24      | B_double_finger_20deg_y2mm      |    10.902 |     1.000 |   6.24 | 0.0608351   | yes |      4% |
+		| B20@6.75      | B_double_finger_20deg_y2mm      |    12.303 |     1.000 |   6.75 | 0.0608358   | yes |      5% |
+		| B20@7.26      | B_double_finger_20deg_y2mm      |    13.704 |     1.000 |   7.26 | 0.0608138   | yes |      5% |
+		| B20@7.74      | B_double_finger_20deg_y2mm      |    15.023 |     1.000 |   7.74 | 0.0608357   | yes |      5% |
 		| B20L@4.26     | B_double_finger_20deg_y2mm      |    -5.462 |     1.000 |   4.26 | 0.0555719   | yes |      4% |
-		| B20L@5.76     | B_double_finger_20deg_y2mm      |    -9.583 |     1.000 |   5.76 | 0.060826    | yes |      6% |
-		| B20L@7.26     | B_double_finger_20deg_y2mm      |   -13.704 |     1.000 |   7.26 | 0.0608138   | yes |      6% |
+		| B20L@5.76     | B_double_finger_20deg_y2mm      |    -9.583 |     1.000 |   5.76 | 0.060826    | yes |      5% |
+		| B20L@7.26     | B_double_finger_20deg_y2mm      |   -13.704 |     1.000 |   7.26 | 0.0608138   | yes |      5% |
 		| C20@3.24      | C_stacked_fingers_20deg_y2mm    |     4.659 |     1.000 |   3.24 | 0.0163868   | yes |     35% |
 		| C20@3.75      | C_stacked_fingers_20deg_y2mm    |     6.061 |     1.000 |   3.75 | 0.0395294   | yes |     13% |
 		| C20@4.26      | C_stacked_fingers_20deg_y2mm    |     7.462 |     1.000 |   4.26 | 0.0556072   | yes |      5% |
@@ -121,34 +121,34 @@ Background:
 		| C20@5.25      | C_stacked_fingers_20deg_y2mm    |    10.182 |     1.000 |   5.25 | 0.0683807   | yes |     13% |
 		| C20@5.76      | C_stacked_fingers_20deg_y2mm    |    11.583 |     1.000 |   5.76 | 0.0639646   | yes |      6% |
 		| C20@6.24      | C_stacked_fingers_20deg_y2mm    |    12.902 |     1.000 |   6.24 | 0.0620478   | yes |      4% |
-		| C20@6.75      | C_stacked_fingers_20deg_y2mm    |    14.303 |     1.000 |   6.75 | 0.0608931   | yes |      6% |
-		| C20@7.26      | C_stacked_fingers_20deg_y2mm    |    15.704 |     1.000 |   7.26 | 0.0601919   | yes |      7% |
-		| C20@7.74      | C_stacked_fingers_20deg_y2mm    |    17.023 |     1.000 |   7.74 | 0.0601568   | yes |      7% |
+		| C20@6.75      | C_stacked_fingers_20deg_y2mm    |    14.303 |     1.000 |   6.75 | 0.0608931   | yes |      5% |
+		| C20@7.26      | C_stacked_fingers_20deg_y2mm    |    15.704 |     1.000 |   7.26 | 0.0601919   | yes |      6% |
+		| C20@7.74      | C_stacked_fingers_20deg_y2mm    |    17.023 |     1.000 |   7.74 | 0.0601568   | yes |      6% |
 		| C20u@7.26     | C_stacked_fingers_20deg_y2mm    |     4.714 |     1.000 |   7.26 | 0.0171845   | yes |      7% |
 		| C20u@7.74     | C_stacked_fingers_20deg_y2mm    |     6.033 |     1.000 |   7.74 | 0.0392041   | yes |      8% |
 		| C20u@8.25     | C_stacked_fingers_20deg_y2mm    |     7.434 |     1.000 |   8.25 | 0.0551814   | yes |     12% |
-		| C20u@8.76     | C_stacked_fingers_20deg_y2mm    |     8.836 |     1.000 |   8.76 | 0.0677999   | yes |     11% |
+		| C20u@8.76     | C_stacked_fingers_20deg_y2mm    |     8.836 |     1.000 |   8.76 | 0.0677999   | yes |     10% |
 		| C20u@9.24     | C_stacked_fingers_20deg_y2mm    |    10.154 |     1.000 |   9.24 | 0.0609421   | yes |      6% |
-		| C20u@9.75     | C_stacked_fingers_20deg_y2mm    |    11.556 |     1.000 |   9.75 | 0.0608283   | yes |      6% |
-		| C20u@10.26    | C_stacked_fingers_20deg_y2mm    |    12.957 |     1.000 |  10.26 | 0.0608358   | yes |      6% |
+		| C20u@9.75     | C_stacked_fingers_20deg_y2mm    |    11.556 |     1.000 |   9.75 | 0.0608283   | yes |      5% |
+		| C20u@10.26    | C_stacked_fingers_20deg_y2mm    |    12.957 |     1.000 |  10.26 | 0.0608358   | yes |      5% |
 		| C20u@10.74    | C_stacked_fingers_20deg_y2mm    |    14.276 |     1.000 |  10.74 | 0.0608357   | yes |      5% |
-		| C20u@11.25    | C_stacked_fingers_20deg_y2mm    |    15.677 |     1.000 |  11.25 | 0.0608358   | yes |      6% |
-		| C20u@11.76    | C_stacked_fingers_20deg_y2mm    |    17.078 |     1.000 |  11.76 | 0.0608357   | yes |      6% |
+		| C20u@11.25    | C_stacked_fingers_20deg_y2mm    |    15.677 |     1.000 |  11.25 | 0.0608358   | yes |      5% |
+		| C20u@11.76    | C_stacked_fingers_20deg_y2mm    |    17.078 |     1.000 |  11.76 | 0.0608357   | yes |      5% |
 		| D20@3.24      | D_finger_into_wall_20deg_y2mm   |     4.659 |     1.000 |   3.24 | 0.0163868   | yes |     35% |
 		| D20@3.75      | D_finger_into_wall_20deg_y2mm   |     6.061 |     1.000 |   3.75 | 0.0395294   | yes |     13% |
 		| D20@4.26      | D_finger_into_wall_20deg_y2mm   |     7.462 |     1.000 |   4.26 | 0.0556072   | yes |      5% |
 		| D20@4.74      | D_finger_into_wall_20deg_y2mm   |     8.781 |     1.000 |   4.74 | 0.0672744   | yes |     11% |
-		| D20@5.25      | D_finger_into_wall_20deg_y2mm   |    10.182 |     1.000 |   5.25 | 0.0609416   | yes |      6% |
-		| D20@5.76      | D_finger_into_wall_20deg_y2mm   |    11.583 |     1.000 |   5.76 | 0.060826    | yes |      6% |
-		| D20@6.24      | D_finger_into_wall_20deg_y2mm   |    12.902 |     1.000 |   6.24 | 0.0608349   | yes |      6% |
-		| D20@6.75      | D_finger_into_wall_20deg_y2mm   |    14.303 |     1.000 |   6.75 | 0.0608358   | yes |      6% |
-		| D20@7.26      | D_finger_into_wall_20deg_y2mm   |    15.704 |     1.000 |   7.26 | 0.0608138   | yes |      6% |
-		| D20@7.74      | D_finger_into_wall_20deg_y2mm   |    17.023 |     1.000 |   7.74 | 0.0608357   | yes |      6% |
+		| D20@5.25      | D_finger_into_wall_20deg_y2mm   |    10.182 |     1.000 |   5.25 | 0.0609416   | yes |      4% |
+		| D20@5.76      | D_finger_into_wall_20deg_y2mm   |    11.583 |     1.000 |   5.76 | 0.060826    | yes |      5% |
+		| D20@6.24      | D_finger_into_wall_20deg_y2mm   |    12.902 |     1.000 |   6.24 | 0.0608349   | yes |      4% |
+		| D20@6.75      | D_finger_into_wall_20deg_y2mm   |    14.303 |     1.000 |   6.75 | 0.0608358   | yes |      5% |
+		| D20@7.26      | D_finger_into_wall_20deg_y2mm   |    15.704 |     1.000 |   7.26 | 0.0608138   | yes |      5% |
+		| D20@7.74      | D_finger_into_wall_20deg_y2mm   |    17.023 |     1.000 |   7.74 | 0.0608357   | yes |      5% |
 		| A30@3.24      | A_finger_30deg_y2mm             |     4.416 |     1.000 |   3.24 | 0.0101853   | yes |     52% |
-		| A30@3.75      | A_finger_30deg_y2mm             |     5.299 |     1.000 |   3.75 | 0.0201512   | yes |     21% |
+		| A30@3.75      | A_finger_30deg_y2mm             |     5.299 |     1.000 |   3.75 | 0.0201512   | yes |     20% |
 		| A30@4.26      | A_finger_30deg_y2mm             |     6.182 |     1.000 |   4.26 | 0.0268571   | yes |     18% |
 		| A30@4.74      | A_finger_30deg_y2mm             |     7.014 |     1.000 |   4.74 | 0.0316613   | yes |     19% |
-		| A30@5.25      | A_finger_30deg_y2mm             |     7.897 |     1.000 |   5.25 | 0.025305    | yes |      4% |
+		| A30@5.25      | A_finger_30deg_y2mm             |     7.897 |     1.000 |   5.25 | 0.025305    | yes |      8% |
 		| A30@5.76      | A_finger_30deg_y2mm             |     8.780 |     1.000 |   5.76 | 0.0251235   | yes |      4% |
 		| A30@6.24      | A_finger_30deg_y2mm             |     9.612 |     1.000 |   6.24 | 0.0251405   | yes |      4% |
 		| A30@6.75      | A_finger_30deg_y2mm             |    10.495 |     1.000 |   6.75 | 0.0251471   | yes |      4% |
@@ -165,7 +165,7 @@ Background:
 		| B30@3.75      | B_double_finger_30deg_y2mm      |     3.299 |     1.000 |   3.75 | 0.0201374   | yes |     20% |
 		| B30@4.26      | B_double_finger_30deg_y2mm      |     4.182 |     1.000 |   4.26 | 0.0268429   | yes |     16% |
 		| B30@4.74      | B_double_finger_30deg_y2mm      |     5.014 |     1.000 |   4.74 | 0.0316788   | yes |     17% |
-		| B30@5.25      | B_double_finger_30deg_y2mm      |     5.897 |     1.000 |   5.25 | 0.025271    | yes |      4% |
+		| B30@5.25      | B_double_finger_30deg_y2mm      |     5.897 |     1.000 |   5.25 | 0.025271    | yes |      8% |
 		| B30@5.76      | B_double_finger_30deg_y2mm      |     6.780 |     1.000 |   5.76 | 0.0251212   | yes |      4% |
 		| B30@6.24      | B_double_finger_30deg_y2mm      |     7.612 |     1.000 |   6.24 | 0.0251408   | yes |      4% |
 		| B30@6.75      | B_double_finger_30deg_y2mm      |     8.495 |     1.000 |   6.75 | 0.0251472   | yes |      4% |
@@ -182,17 +182,17 @@ Background:
 		| B30L@7.26     | B_double_finger_30deg_y2mm      |    -9.379 |     1.000 |   7.26 | 0.0251476   | yes |      4% |
 		| B30L@10.74    | B_double_finger_30deg_y2mm      |   -15.406 |     1.000 |  10.74 | 0.0251476   | yes |      4% |
 		| C30@3.24      | C_stacked_fingers_30deg_y2mm    |     4.416 |     1.000 |   3.24 | 0.0101853   | yes |     52% |
-		| C30@3.75      | C_stacked_fingers_30deg_y2mm    |     5.299 |     1.000 |   3.75 | 0.0201512   | yes |     21% |
+		| C30@3.75      | C_stacked_fingers_30deg_y2mm    |     5.299 |     1.000 |   3.75 | 0.0201512   | yes |     20% |
 		| C30@4.26      | C_stacked_fingers_30deg_y2mm    |     6.182 |     1.000 |   4.26 | 0.0268571   | yes |     18% |
 		| C30@4.74      | C_stacked_fingers_30deg_y2mm    |     7.014 |     1.000 |   4.74 | 0.0316613   | yes |     19% |
 		| C30@5.25      | C_stacked_fingers_30deg_y2mm    |     7.897 |     1.000 |   5.25 | 0.030433    | yes |     21% |
 		| C30@5.76      | C_stacked_fingers_30deg_y2mm    |     8.780 |     1.000 |   5.76 | 0.027193    | yes |     11% |
 		| C30@6.24      | C_stacked_fingers_30deg_y2mm    |     9.612 |     1.000 |   6.24 | 0.0259251   | yes |      5% |
 		| C30@6.75      | C_stacked_fingers_30deg_y2mm    |    10.495 |     1.000 |   6.75 | 0.0251528   | yes |      4% |
-		| C30@7.26      | C_stacked_fingers_30deg_y2mm    |    11.379 |     1.000 |   7.26 | 0.0246911   | yes |      6% |
-		| C30@7.74      | C_stacked_fingers_30deg_y2mm    |    12.210 |     1.000 |   7.74 | 0.0246741   | yes |      6% |
-		| C30@8.25      | C_stacked_fingers_30deg_y2mm    |    13.093 |     1.000 |   8.25 | 0.0247114   | yes |      6% |
-		| C30@8.76      | C_stacked_fingers_30deg_y2mm    |    13.977 |     1.000 |   8.76 | 0.0247873   | yes |      6% |
+		| C30@7.26      | C_stacked_fingers_30deg_y2mm    |    11.379 |     1.000 |   7.26 | 0.0246911   | yes |      4% |
+		| C30@7.74      | C_stacked_fingers_30deg_y2mm    |    12.210 |     1.000 |   7.74 | 0.0246741   | yes |      4% |
+		| C30@8.25      | C_stacked_fingers_30deg_y2mm    |    13.093 |     1.000 |   8.25 | 0.0247114   | yes |      4% |
+		| C30@8.76      | C_stacked_fingers_30deg_y2mm    |    13.977 |     1.000 |   8.76 | 0.0247873   | yes |      5% |
 		| C30@9.24      | C_stacked_fingers_30deg_y2mm    |    14.808 |     1.000 |   9.24 | 0.0251521   | yes |      4% |
 		| C30@9.75      | C_stacked_fingers_30deg_y2mm    |    15.691 |     1.000 |   9.75 | 0.0251482   | yes |      4% |
 		| C30@10.26     | C_stacked_fingers_30deg_y2mm    |    16.575 |     1.000 |  10.26 | 0.0251474   | yes |      4% |
@@ -216,10 +216,10 @@ Background:
 		| C30u@14.76    | C_stacked_fingers_30deg_y2mm    |    17.441 |     1.000 |  14.76 | 0.0251476   | yes |      4% |
 		| C30u@15.24    | C_stacked_fingers_30deg_y2mm    |    18.272 |     1.000 |  15.24 | 0.0251476   | yes |      4% |
 		| D30@3.24      | D_finger_into_wall_30deg_y2mm   |     4.416 |     1.000 |   3.24 | 0.0101853   | yes |     52% |
-		| D30@3.75      | D_finger_into_wall_30deg_y2mm   |     5.299 |     1.000 |   3.75 | 0.0201512   | yes |     21% |
+		| D30@3.75      | D_finger_into_wall_30deg_y2mm   |     5.299 |     1.000 |   3.75 | 0.0201512   | yes |     20% |
 		| D30@4.26      | D_finger_into_wall_30deg_y2mm   |     6.182 |     1.000 |   4.26 | 0.0268571   | yes |     18% |
 		| D30@4.74      | D_finger_into_wall_30deg_y2mm   |     7.014 |     1.000 |   4.74 | 0.0316613   | yes |     19% |
-		| D30@5.25      | D_finger_into_wall_30deg_y2mm   |     7.897 |     1.000 |   5.25 | 0.025305    | yes |      4% |
+		| D30@5.25      | D_finger_into_wall_30deg_y2mm   |     7.897 |     1.000 |   5.25 | 0.025305    | yes |      8% |
 		| D30@5.76      | D_finger_into_wall_30deg_y2mm   |     8.780 |     1.000 |   5.76 | 0.0251235   | yes |      4% |
 		| D30@6.24      | D_finger_into_wall_30deg_y2mm   |     9.612 |     1.000 |   6.24 | 0.0251405   | yes |      4% |
 		| D30@6.75      | D_finger_into_wall_30deg_y2mm   |    10.495 |     1.000 |   6.75 | 0.0251471   | yes |      4% |
@@ -234,20 +234,20 @@ Background:
 		| D30@11.25     | D_finger_into_wall_30deg_y2mm   |    18.289 |     1.000 |  11.25 | 0.0251476   | yes |      4% |
 		| A20t1@3.24    | A_finger_20deg_1mm_y2mm         |     4.659 |     1.000 |   3.24 | 0.0163868   | yes |     35% |
 		| A20t1@3.75    | A_finger_20deg_1mm_y2mm         |     6.061 |     1.000 |   3.75 | 0.0395294   | yes |     13% |
-		| A20t1@4.26    | A_finger_20deg_1mm_y2mm         |     7.462 |     1.000 |   4.26 | 0.0354712   | yes |     10% |
+		| A20t1@4.26    | A_finger_20deg_1mm_y2mm         |     7.462 |     1.000 |   4.26 | 0.0354712   | yes |      5% |
 		| A20t1@4.74    | A_finger_20deg_1mm_y2mm         |     8.781 |     1.000 |   4.74 | 0.0354772   | yes |      8% |
-		| A20t1@5.25    | A_finger_20deg_1mm_y2mm         |    10.182 |     1.000 |   5.25 | 0.0354771   | yes |     10% |
-		| A20t1@5.76    | A_finger_20deg_1mm_y2mm         |    11.583 |     1.000 |   5.76 | 0.0354771   | yes |      8% |
-		| A20t1@6.24    | A_finger_20deg_1mm_y2mm         |    12.902 |     1.000 |   6.24 | 0.0354771   | yes |     10% |
-		| A20t1@6.75    | A_finger_20deg_1mm_y2mm         |    14.303 |     1.000 |   6.75 | 0.0354771   | yes |     10% |
-		| A20t1@7.26    | A_finger_20deg_1mm_y2mm         |    15.704 |     1.000 |   7.26 | 0.0354771   | yes |      8% |
-		| A20t1@7.74    | A_finger_20deg_1mm_y2mm         |    17.023 |     1.000 |   7.74 | 0.0354771   | yes |     10% |
+		| A20t1@5.25    | A_finger_20deg_1mm_y2mm         |    10.182 |     1.000 |   5.25 | 0.0354771   | yes |      6% |
+		| A20t1@5.76    | A_finger_20deg_1mm_y2mm         |    11.583 |     1.000 |   5.76 | 0.0354771   | yes |      3% |
+		| A20t1@6.24    | A_finger_20deg_1mm_y2mm         |    12.902 |     1.000 |   6.24 | 0.0354771   | yes |      4% |
+		| A20t1@6.75    | A_finger_20deg_1mm_y2mm         |    14.303 |     1.000 |   6.75 | 0.0354771   | yes |      3% |
+		| A20t1@7.26    | A_finger_20deg_1mm_y2mm         |    15.704 |     1.000 |   7.26 | 0.0354771   | yes |      4% |
+		| A20t1@7.74    | A_finger_20deg_1mm_y2mm         |    17.023 |     1.000 |   7.74 | 0.0354771   | yes |      4% |
 		| A20t4@3.24    | A_finger_20deg_4mm_y2mm         |     4.659 |     1.000 |   3.24 | 0.0163868   | yes |     35% |
 		| A20t4@3.75    | A_finger_20deg_4mm_y2mm         |     6.061 |     1.000 |   3.75 | 0.0395294   | yes |     13% |
 		| A20t4@4.26    | A_finger_20deg_4mm_y2mm         |     7.462 |     1.000 |   4.26 | 0.0556072   | yes |      5% |
 		| A20t4@4.74    | A_finger_20deg_4mm_y2mm         |     8.781 |     1.000 |   4.74 | 0.0672744   | yes |     11% |
 		| A20t4@5.25    | A_finger_20deg_4mm_y2mm         |    10.182 |     1.000 |   5.25 | 0.0769739   | yes |     12% |
-		| A20t4@5.76    | A_finger_20deg_4mm_y2mm         |    11.583 |     1.000 |   5.76 | 0.0853833   | yes |      6% |
+		| A20t4@5.76    | A_finger_20deg_4mm_y2mm         |    11.583 |     1.000 |   5.76 | 0.0853833   | yes |      5% |
 		| A20t4@6.24    | A_finger_20deg_4mm_y2mm         |    12.902 |     1.000 |   6.24 | 0.0918448   | yes |      6% |
 		| A20t4@6.75    | A_finger_20deg_4mm_y2mm         |    14.303 |     1.000 |   6.75 | 0.0979422   | yes |      5% |
 		| A20t4@7.26    | A_finger_20deg_4mm_y2mm         |    15.704 |     1.000 |   7.26 | 0.0932276   | yes |      4% |
@@ -256,28 +256,28 @@ Background:
 		| W20@1.26      | W_leaning_wall_20deg_y2mm       |     8.957 |     1.000 |   1.26 | 0.0435717   | yes |     22% |
 		| W20@1.74      | W_leaning_wall_20deg_y2mm       |    10.276 |     1.000 |   1.74 | 0.0558775   | yes |      6% |
 		| W20@2.25      | W_leaning_wall_20deg_y2mm       |    11.677 |     1.000 |   2.25 | 0.0606932   | yes |      6% |
-		| W20@2.76      | W_leaning_wall_20deg_y2mm       |    13.078 |     1.000 |   2.76 | 0.0608844   | yes |      6% |
-		| W20@3.24      | W_leaning_wall_20deg_y2mm       |    14.397 |     1.000 |   3.24 | 0.0608364   | yes |      6% |
-		| W20@3.75      | W_leaning_wall_20deg_y2mm       |    15.798 |     1.000 |   3.75 | 0.0608355   | yes |      6% |
+		| W20@2.76      | W_leaning_wall_20deg_y2mm       |    13.078 |     1.000 |   2.76 | 0.0608844   | yes |      5% |
+		| W20@3.24      | W_leaning_wall_20deg_y2mm       |    14.397 |     1.000 |   3.24 | 0.0608364   | yes |      5% |
+		| W20@3.75      | W_leaning_wall_20deg_y2mm       |    15.798 |     1.000 |   3.75 | 0.0608355   | yes |      5% |
 		| W20@4.26      | W_leaning_wall_20deg_y2mm       |    17.199 |     1.000 |   4.26 | 0.0608138   | yes |      5% |
-		| W20@4.74      | W_leaning_wall_20deg_y2mm       |    18.518 |     1.000 |   4.74 | 0.0608357   | yes |      6% |
-		| W20@5.25      | W_leaning_wall_20deg_y2mm       |    19.919 |     1.000 |   5.25 | 0.0608357   | yes |      6% |
-		| W20@5.76      | W_leaning_wall_20deg_y2mm       |    21.320 |     1.000 |   5.76 | 0.0608357   | yes |      6% |
-		| W20@6.24      | W_leaning_wall_20deg_y2mm       |    22.639 |     1.000 |   6.24 | 0.0608357   | yes |      6% |
+		| W20@4.74      | W_leaning_wall_20deg_y2mm       |    18.518 |     1.000 |   4.74 | 0.0608357   | yes |      5% |
+		| W20@5.25      | W_leaning_wall_20deg_y2mm       |    19.919 |     1.000 |   5.25 | 0.0608357   | yes |      5% |
+		| W20@5.76      | W_leaning_wall_20deg_y2mm       |    21.320 |     1.000 |   5.76 | 0.0608357   | yes |      5% |
+		| W20@6.24      | W_leaning_wall_20deg_y2mm       |    22.639 |     1.000 |   6.24 | 0.0608357   | yes |      5% |
 		| W20t1@0.75    | W_leaning_wall_20deg_1mm_y2mm   |     4.808 |     1.000 |   0.75 | 0.0220961   | yes |     47% |
-		| W20t1@1.26    | W_leaning_wall_20deg_1mm_y2mm   |     6.209 |     1.000 |   1.26 | 0.0351722   | yes |     11% |
-		| W20t1@1.74    | W_leaning_wall_20deg_1mm_y2mm   |     7.528 |     1.000 |   1.74 | 0.0354856   | yes |     10% |
-		| W20t1@2.25    | W_leaning_wall_20deg_1mm_y2mm   |     8.929 |     1.000 |   2.25 | 0.035477    | yes |     10% |
-		| W20t1@2.76    | W_leaning_wall_20deg_1mm_y2mm   |    10.331 |     1.000 |   2.76 | 0.0354771   | yes |     10% |
-		| W20t1@3.24    | W_leaning_wall_20deg_1mm_y2mm   |    11.649 |     1.000 |   3.24 | 0.0354771   | yes |      8% |
-		| W20t1@3.75    | W_leaning_wall_20deg_1mm_y2mm   |    13.051 |     1.000 |   3.75 | 0.0354771   | yes |     10% |
-		| W20t1@4.26    | W_leaning_wall_20deg_1mm_y2mm   |    14.452 |     1.000 |   4.26 | 0.0354771   | yes |     10% |
-		| W20t1@4.74    | W_leaning_wall_20deg_1mm_y2mm   |    15.771 |     1.000 |   4.74 | 0.0354771   | yes |      8% |
-		| W20t1@5.25    | W_leaning_wall_20deg_1mm_y2mm   |    17.172 |     1.000 |   5.25 | 0.0354771   | yes |     10% |
-		| W20t1@5.76    | W_leaning_wall_20deg_1mm_y2mm   |    18.573 |     1.000 |   5.76 | 0.0354771   | yes |      8% |
-		| W20t1@6.24    | W_leaning_wall_20deg_1mm_y2mm   |    19.892 |     1.000 |   6.24 | 0.0354771   | yes |     10% |
-		| W20t1@6.75    | W_leaning_wall_20deg_1mm_y2mm   |    21.293 |     1.000 |   6.75 | 0.0354771   | yes |     10% |
-		| W20t1@7.26    | W_leaning_wall_20deg_1mm_y2mm   |    22.694 |     1.000 |   7.26 | 0.0354771   | yes |      8% |
+		| W20t1@1.26    | W_leaning_wall_20deg_1mm_y2mm   |     6.209 |     1.000 |   1.26 | 0.0351722   | yes |      8% |
+		| W20t1@1.74    | W_leaning_wall_20deg_1mm_y2mm   |     7.528 |     1.000 |   1.74 | 0.0354856   | yes |      7% |
+		| W20t1@2.25    | W_leaning_wall_20deg_1mm_y2mm   |     8.929 |     1.000 |   2.25 | 0.035477    | yes |      8% |
+		| W20t1@2.76    | W_leaning_wall_20deg_1mm_y2mm   |    10.331 |     1.000 |   2.76 | 0.0354771   | yes |      4% |
+		| W20t1@3.24    | W_leaning_wall_20deg_1mm_y2mm   |    11.649 |     1.000 |   3.24 | 0.0354771   | yes |      4% |
+		| W20t1@3.75    | W_leaning_wall_20deg_1mm_y2mm   |    13.051 |     1.000 |   3.75 | 0.0354771   | yes |      4% |
+		| W20t1@4.26    | W_leaning_wall_20deg_1mm_y2mm   |    14.452 |     1.000 |   4.26 | 0.0354771   | yes |      4% |
+		| W20t1@4.74    | W_leaning_wall_20deg_1mm_y2mm   |    15.771 |     1.000 |   4.74 | 0.0354771   | yes |      4% |
+		| W20t1@5.25    | W_leaning_wall_20deg_1mm_y2mm   |    17.172 |     1.000 |   5.25 | 0.0354771   | yes |      4% |
+		| W20t1@5.76    | W_leaning_wall_20deg_1mm_y2mm   |    18.573 |     1.000 |   5.76 | 0.0354771   | yes |      3% |
+		| W20t1@6.24    | W_leaning_wall_20deg_1mm_y2mm   |    19.892 |     1.000 |   6.24 | 0.0354771   | yes |      4% |
+		| W20t1@6.75    | W_leaning_wall_20deg_1mm_y2mm   |    21.293 |     1.000 |   6.75 | 0.0354771   | yes |      3% |
+		| W20t1@7.26    | W_leaning_wall_20deg_1mm_y2mm   |    22.694 |     1.000 |   7.26 | 0.0354771   | yes |      4% |
 		| W20t4@0.75    | W_leaning_wall_20deg_4mm_y2mm   |    13.051 |     1.000 |   0.75 | 0.0228303   | yes |     66% |
 		| W20t4@1.26    | W_leaning_wall_20deg_4mm_y2mm   |    14.452 |     1.000 |   1.26 | 0.0443616   | yes |     29% |
 		| W20t4@1.74    | W_leaning_wall_20deg_4mm_y2mm   |    15.771 |     1.000 |   1.74 | 0.0593353   | yes |     12% |
@@ -287,21 +287,21 @@ Background:
 		| W20t4@3.75    | W_leaning_wall_20deg_4mm_y2mm   |    21.293 |     1.000 |   3.75 | 0.0915855   | yes |      4% |
 		| W20t4@4.26    | W_leaning_wall_20deg_4mm_y2mm   |    22.694 |     1.000 |   4.26 | 0.0928469   | yes |      4% |
 		| W30w2@0.99    | W_leaning_wall_30deg_w2mm_y2mm  |     3.715 |     1.000 |   0.99 | 0.0143485   | yes |     14% |
-		| W30w2@2.01    | W_leaning_wall_30deg_w2mm_y2mm  |     5.481 |     1.000 |   2.01 | 0.0162687   | yes |     14% |
-		| W30w2@3.00    | W_leaning_wall_30deg_w2mm_y2mm  |     7.196 |     1.000 |   3.00 | 0.016263    | yes |     14% |
-		| W30w2@3.99    | W_leaning_wall_30deg_w2mm_y2mm  |     8.911 |     1.000 |   3.99 | 0.0162636   | yes |     15% |
-		| W30w2@5.01    | W_leaning_wall_30deg_w2mm_y2mm  |    10.678 |     1.000 |   5.01 | 0.0162629   | yes |     15% |
-		| W30w2@6.00    | W_leaning_wall_30deg_w2mm_y2mm  |    12.392 |     1.000 |   6.00 | 0.0162629   | yes |     15% |
-		| W30w2@6.99    | W_leaning_wall_30deg_w2mm_y2mm  |    14.107 |     1.000 |   6.99 | 0.0162629   | yes |     15% |
-		| W30w2@8.01    | W_leaning_wall_30deg_w2mm_y2mm  |    15.874 |     1.000 |   8.01 | 0.0162629   | yes |     14% |
-		| W30w2@9.00    | W_leaning_wall_30deg_w2mm_y2mm  |    17.588 |     1.000 |   9.00 | 0.0162629   | yes |     15% |
-		| W30w2@9.99    | W_leaning_wall_30deg_w2mm_y2mm  |    19.303 |     1.000 |   9.99 | 0.0162629   | yes |     15% |
-		| W30w2@11.01   | W_leaning_wall_30deg_w2mm_y2mm  |    21.070 |     1.000 |  11.01 | 0.0162629   | yes |     15% |
-		| W30w2@12.00   | W_leaning_wall_30deg_w2mm_y2mm  |    22.785 |     1.000 |  12.00 | 0.0162629   | yes |     15% |
+		| W30w2@2.01    | W_leaning_wall_30deg_w2mm_y2mm  |     5.481 |     1.000 |   2.01 | 0.0162687   | yes |      7% |
+		| W30w2@3.00    | W_leaning_wall_30deg_w2mm_y2mm  |     7.196 |     1.000 |   3.00 | 0.016263    | yes |      7% |
+		| W30w2@3.99    | W_leaning_wall_30deg_w2mm_y2mm  |     8.911 |     1.000 |   3.99 | 0.0162636   | yes |      5% |
+		| W30w2@5.01    | W_leaning_wall_30deg_w2mm_y2mm  |    10.678 |     1.000 |   5.01 | 0.0162629   | yes |      5% |
+		| W30w2@6.00    | W_leaning_wall_30deg_w2mm_y2mm  |    12.392 |     1.000 |   6.00 | 0.0162629   | yes |      5% |
+		| W30w2@6.99    | W_leaning_wall_30deg_w2mm_y2mm  |    14.107 |     1.000 |   6.99 | 0.0162629   | yes |      5% |
+		| W30w2@8.01    | W_leaning_wall_30deg_w2mm_y2mm  |    15.874 |     1.000 |   8.01 | 0.0162629   | yes |      5% |
+		| W30w2@9.00    | W_leaning_wall_30deg_w2mm_y2mm  |    17.588 |     1.000 |   9.00 | 0.0162629   | yes |      5% |
+		| W30w2@9.99    | W_leaning_wall_30deg_w2mm_y2mm  |    19.303 |     1.000 |   9.99 | 0.0162629   | yes |      5% |
+		| W30w2@11.01   | W_leaning_wall_30deg_w2mm_y2mm  |    21.070 |     1.000 |  11.01 | 0.0162629   | yes |      5% |
+		| W30w2@12.00   | W_leaning_wall_30deg_w2mm_y2mm  |    22.785 |     1.000 |  12.00 | 0.0162629   | yes |      5% |
 		| W30w4@0.99    | W_leaning_wall_30deg_w4mm_y2mm  |     5.715 |     1.000 |   0.99 | 0.0163458   | yes |     24% |
 		| W30w4@2.01    | W_leaning_wall_30deg_w4mm_y2mm  |     7.481 |     1.000 |   2.01 | 0.0270484   | yes |     10% |
-		| W30w4@3.00    | W_leaning_wall_30deg_w4mm_y2mm  |     9.196 |     1.000 |   3.00 | 0.0278624   | yes |     10% |
-		| W30w4@3.99    | W_leaning_wall_30deg_w4mm_y2mm  |    10.911 |     1.000 |   3.99 | 0.0278131   | yes |      9% |
+		| W30w4@3.00    | W_leaning_wall_30deg_w4mm_y2mm  |     9.196 |     1.000 |   3.00 | 0.0278624   | yes |      4% |
+		| W30w4@3.99    | W_leaning_wall_30deg_w4mm_y2mm  |    10.911 |     1.000 |   3.99 | 0.0278131   | yes |      7% |
 		| W30w4@5.01    | W_leaning_wall_30deg_w4mm_y2mm  |    12.678 |     1.000 |   5.01 | 0.0278121   | yes |      4% |
 		| W30w4@6.00    | W_leaning_wall_30deg_w4mm_y2mm  |    14.392 |     1.000 |   6.00 | 0.0278119   | yes |      4% |
 		| W30w4@6.99    | W_leaning_wall_30deg_w4mm_y2mm  |    16.107 |     1.000 |   6.99 | 0.0278118   | yes |      4% |
@@ -312,22 +312,22 @@ Background:
 		| W30w4@12.00   | W_leaning_wall_30deg_w4mm_y2mm  |    24.785 |     1.000 |  12.00 | 0.0278118   | yes |      5% |
 		| W30w8@0.99    | W_leaning_wall_30deg_w8mm_y2mm  |     9.715 |     1.000 |   0.99 | 0.016652    | yes |     29% |
 		| W30w8@2.01    | W_leaning_wall_30deg_w8mm_y2mm  |    11.481 |     1.000 |   2.01 | 0.0310347   | yes |      5% |
-		| W30w8@3.00    | W_leaning_wall_30deg_w8mm_y2mm  |    13.196 |     1.000 |   3.00 | 0.0383658   | yes |     16% |
+		| W30w8@3.00    | W_leaning_wall_30deg_w8mm_y2mm  |    13.196 |     1.000 |   3.00 | 0.0383658   | yes |     15% |
 		| W30w8@3.99    | W_leaning_wall_30deg_w8mm_y2mm  |    14.911 |     1.000 |   3.99 | 0.0414443   | yes |     13% |
 		| W30w8@5.01    | W_leaning_wall_30deg_w8mm_y2mm  |    16.678 |     1.000 |   5.01 | 0.0418596   | yes |      8% |
-		| W30w8@6.00    | W_leaning_wall_30deg_w8mm_y2mm  |    18.392 |     1.000 |   6.00 | 0.0418095   | yes |      8% |
-		| W30w8@6.99    | W_leaning_wall_30deg_w8mm_y2mm  |    20.107 |     1.000 |   6.99 | 0.0417877   | yes |      8% |
-		| W30w8@8.01    | W_leaning_wall_30deg_w8mm_y2mm  |    21.874 |     1.000 |   8.01 | 0.0417857   | yes |      8% |
-		| W30w8@9.00    | W_leaning_wall_30deg_w8mm_y2mm  |    23.588 |     1.000 |   9.00 | 0.0417857   | yes |      8% |
-		| W30w8@9.99    | W_leaning_wall_30deg_w8mm_y2mm  |    25.303 |     1.000 |   9.99 | 0.0417859   | yes |      8% |
-		| W30w8@11.01   | W_leaning_wall_30deg_w8mm_y2mm  |    27.070 |     1.000 |  11.01 | 0.0417858   | yes |      8% |
-		| W30w8@12.00   | W_leaning_wall_30deg_w8mm_y2mm  |    28.785 |     1.000 |  12.00 | 0.0417858   | yes |      8% |
+		| W30w8@6.00    | W_leaning_wall_30deg_w8mm_y2mm  |    18.392 |     1.000 |   6.00 | 0.0418095   | yes |      7% |
+		| W30w8@6.99    | W_leaning_wall_30deg_w8mm_y2mm  |    20.107 |     1.000 |   6.99 | 0.0417877   | yes |      7% |
+		| W30w8@8.01    | W_leaning_wall_30deg_w8mm_y2mm  |    21.874 |     1.000 |   8.01 | 0.0417857   | yes |      7% |
+		| W30w8@9.00    | W_leaning_wall_30deg_w8mm_y2mm  |    23.588 |     1.000 |   9.00 | 0.0417857   | yes |      7% |
+		| W30w8@9.99    | W_leaning_wall_30deg_w8mm_y2mm  |    25.303 |     1.000 |   9.99 | 0.0417859   | yes |      7% |
+		| W30w8@11.01   | W_leaning_wall_30deg_w8mm_y2mm  |    27.070 |     1.000 |  11.01 | 0.0417858   | yes |      7% |
+		| W30w8@12.00   | W_leaning_wall_30deg_w8mm_y2mm  |    28.785 |     1.000 |  12.00 | 0.0417858   | yes |      7% |
 		| W30w16@0.99   | W_leaning_wall_30deg_w16mm_y2mm |    17.715 |     1.000 |   0.99 | 0.0166583   | yes |     29% |
 		| W30w16@2.01   | W_leaning_wall_30deg_w16mm_y2mm |    19.481 |     1.000 |   2.01 | 0.0315722   | yes |      5% |
 		| W30w16@3.00   | W_leaning_wall_30deg_w16mm_y2mm |    21.196 |     1.000 |   3.00 | 0.0404463   | yes |     15% |
 		| W30w16@3.99   | W_leaning_wall_30deg_w16mm_y2mm |    22.911 |     1.000 |   3.99 | 0.0467193   | yes |      7% |
 		| W30w16@5.01   | W_leaning_wall_30deg_w16mm_y2mm |    24.678 |     1.000 |   5.01 | 0.0513083   | yes |     12% |
-		| W30w16@6.00   | W_leaning_wall_30deg_w16mm_y2mm |    26.392 |     1.000 |   6.00 | 0.054346    | yes |     15% |
+		| W30w16@6.00   | W_leaning_wall_30deg_w16mm_y2mm |    26.392 |     1.000 |   6.00 | 0.054346    | yes |     14% |
 		| W30w16@6.99   | W_leaning_wall_30deg_w16mm_y2mm |    28.107 |     1.000 |   6.99 | 0.0562288   | yes |     14% |
 		| W30w16@8.01   | W_leaning_wall_30deg_w16mm_y2mm |    29.874 |     1.000 |   8.01 | 0.0571141   | yes |     12% |
 		| W30w16@9.00   | W_leaning_wall_30deg_w16mm_y2mm |    31.588 |     1.000 |   9.00 | 0.0573699   | yes |      9% |
@@ -341,7 +341,7 @@ Background:
 		| W20a20@15.00  | W_leaning_wall_20deg_a20mm_y2mm |    99.688 |     1.000 |  15.00 | 0.173531    | yes |      4% |
 		| W20a20@24.99  | W_leaning_wall_20deg_a20mm_y2mm |   127.136 |     1.000 |  24.99 | 0.181686    | yes |      5% |
 		| Dome48@15.75  | dome_leg_48mm_y2mm              |    11.992 |     1.000 |  15.75 | 0.0361443   | yes |     17% |
-		| Dome48@17.49  | dome_leg_48mm_y2mm              |     8.287 |     1.000 |  17.49 | 0.0645182   | yes |     11% |
+		| Dome48@17.49  | dome_leg_48mm_y2mm              |     8.287 |     1.000 |  17.49 | 0.0645182   | yes |     10% |
 		| Dome96@31.50  | dome_leg_96mm_y2mm              |    23.984 |     1.000 |  31.50 | 0.0490478   | yes |     17% |
 		| Dome96@33.99  | dome_leg_96mm_y2mm              |    19.102 |     1.000 |  33.99 | 0.0724623   | yes |     12% |
 		| K30m2@3.24    | knee_30deg_mid2mm_y2mm          |     2.485 |     1.000 |   3.24 | 0.00948502  | yes |     27% |
@@ -349,13 +349,13 @@ Background:
 		| K30m2@4.26    | knee_30deg_mid2mm_y2mm          |     4.253 |     1.000 |   4.26 | 0.0243094   | yes |     14% |
 		| K30m2@4.74    | knee_30deg_mid2mm_y2mm          |     5.085 |     1.000 |   4.74 | 0.0284764   | yes |     15% |
 		| K30m2@5.25    | knee_30deg_mid2mm_y2mm          |     5.968 |     1.000 |   5.25 | 0.0320157   | yes |     11% |
-		| K30m2@5.76    | knee_30deg_mid2mm_y2mm          |     6.852 |     1.000 |   5.76 | 0.0350358   | yes |     10% |
-		| K30m2@6.24    | knee_30deg_mid2mm_y2mm          |     7.684 |     1.000 |   6.24 | 0.0375351   | yes |     11% |
+		| K30m2@5.76    | knee_30deg_mid2mm_y2mm          |     6.852 |     1.000 |   5.76 | 0.0350358   | yes |      9% |
+		| K30m2@6.24    | knee_30deg_mid2mm_y2mm          |     7.684 |     1.000 |   6.24 | 0.0375351   | yes |     10% |
 		| K30m2@6.75    | knee_30deg_mid2mm_y2mm          |     8.568 |     1.000 |   6.75 | 0.0398356   | yes |     10% |
-		| K30m2@7.26    | knee_30deg_mid2mm_y2mm          |     9.452 |     1.000 |   7.26 | 0.0419205   | yes |      9% |
+		| K30m2@7.26    | knee_30deg_mid2mm_y2mm          |     9.452 |     1.000 |   7.26 | 0.0419205   | yes |      8% |
 		| K30m2@7.74    | knee_30deg_mid2mm_y2mm          |    10.284 |     1.000 |   7.74 | 0.0437872   | yes |      7% |
 		| K30m2@8.25    | knee_30deg_mid2mm_y2mm          |    11.167 |     1.000 |   8.25 | 0.0455685   | yes |      7% |
-		| K30m2@8.76    | knee_30deg_mid2mm_y2mm          |    12.051 |     1.000 |   8.76 | 0.047229    | yes |      7% |
+		| K30m2@8.76    | knee_30deg_mid2mm_y2mm          |    12.051 |     1.000 |   8.76 | 0.047229    | yes |      6% |
 		| K30m2@9.24    | knee_30deg_mid2mm_y2mm          |    12.883 |     1.000 |   9.24 | 0.0487119   | yes |      6% |
 		| K30m2@9.75    | knee_30deg_mid2mm_y2mm          |    13.767 |     1.000 |   9.75 | 0.0502028   | yes |      6% |
 		| K30m4@3.24    | knee_30deg_mid4mm_y2mm          |     4.485 |     1.000 |   3.24 | 0.0110623   | yes |     10% |
@@ -364,16 +364,16 @@ Background:
 		| K30m4@4.74    | knee_30deg_mid4mm_y2mm          |     7.085 |     1.000 |   4.74 | 0.0320491   | yes |     19% |
 		| K30m4@5.25    | knee_30deg_mid4mm_y2mm          |     7.968 |     1.000 |   5.25 | 0.0358415   | yes |     17% |
 		| K30m4@5.76    | knee_30deg_mid4mm_y2mm          |     8.852 |     1.000 |   5.76 | 0.0390227   | yes |     18% |
-		| K30m4@6.24    | knee_30deg_mid4mm_y2mm          |     9.684 |     1.000 |   6.24 | 0.0415384   | yes |     19% |
-		| K30m4@6.75    | knee_30deg_mid4mm_y2mm          |    10.568 |     1.000 |   6.75 | 0.0438038   | yes |     18% |
+		| K30m4@6.24    | knee_30deg_mid4mm_y2mm          |     9.684 |     1.000 |   6.24 | 0.0415384   | yes |     18% |
+		| K30m4@6.75    | knee_30deg_mid4mm_y2mm          |    10.568 |     1.000 |   6.75 | 0.0438038   | yes |     17% |
 		| K30m4@7.26    | knee_30deg_mid4mm_y2mm          |    11.452 |     1.000 |   7.26 | 0.0458064   | yes |     13% |
 		| K30m4@7.74    | knee_30deg_mid4mm_y2mm          |    12.284 |     1.000 |   7.74 | 0.0475538   | yes |     12% |
 		| K30m4@8.25    | knee_30deg_mid4mm_y2mm          |    13.167 |     1.000 |   8.25 | 0.0492053   | yes |     12% |
 		| K30m4@8.76    | knee_30deg_mid4mm_y2mm          |    14.051 |     1.000 |   8.76 | 0.0507269   | yes |     11% |
-		| K30m4@9.24    | knee_30deg_mid4mm_y2mm          |    14.883 |     1.000 |   9.24 | 0.0520668   | yes |     11% |
+		| K30m4@9.24    | knee_30deg_mid4mm_y2mm          |    14.883 |     1.000 |   9.24 | 0.0520668   | yes |     10% |
 		| K30m4@9.75    | knee_30deg_mid4mm_y2mm          |    15.767 |     1.000 |   9.75 | 0.0534167   | yes |     10% |
 		| K30m8@3.24    | knee_30deg_mid8mm_y2mm          |     8.485 |     1.000 |   3.24 | 0.0119734   | yes |      6% |
-		| K30m8@3.75    | knee_30deg_mid8mm_y2mm          |     9.369 |     1.000 |   3.75 | 0.0221878   | yes |     26% |
+		| K30m8@3.75    | knee_30deg_mid8mm_y2mm          |     9.369 |     1.000 |   3.75 | 0.0221878   | yes |     25% |
 		| K30m8@4.26    | knee_30deg_mid8mm_y2mm          |    10.253 |     1.000 |   4.26 | 0.0294739   | yes |     23% |
 		| K30m8@4.74    | knee_30deg_mid8mm_y2mm          |    11.085 |     1.000 |   4.74 | 0.0345451   | yes |     24% |
 		| K30m8@5.25    | knee_30deg_mid8mm_y2mm          |    11.968 |     1.000 |   5.25 | 0.0387781   | yes |     20% |
@@ -384,7 +384,7 @@ Background:
 		| K30m8@7.74    | knee_30deg_mid8mm_y2mm          |    16.284 |     1.000 |   7.74 | 0.051612    | yes |     13% |
 		| K30m8@8.25    | knee_30deg_mid8mm_y2mm          |    17.167 |     1.000 |   8.25 | 0.0533416   | yes |     13% |
 		| K30m8@8.76    | knee_30deg_mid8mm_y2mm          |    18.051 |     1.000 |   8.76 | 0.0549088   | yes |     13% |
-		| K30m8@9.24    | knee_30deg_mid8mm_y2mm          |    18.883 |     1.000 |   9.24 | 0.0562597   | yes |     14% |
+		| K30m8@9.24    | knee_30deg_mid8mm_y2mm          |    18.883 |     1.000 |   9.24 | 0.0562597   | yes |     13% |
 		| K30m8@9.75    | knee_30deg_mid8mm_y2mm          |    19.767 |     1.000 |   9.75 | 0.0576078   | yes |     13% |
 		| K30m12@3.24   | knee_30deg_mid12mm_y2mm         |    12.485 |     1.000 |   3.24 | 0.0121982   | yes |      8% |
 		| K30m12@3.75   | knee_30deg_mid12mm_y2mm         |    13.369 |     1.000 |   3.75 | 0.0225564   | yes |     27% |
@@ -495,18 +495,18 @@ Background:
 		| K20m28@29.01  | knee_20deg_mid28mm_y2mm         |   107.704 |     1.000 |  29.01 | 0.206797    | yes |      4% |
 		| T25m4@0.99    | taper_25deg_mid4mm_y2mm         |     6.123 |     1.000 |   0.99 | 0.0230204   | yes |     32% |
 		| T25m4@2.01    | taper_25deg_mid4mm_y2mm         |     8.310 |     1.000 |   2.01 | 0.0427427   | yes |      5% |
-		| T25m4@3.00    | taper_25deg_mid4mm_y2mm         |    10.434 |     1.000 |   3.00 | 0.0542503   | yes |     10% |
+		| T25m4@3.00    | taper_25deg_mid4mm_y2mm         |    10.434 |     1.000 |   3.00 | 0.0542503   | yes |      9% |
 		| T25m4@3.99    | taper_25deg_mid4mm_y2mm         |    12.557 |     1.000 |   3.99 | 0.0625492   | yes |      6% |
 		| T25m4@5.01    | taper_25deg_mid4mm_y2mm         |    14.744 |     1.000 |   5.01 | 0.0690439   | yes |      6% |
 		| T25m4@6.00    | taper_25deg_mid4mm_y2mm         |    16.867 |     1.000 |   6.00 | 0.0741352   | yes |      6% |
 		| T25m4@6.99    | taper_25deg_mid4mm_y2mm         |    18.990 |     1.000 |   6.99 | 0.0784205   | yes |      5% |
-		| T25m4@8.01    | taper_25deg_mid4mm_y2mm         |    21.178 |     1.000 |   8.01 | 0.0822768   | yes |      5% |
+		| T25m4@8.01    | taper_25deg_mid4mm_y2mm         |    21.178 |     1.000 |   8.01 | 0.0822768   | yes |      4% |
 		| T25m4@9.00    | taper_25deg_mid4mm_y2mm         |    23.301 |     1.000 |   9.00 | 0.085601    | yes |      4% |
 		| T25m4@9.99    | taper_25deg_mid4mm_y2mm         |    25.424 |     1.000 |   9.99 | 0.0886159   | yes |      4% |
 		| T30m4@0.99    | taper_30deg_mid4mm_y2mm         |     5.715 |     1.000 |   0.99 | 0.016532    | yes |     28% |
 		| T30m4@2.01    | taper_30deg_mid4mm_y2mm         |     7.481 |     1.000 |   2.01 | 0.0302596   | yes |      4% |
 		| T30m4@3.00    | taper_30deg_mid4mm_y2mm         |     9.196 |     1.000 |   3.00 | 0.0379873   | yes |     13% |
-		| T30m4@3.99    | taper_30deg_mid4mm_y2mm         |    10.911 |     1.000 |   3.99 | 0.0434423   | yes |     11% |
+		| T30m4@3.99    | taper_30deg_mid4mm_y2mm         |    10.911 |     1.000 |   3.99 | 0.0434423   | yes |     10% |
 		| T30m4@5.01    | taper_30deg_mid4mm_y2mm         |    12.678 |     1.000 |   5.01 | 0.0476672   | yes |     11% |
 		| T30m4@6.00    | taper_30deg_mid4mm_y2mm         |    14.392 |     1.000 |   6.00 | 0.0509008   | yes |     10% |
 		| T30m4@6.99    | taper_30deg_mid4mm_y2mm         |    16.107 |     1.000 |   6.99 | 0.0536853   | yes |     10% |
@@ -514,13 +514,13 @@ Background:
 		| T30m4@9.00    | taper_30deg_mid4mm_y2mm         |    19.588 |     1.000 |   9.00 | 0.058347    | yes |      8% |
 		| T30m4@9.99    | taper_30deg_mid4mm_y2mm         |    21.303 |     1.000 |   9.99 | 0.0603114   | yes |      8% |
 		| T30m104@0.99  | taper_30deg_mid104mm_y2mm       |   105.715 |     1.000 |   0.99 | 0.0166583   | yes |     29% |
-		| T30m104@2.01  | taper_30deg_mid104mm_y2mm       |   107.481 |     1.000 |   2.01 | 0.0315842   | yes |      6% |
+		| T30m104@2.01  | taper_30deg_mid104mm_y2mm       |   107.481 |     1.000 |   2.01 | 0.0315842   | yes |      5% |
 		| T30m104@3.00  | taper_30deg_mid104mm_y2mm       |   109.196 |     1.000 |   3.00 | 0.0406222   | yes |     15% |
 		| T30m104@3.99  | taper_30deg_mid104mm_y2mm       |   110.911 |     1.000 |   3.99 | 0.0473834   | yes |      5% |
 		| T30m104@5.01  | taper_30deg_mid104mm_y2mm       |   112.678 |     1.000 |   5.01 | 0.0527798   | yes |      7% |
 		| T30m104@6.00  | taper_30deg_mid104mm_y2mm       |   114.392 |     1.000 |   6.00 | 0.0570224   | yes |      7% |
-		| T30m104@6.99  | taper_30deg_mid104mm_y2mm       |   116.107 |     1.000 |   6.99 | 0.0607302   | yes |      8% |
-		| T30m104@8.01  | taper_30deg_mid104mm_y2mm       |   117.874 |     1.000 |   8.01 | 0.0640026   | yes |      8% |
+		| T30m104@6.99  | taper_30deg_mid104mm_y2mm       |   116.107 |     1.000 |   6.99 | 0.0607302   | yes |      7% |
+		| T30m104@8.01  | taper_30deg_mid104mm_y2mm       |   117.874 |     1.000 |   8.01 | 0.0640026   | yes |      7% |
 		| T30m104@9.00  | taper_30deg_mid104mm_y2mm       |   119.588 |     1.000 |   9.00 | 0.0667978   | yes |      8% |
 		| T30m104@9.99  | taper_30deg_mid104mm_y2mm       |   121.303 |     1.000 |   9.99 | 0.0693487   | yes |      8% |
 		| Tube16@11.25  | tube_16mm_bore_y2mm             |     4.994 |     1.000 |  11.25 | 0.0124331   | yes |     22% |
@@ -530,4 +530,4 @@ Background:
 		| Tube16L@12.24 | tube_16mm_bore_y2mm             |    -3.403 |     1.000 |  12.24 | 0.0235192   | yes |     10% |
 
 Scenario: Accuracy against the 2D sections of the extruded parts
-	Then the error against the 2D section reference is at most 10%
+	Then the error against the 2D section reference is at most 9%

@@ -1,3 +1,4 @@
+using Clipper2ZLib;
 using NUnit.Framework;
 using StabilityAnalysis;
 
@@ -5,12 +6,44 @@ namespace TestStabilityAnalysis
 {
     /// <summary>
     /// RayCantileverAnalyser.ProfileFlexibility: the flexibility integrals of a cantilever over a piecewise linear
-    /// depth profile, which the cantilever of a ray with a sampled depth profile is built from; and
-    /// RayCantileverAnalyser.FreeCurlDeflection, how far the shrinking sheet curls such a cantilever.
+    /// depth profile, which the cantilever of a ray with a sampled depth profile is built from;
+    /// RayCantileverAnalyser.FreeCurlDeflection, how far the shrinking sheet curls such a cantilever; and the cap
+    /// node, where a walked cantilever stops curling.
     /// </summary>
     [TestFixture]
     public class TaperProfileTests
     {
+        [Test]
+        public void WalkingAFingerPastItsCapLeavesALoneCantileverAsItWas()
+        {
+            // A 2mm finger at 20 degrees: the ray crosses it and reaches 5.85mm where it leaves the top layer. Walked,
+            // the same ray runs on down the wall past its cap, under powder, to a stem 30mm deep. Alone, nothing
+            // loads the part past the cap, so only the curl of the part before it moves the tip, whatever lies beyond.
+            var settings = new StabilityAnalysisSettings(1, new ProcessParameters { PowderMeltPoolDepth = 0.3, SolidMeltPoolDepths = 0.1, totalShrinkage = 0.013 }, 1000, 0.1, 30, 100);
+            var analysisPoint = new Point64(300, 0);
+            var contourPoint = new Point64(0, 0);
+            double exit = 2.13, depth = 5.85;
+            var profile = new[] { (0.5, 1.4), (1.0, 2.7), (1.5, 4.1) };
+
+            Ray Finger() => new Ray(0, exit, depth, exit, true) { DepthProfile = profile };
+            double Deflection(Ray ray) => new RayCantileverAnalyser().ComputeDeflection(
+                new FactorizedPointRays(new List<FactorizedRay> { new FactorizedRay(ray, 1, 1) }, analysisPoint, depth), settings, 0.3, contourPoint);
+
+            var walked = Finger();
+            walked.WalkLength = 11.0;
+            walked.WalkDepth = 30.0;
+            walked.WalkProfile = new[] { (8.0, 21.9), (11.0, 22.4), (11.0, 30.0) };
+            walked.CapDistance = exit;
+
+            double asCast = Deflection(Finger());
+            Assert.That(asCast, Is.GreaterThan(0));
+            Assert.That(Deflection(walked), Is.EqualTo(asCast).Within(1e-9).Percent);
+
+            // Without the cap node the shrinkage would curl the wall all the way down to the stem.
+            walked.CapDistance = double.PositiveInfinity;
+            Assert.That(Deflection(walked), Is.GreaterThan(asCast));
+        }
+
         [Test]
         public void APrismaticBeamGivesTheTextbookFlexibilityAndStiffness()
         {
