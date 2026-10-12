@@ -17,4 +17,8 @@
     <PackageReference Include="Clipper2Z" Version="2.0.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="teststabilityanalysis_core" />
+  </ItemGroup>
+
 </Project>

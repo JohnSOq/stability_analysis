@@ -18,7 +18,7 @@ public class ParallelStabilityAnalyser
 
     // Contour sampling for analysis points. The spacing is the coarseness knob; the corner threshold is what
     // makes coarsening safe, since sharp vertices stay in the sample set at any spacing.
-    private const double AnalysisPointSpacingMm = 1;
+    internal const double AnalysisPointSpacingMm = 1;
     private const double CornerPointThresholdDeg = 135;
     private const double DirectionChangeThresholdDeg = 45;
     // Depth spacing of the slices probed when checking whether a ray connects downwards to its anchor.
@@ -221,7 +221,7 @@ public class ParallelStabilityAnalyser
                 var analysisPoint = _rayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint(contourPoint, inwardNormal, depthLadder, topLayerRegion, 0.3, FullyStableProbeDepthMm, FullyStableWallAngleDeg, out bool fullyStablePoint, out bool structureTooThin);
                 if (fullyStablePoint)
                 {
-                    stabilityRegionValues[i] = CreateSegmentStability(analysisPoint, 0, 0, 0, 0,topLayerRegion.Index,i);
+                    stabilityRegionValues[i] = CreateSegmentStability(analysisPoint, inwardNormal, 0, 0, 0, 0,topLayerRegion.Index,i);
                 }
                 else
                 {
@@ -234,7 +234,7 @@ public class ParallelStabilityAnalyser
             if (grid != null && !grid.RegionReachesPlate(topLayerRegion.Index))
             {
                 for (int i = 0; i < contourPoints.Count; i++)
-                    stabilityRegionValues[i] = CreateUnsupported(contourPoints[i].contourPoint, topLayerRegion.Index, i);
+                    stabilityRegionValues[i] = CreateUnsupported(contourPoints[i].contourPoint, contourPoints[i].inwardNormal, topLayerRegion.Index, i);
                 analysisPoints.Clear();
             }
 
@@ -399,7 +399,7 @@ public class ParallelStabilityAnalyser
             {
                 bool thisOne = true;
             }
-            var (contourPoint, _) = contourPoints[i];
+            var (contourPoint, inwardNormal) = contourPoints[i];
             var factorizedRays = factorizedPointRays[k];
 
             var contourOffset = Math.Sqrt(Clipper.DistanceSqr(analysisPoint, contourPoint)) * Accuracy;
@@ -425,7 +425,7 @@ public class ParallelStabilityAnalyser
                 bool thisOne = true;
             }
 
-            stabilityRegionValues[i] = CreateSegmentStability(contourPoint, deflection, closestAnchorDistance, 0, 0, topLayerRegion.Index,i);
+            stabilityRegionValues[i] = CreateSegmentStability(contourPoint, inwardNormal, deflection, closestAnchorDistance, 0, 0, topLayerRegion.Index,i);
         }
     }
 
@@ -606,19 +606,26 @@ public class ParallelStabilityAnalyser
     }
 
     /// <summary>A point of a region not joined to the build plate: flagged unsupported, -1 in place of a deflection.</summary>
-    private SegmentStability CreateUnsupported(Point64 contourPoint, int regionIndex, int pointIndex)
+    private SegmentStability CreateUnsupported(Point64 contourPoint, Point64 inwardNormal, int regionIndex, int pointIndex)
     {
         Point2D center = new Point2D() { X = contourPoint.X * Accuracy, Y = contourPoint.Y * Accuracy };
-        return new SegmentStability(center, new StabilityValues(0, 0, 0, -1, 0, false, false, true), regionIndex, pointIndex);
+        return new SegmentStability(center, new StabilityValues(0, 0, 0, -1, 0, false, false, true), regionIndex, pointIndex)
+            { InwardNormal = UnitNormal(inwardNormal) };
     }
 
-    private SegmentStability CreateSegmentStability(Point64 contourPoint, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid, int regionIndex,int pointIndex)
+    private SegmentStability CreateSegmentStability(Point64 contourPoint, Point64 inwardNormal, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid, int regionIndex,int pointIndex)
     {
 
         Point2D center = new Point2D() { X = contourPoint.X * Accuracy, Y = contourPoint.Y * Accuracy };
 
         StabilityValues stabilityValues = new StabilityValues(shortestDistanceToMid, distanceToContour, 0, deformation, inwardDistanceToMid, false, false, false);
-        return new SegmentStability(center, stabilityValues,regionIndex,pointIndex);
+        return new SegmentStability(center, stabilityValues,regionIndex,pointIndex) { InwardNormal = UnitNormal(inwardNormal) };
+    }
+
+    private static Point2D UnitNormal(Point64 normal)
+    {
+        double length = Math.Sqrt((double)normal.X * normal.X + (double)normal.Y * normal.Y);
+        return length > 0 ? new Point2D(normal.X / length, normal.Y / length) : new Point2D(0, 0);
     }
 
     /// <summary>

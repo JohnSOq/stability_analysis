@@ -22,6 +22,9 @@ public class SegmentStability
     public StabilityValues Stability { get; }
     public int RegionIndex;
     public int PointIndex;
+
+    /// <summary>The contour's inward normal at the point, unit length - which way the surface there faces.</summary>
+    public Point2D InwardNormal { get; init; }
 }
 
 public class StabilityValues

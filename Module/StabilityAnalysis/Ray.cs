@@ -80,9 +80,10 @@ public class Ray
     public (double Distance, double Depth)[]? WalkProfile;
 
     /// <summary>
-    /// The cap: how far the point's contour reaches in this ray's direction, from the analysis point. A walk
-    /// that runs on past it carries on under powder, outside the top layer, so the shrinkage only curls the
-    /// cantilever out to here - the cap node. Infinite for every ray that was not walked.
+    /// The cap node: where the cantilever's curling part ends, from the analysis point. That is where the walk
+    /// exceeds the contour bound - how far the point's contour reaches in this ray's direction, past which the
+    /// walk carries on under powder - or before, at the walk's first bend, where the wall turns back towards the
+    /// free edge and stops being one beam with the top layer. Infinite for every ray that was not walked.
     /// </summary>
     public double CapDistance = double.PositiveInfinity;
 

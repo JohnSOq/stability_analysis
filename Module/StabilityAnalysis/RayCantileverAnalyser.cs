@@ -355,9 +355,9 @@ public class RayCantileverAnalyser
     }
 
     /// <summary>
-    /// The part of a cantilever's section depths that the shrinkage curls: out to the cap node, where a walk
-    /// ran on past the point's own contour - see Ray.CapDistance. Beyond it the wall lies under powder: no
-    /// sheet re-solidifies on it, so it bends only as the rest of the spider makes it, through the stiffness.
+    /// The part of a cantilever's section depths that the shrinkage curls: out to the cap node, where the walk
+    /// first bent back or ran on past the point's own contour - see Ray.CapDistance. Beyond it the wall is no
+    /// longer one beam with the top layer, so it bends only as the rest of the spider makes it, through the stiffness.
     /// </summary>
     private static List<(double s, double h)> CurlingPart(List<(double s, double h)> nodes, Ray ray, double edgeBehind)
     {

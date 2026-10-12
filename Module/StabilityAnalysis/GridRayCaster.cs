@@ -1220,7 +1220,7 @@ public sealed class GridRayCaster
             {
                 if (!ray.MaxDepthReachesExit || ray.MaxDepth <= 0 || ray.MaxDepth >= deepestLevel - PolygonRayCaster.SliceContactToleranceMm)
                     continue;
-                double cap = Math.Min(ContourReachAlong(contourPaths[i], origin, ray.Orientation), maxRayLengthMm);
+                double contourBound = Math.Min(ContourReachAlong(contourPaths[i], origin, ray.Orientation), maxRayLengthMm);
 
                 var (dx, dy, _, _) = RayDirection(ray.Orientation);
                 var column = Column(origin, ray.Orientation, maxRayLengthMm);
@@ -1258,7 +1258,7 @@ public sealed class GridRayCaster
                     reach = nextReach;
                 }
 
-                trace.Finish(ray, cap, _levelDepth, connectivityLayerDistanceMm);
+                trace.Finish(ray, contourBound, _levelDepth, connectivityLayerDistanceMm);
             }
         }
     }

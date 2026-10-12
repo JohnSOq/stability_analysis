@@ -37,6 +37,8 @@ namespace StabilityAnalysis
             header.Add("layerIndex");
             header.Add("RegionIndex");
             header.Add("PointIndex");
+            header.Add("InwardNormalX");
+            header.Add("InwardNormalY");
             if(newFile||!append)
                 writer.WriteLine(string.Join(',', header));
 
@@ -57,6 +59,8 @@ namespace StabilityAnalysis
                 values.Add(layerIndex.ToString());
                 values.Add(segment.RegionIndex.ToString(CultureInfo.InvariantCulture));
                 values.Add(segment.PointIndex.ToString(CultureInfo.InvariantCulture));
+                values.Add(segment.InwardNormal.X.ToString(CultureInfo.InvariantCulture));
+                values.Add(segment.InwardNormal.Y.ToString(CultureInfo.InvariantCulture));
 
 
                 writer.WriteLine(string.Join(',', values));
