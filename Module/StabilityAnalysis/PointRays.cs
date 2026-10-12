@@ -11,16 +11,16 @@ using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 
-public class RankedRayCastResult
+public class PointRays
 {
-    public List<MidRayRep> Rays;
-    public Point64 rayCastOrigin;
+    public List<Ray> Rays;
+    public Point64 AnalysisPoint;
     public double StableDepth;
 
-    public RankedRayCastResult(List<MidRayRep> rays, Point64 rayCastOrigin, double stableDepth)
+    public PointRays(List<Ray> rays, Point64 analysisPoint, double stableDepth)
     {
         Rays = rays;
-        this.rayCastOrigin = rayCastOrigin;
+        AnalysisPoint = analysisPoint;
         StableDepth = stableDepth;
     }
 }

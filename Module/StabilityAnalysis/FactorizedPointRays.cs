@@ -11,15 +11,15 @@ using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 
-public class FactorizedRankedRayCastResult
+public class FactorizedPointRays
 {
-    public List<FactorizedMidRayRep> Rays;
-    public Point64 rayCastOrigin;
+    public List<FactorizedRay> Rays;
+    public Point64 AnalysisPoint;
     public double StableDepth;
-    public FactorizedRankedRayCastResult(List<FactorizedMidRayRep> rays, Point64 rayCastOrigin, double stableDepth)
+    public FactorizedPointRays(List<FactorizedRay> rays, Point64 analysisPoint, double stableDepth)
     {
         Rays = rays;
-        this.rayCastOrigin = rayCastOrigin;
+        AnalysisPoint = analysisPoint;
         StableDepth = stableDepth;
     }
 }

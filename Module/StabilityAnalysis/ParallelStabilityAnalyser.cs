@@ -25,9 +25,9 @@ public class ParallelStabilityAnalyser
     // Finer costs more Clipper passes; coarser risks breaking the contact chain on a steeply tilted thin
     // wall, where the wall shifts sideways by more than its own thickness between probed slices.
     private const double ConnectivityLayerDistanceMm = 0.1;
-    // Where between tip and anchor each cantilever's depth profile is sampled with TaperProfileResolution.TwoSamples,
-    // as fractions of its ramp depth; see SimplifiedRayCaster.SampleTaperProfiles.
-    private static readonly double[] TaperSampleFractions = { 1.0 / 3.0, 2.0 / 3.0 };
+    // Where between tip and anchor each cantilever's depth profile is sampled with DepthProfileResolution.TwoSamples,
+    // as fractions of its ramp depth; see PolygonRayCaster.SampleDepthProfiles.
+    private static readonly double[] ProfileSampleFractions = { 1.0 / 3.0, 2.0 / 3.0 };
 
     // A contour point needs no stability analysis at all when the material below it falls away no steeper
     // than this angle, measured from horizontal - the classic self-supporting limit. The probe depth only
@@ -40,7 +40,7 @@ public class ParallelStabilityAnalyser
     // so anything at that scale carries no reliable direction.
     private const double MinContourSegmentLengthMm = 0.005;
 
-    SimplifiedRayCaster _rayCaster = new SimplifiedRayCaster(Accuracy);
+    PolygonRayCaster _rayCaster = new PolygonRayCaster(Accuracy);
     public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings, string folder)
     {
 
@@ -56,7 +56,7 @@ public class ParallelStabilityAnalyser
         if (layerThicknesses[0] <= 0 && layers.Count > 1)
             layerThicknesses[0] = layerThicknesses[1]; //a first slice sitting on z=0 carries no height of its own
 
-        var bucketBuilder = new LayerBucketBuilder(ClipperLayers, layerThicknesses, settings.AnchorProbeDepthMm, new List<(double, double)> { (1.0, 0.1), (2.0, 0.2), (6.0, 0.3), (100.0, 0.5) });
+        var ladderBuilder = new DepthLadderBuilder(ClipperLayers, layerThicknesses, settings.ProbeWindowMm, new List<(double, double)> { (1.0, 0.1), (2.0, 0.2), (6.0, 0.3), (100.0, 0.5) });
 
         LayerStabilityAnalysisResult[] stabilityResults = new LayerStabilityAnalysisResult[layers.Count];
         stabilityResults[0] = new LayerStabilityAnalysisResult(new List<SegmentStability>()); //first layer is always stable
@@ -74,7 +74,7 @@ public class ParallelStabilityAnalyser
 
         if (settings.AnalysisType == StabilityAnalysisType.DepthGrid)
         {
-            AnalyseOnDepthGrid(layers, ClipperLayers, bucketBuilder, analysedLayers, settings, stabilityResults);
+            AnalyseOnDepthGrid(layers, ClipperLayers, ladderBuilder, analysedLayers, settings, stabilityResults);
             Console.WriteLine($"writing {allLayersFile} ...");
             ParaViewExporter gridExporter = new ParaViewExporter();
             foreach (int i in analysedLayers)
@@ -82,7 +82,7 @@ public class ParallelStabilityAnalyser
             return stabilityResults.ToList();
         }
 
-        // Each layer's bucket is built from scratch, so nothing ties one layer to the next and they can run
+        // Each layer's ladder is built from scratch, so nothing ties one layer to the next and they can run
         // in parallel. The work inside a layer then stays sequential - nesting the two only oversubscribes
         // the pool. Below one layer per core that trade turns around, which is the case while developing
         // against a handful of layers, so the inner loop keeps its parallelism there instead.
@@ -97,9 +97,9 @@ public class ParallelStabilityAnalyser
 
         void AnalyseLayer(int i)
         {
-            var relevantLayers = bucketBuilder.BuildDepthLayerBucket(i);
-            var rawSlices = bucketBuilder.BuildRawSlices(i);
-            stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(relevantLayers, rawSlices, settings, i, !parallelAcrossLayers);
+            var depthLadder = ladderBuilder.BuildDepthLadder(i);
+            var rawSlices = ladderBuilder.BuildRawSlices(i);
+            stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(depthLadder, rawSlices, settings, i, !parallelAcrossLayers);
 
             int done = System.Threading.Interlocked.Increment(ref completed);
             if (done % reportEvery != 0 && done != analysedLayers.Count)
@@ -135,10 +135,10 @@ public class ParallelStabilityAnalyser
     /// <summary>
     /// The analysis with the rays cast on a DepthMap - see GridRayCaster. The map holds each cell's layer
     /// history, so it is built up one layer after another and every analysed layer is taken as the sweep
-    /// passes it, its points in parallel. Of the depth bucket only the two entries the fully stable check
+    /// passes it, its points in parallel. Of the depth ladder only the two entries the fully stable check
     /// reads are still built as polygons.
     /// </summary>
-    private void AnalyseOnDepthGrid(IReadOnlyList<PolylineLayer> layers, List<Paths64> clipperLayers, LayerBucketBuilder bucketBuilder,
+    private void AnalyseOnDepthGrid(IReadOnlyList<PolylineLayer> layers, List<Paths64> clipperLayers, DepthLadderBuilder ladderBuilder,
         List<int> analysedLayers, StabilityAnalysisSettings settings, LayerStabilityAnalysisResult[] stabilityResults)
     {
         var map = DepthMap.Create(clipperLayers, settings.DepthGridCellMm / Accuracy);
@@ -163,10 +163,10 @@ public class ParallelStabilityAnalyser
             if (!analysed.Contains(i))
                 continue;
 
-            var probeBucket = bucketBuilder.BuildProbeBucket(i, FullyStableProbeDepthMm);
-            var levels = bucketBuilder.BucketLevels(i);
-            var grid = new GridRayCaster(map, i, levels, bucketBuilder.SliceLevels(i), Accuracy, LayerGrid);
-            stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(probeBucket, null, settings, i, true, grid);
+            var probeLevels = ladderBuilder.BuildProbeLevels(i, FullyStableProbeDepthMm);
+            var levels = ladderBuilder.LadderLevels(i);
+            var grid = new GridRayCaster(map, i, levels, ladderBuilder.SliceLevels(i), Accuracy, LayerGrid);
+            stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(probeLevels, null, settings, i, true, grid);
             (previousGrids, layerGrids) = (layerGrids, previousGrids);
             layerGrids.Clear();
 
@@ -181,10 +181,10 @@ public class ParallelStabilityAnalyser
         Console.WriteLine($"done: {analysedLayers.Count} layers in {FormatDuration(watch.Elapsed.TotalSeconds)}");
     }
 
-    private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double, Paths64)> depthLayers, List<(double depth, Paths64 slice)>? rawSlices, StabilityAnalysisSettings settings, int layerIndex, bool parallelWithinLayer, GridRayCaster? grid = null)
+    private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double, Paths64)> depthLadder, List<(double depth, Paths64 slice)>? rawSlices, StabilityAnalysisSettings settings, int layerIndex, bool parallelWithinLayer, GridRayCaster? grid = null)
     {
 
-        var topLayerRegions = LayerRegion.CreateConnectionRegions(depthLayers.Last().Item2);
+        var topLayerRegions = LayerRegion.CreateConnectionRegions(depthLadder.Last().Item2);
         RayCantileverAnalyser analyser = new RayCantileverAnalyser();
 
         // ---- Phase 1 (per region, sequential): contour analysis points + the cheap "already fully stable"
@@ -212,13 +212,13 @@ public class ParallelStabilityAnalyser
             var analysisPoints = new List<(Point64 analysisPoint, int contourPointIndex)>();
             for (int i = 0; i < contourPoints.Count; i++)
             {
-                var (origin, inwardNormal) = contourPoints[i];
+                var (contourPoint, inwardNormal) = contourPoints[i];
                 if (topLayerRegion.Index == 0 && i == 234)
                 {
                     bool unstable = true;
                 }
 
-                var analysisPoint = _rayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint(origin, inwardNormal, depthLayers, topLayerRegion, 0.3, FullyStableProbeDepthMm, FullyStableWallAngleDeg, out bool fullyStablePoint, out bool structureTooThin);
+                var analysisPoint = _rayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint(contourPoint, inwardNormal, depthLadder, topLayerRegion, 0.3, FullyStableProbeDepthMm, FullyStableWallAngleDeg, out bool fullyStablePoint, out bool structureTooThin);
                 if (fullyStablePoint)
                 {
                     stabilityRegionValues[i] = CreateSegmentStability(analysisPoint, 0, 0, 0, 0,topLayerRegion.Index,i);
@@ -286,7 +286,7 @@ public class ParallelStabilityAnalyser
         void RunWorkItem((int regionIndex, List<(Point64 analysisPoint, int contourPointIndex)> points) item)
         {
             var entry = perRegion[item.regionIndex];
-            ProcessAnalysisPoints(item.points, entry.contourPoints, depthLayers, rawSlices, entry.region, settings, analyser, entry.values,layerIndex, grid);
+            ProcessAnalysisPoints(item.points, entry.contourPoints, depthLadder, rawSlices, entry.region, settings, analyser, entry.values,layerIndex, grid);
         }
 
         if (parallelWithinLayer)
@@ -312,7 +312,7 @@ public class ParallelStabilityAnalyser
     // factorization, then deflection + stability per point written back into stabilityRegionValues (safe to
     // call concurrently for disjoint point groups, since each point's contourPointIndex is unique within a region).
     private void ProcessAnalysisPoints(List<(Point64 analysisPoint, int contourPointIndex)> points, List<(Point64 contourPoint, Point64 inwardNormal)> contourPoints,
-        List<(double, Paths64)> depthLayers, List<(double depth, Paths64 slice)>? rawSlices, LayerRegion topLayerRegion, StabilityAnalysisSettings settings, RayCantileverAnalyser analyser,
+        List<(double, Paths64)> depthLadder, List<(double depth, Paths64 slice)>? rawSlices, LayerRegion topLayerRegion, StabilityAnalysisSettings settings, RayCantileverAnalyser analyser,
         SegmentStability[] stabilityRegionValues, int layerIndex, GridRayCaster? grid = null)
     {
         if (points.Count == 0)
@@ -324,39 +324,39 @@ public class ParallelStabilityAnalyser
         }
 
         var analysisPointList = points.Select(t => t.analysisPoint).ToList();
-        var raysInAllDirections = grid != null
-            ? grid.ComputeRankedRays(analysisPointList, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, ConnectivityLayerDistanceMm)
-            : _rayCaster.ComputeRankedRaysInAllDirections(analysisPointList, depthLayers, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
-        // Cap the lever here, before the factorisation or the cantilever model look at these rays, so all
+        var pointRays = grid != null
+            ? grid.CastRays(analysisPointList, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, ConnectivityLayerDistanceMm)
+            : _rayCaster.CastRays(analysisPointList, depthLadder, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
+        // Cap the lever here, before the factorization or the cantilever model look at these rays, so all
         // three agree on where the cantilever ends.
-        foreach (var result in raysInAllDirections)
+        foreach (var result in pointRays)
             foreach (var ray in result.Rays)
-                ray.LeverLength = Math.Min(ray.ClosestMaxDepthIntersection, settings.CantileverLeverLengthMm);
+                ray.CappedAnchorDistance = Math.Min(ray.AnchorDistance, settings.AnchorDistanceCapMm);
 
         if (grid != null)
-            grid.ResolveRampEndDepths(raysInAllDirections, RampFlatToleranceMm, KneeMinLevelsBelowOwnDepth);
+            grid.ResolveRampEndDepths(pointRays, RampFlatToleranceMm, KneeMinLevelsBelowOwnDepth);
         else
-            ResolveRampEndDepths(analysisPointList, raysInAllDirections, depthLayers, topLayerRegion, settings, rawSlices!);
+            ResolveRampEndDepths(analysisPointList, pointRays, depthLadder, topLayerRegion, settings, rawSlices!);
 
         // Rays on a thin tilted wall pivot where the wall reaches its base, not at the wall's inner face -
         // but only as far as the point's own contour carries on in the ray's direction, which is what leaves
         // fingers alone.
         var contourPaths = new List<Path64>(points.Count);
         for (int k = 0; k < points.Count; k++)
-            contourPaths.Add(SimplifiedRayCaster.PathContaining(contourPoints[points[k].contourPointIndex].contourPoint,
+            contourPaths.Add(PolygonRayCaster.PathContaining(contourPoints[points[k].contourPointIndex].contourPoint,
                 topLayerRegion.ContourAndHoles));
         if (grid != null)
-            grid.ExtendTiltedWallLevers(raysInAllDirections, contourPaths, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
+            grid.WalkDownTiltedWalls(pointRays, contourPaths, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
         else
-            _rayCaster.ExtendTiltedWallLevers(raysInAllDirections, contourPaths, rawSlices, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
+            _rayCaster.WalkDownTiltedWalls(pointRays, contourPaths, rawSlices, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
 
 
         // The cantilever's depth profile between tip and anchor, where the underside is curved rather than flat.
-        var taperFractions = settings.TaperProfile == TaperProfileResolution.TwoSamples ? TaperSampleFractions : null;
+        var profileFractions = settings.DepthProfile == DepthProfileResolution.TwoSamples ? ProfileSampleFractions : null;
         if (grid != null)
-            grid.SampleTaperProfiles(raysInAllDirections, taperFractions);
+            grid.SampleDepthProfiles(pointRays, profileFractions);
         else
-            _rayCaster.SampleTaperProfiles(raysInAllDirections, depthLayers, taperFractions);
+            _rayCaster.SampleDepthProfiles(pointRays, depthLadder, profileFractions);
 
         if (grid == null && (layerIndex==129 || layerIndex==132) && topLayerRegion.Index==0)
             for (int kk = 0; kk < points.Count; kk++)
@@ -364,32 +364,32 @@ public class ParallelStabilityAnalyser
                 if (points[kk].contourPointIndex != 64) continue;
                 var one = new List<Point64> { points[kk].analysisPoint };
                 var prof = new List<(double d, double x)>();
-                for (int lvl = 0; lvl < depthLayers.Count; lvl++)
+                for (int lvl = 0; lvl < depthLadder.Count; lvl++)
                 {
-                    var rr = _rayCaster.ComputeRankedRaysInAllDirections(one, depthLayers.Skip(lvl).ToList(), topLayerRegion,
+                    var rr = _rayCaster.CastRays(one, depthLadder.Skip(lvl).ToList(), topLayerRegion,
                         settings.MaxRayLengthMm, settings.RayCount, rawSlices, ConnectivityLayerDistanceMm);
                     if (rr.Count == 0) continue;
                     foreach (var ray in rr[0].Rays)
                         if (Math.Abs(ray.Orientation * 180 / Math.PI - 270) < 0.5 && ray.MaxDepth > 0)
-                            prof.Add((ray.MaxDepth, ray.ClosestMaxDepthIntersection));
+                            prof.Add((ray.MaxDepth, ray.AnchorDistance));
                 }
                 var seen = new HashSet<double>();
                 Console.WriteLine($"PROF L{layerIndex} ori=270 : " + string.Join("  ", prof.Where(t => seen.Add(t.d)).OrderBy(t => t.d).Select(t => $"{t.d:F2}@{t.x:F3}")));
             }
 
-        var selectedRaysAtTip = new List<RankedRayCastResult>(raysInAllDirections.Count);
-        for (int k = 0; k < raysInAllDirections.Count; k++)
+        var spider = new List<PointRays>(pointRays.Count);
+        for (int k = 0; k < pointRays.Count; k++)
         {
-            RankedRayCastResult ray = raysInAllDirections[k];
+            PointRays ray = pointRays[k];
             double maxDepth = ray.StableDepth;
-            var raysForCantilevers = ray.Rays.Where(r => r.MaxDepth == maxDepth || r.AnchoredToGlobalMaxDepth);
-            selectedRaysAtTip.Add(new RankedRayCastResult(raysForCantilevers.ToList(), ray.rayCastOrigin, maxDepth));
+            var cantileverRays = ray.Rays.Where(r => r.MaxDepth == maxDepth || r.AnchoredByDescent);
+            spider.Add(new PointRays(cantileverRays.ToList(), ray.AnalysisPoint, maxDepth));
         }
 
         var edgePoints = points.Select(p => contourPoints[p.contourPointIndex].contourPoint).ToList();
-        var factorizedRayResults = grid != null
-            ? grid.Factorize(selectedRaysAtTip, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0, edgePoints)
-            : _rayCaster.FactorizeRankedRayCastResut(selectedRaysAtTip, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0, edgePoints);
+        var factorizedPointRays = grid != null
+            ? grid.Factorize(spider, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0, edgePoints)
+            : _rayCaster.Factorize(spider, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0, edgePoints);
 
         for (int k = 0; k < points.Count; k++)
         {
@@ -398,11 +398,11 @@ public class ParallelStabilityAnalyser
             {
                 bool thisOne = true;
             }
-            var (origin, _) = contourPoints[i];
-            var factorizedRays = factorizedRayResults[k];
+            var (contourPoint, _) = contourPoints[i];
+            var factorizedRays = factorizedPointRays[k];
 
-            var contourOffset = Math.Sqrt(Clipper.DistanceSqr(analysisPoint, origin)) * Accuracy;
-            double deflection = analyser.ComputeDeflection(factorizedRays, settings, contourOffset, origin);
+            var contourOffset = Math.Sqrt(Clipper.DistanceSqr(analysisPoint, contourPoint)) * Accuracy;
+            double deflection = analyser.ComputeDeflection(factorizedRays, settings, contourOffset, contourPoint);
             
             // A point can come back with no cantilever rays at all - no direction reached a stable layer
             // within the ray cap - so there is nothing to take a minimum over. Note ComputeDeflection
@@ -412,7 +412,7 @@ public class ParallelStabilityAnalyser
             double closestAnchorDistance;
             if (factorizedRays.Rays.Count > 0)
             {
-                closestAnchorDistance = factorizedRays.Rays.Min(r => r.ClosestMaxDepthIntersection);
+                closestAnchorDistance = factorizedRays.Rays.Min(r => r.AnchorDistance);
             }
             else
             {
@@ -424,7 +424,7 @@ public class ParallelStabilityAnalyser
                 bool thisOne = true;
             }
 
-            stabilityRegionValues[i] = CreateSegmentStability(origin, deflection, closestAnchorDistance, 0, 0, topLayerRegion.Index,i);
+            stabilityRegionValues[i] = CreateSegmentStability(contourPoint, deflection, closestAnchorDistance, 0, 0, topLayerRegion.Index,i);
         }
     }
 
@@ -438,7 +438,7 @@ public class ParallelStabilityAnalyser
     }
 
 
-    // How far below a ray's own maximum depth a detected knee has to sit, in bucket levels, before it counts
+    // How far below a ray's own maximum depth a detected knee has to sit, in ladder levels, before it counts
     // as a body rather than the ray's own taper resuming. One level is what every ray produces; a real knee
     // is several.
     private const double KneeMinLevelsBelowOwnDepth = 1.5;
@@ -449,36 +449,36 @@ public class ParallelStabilityAnalyser
     private const double RampFlatToleranceMm = 0.02;
 
     /// <summary>
-    /// Fills MidRayRep.RampEndDepth. A ray's depth profile rises while it is still inside the feature it
-    /// started on and then goes flat as soon as it meets something deep, because the bucket regions are
+    /// Fills Ray.RampEndDepth. A ray's depth profile rises while it is still inside the feature it
+    /// started on and then goes flat as soon as it meets something deep, because the ladder regions are
     /// nested and a deep body lies inside every level above it. That plateau is the body, not the feature,
     /// and taking MaxDepth as the far end of the taper would smear the body's depth back along it.
     ///
-    /// Each ray is judged against its OWN maximum depth, not the bucket's deepest level. A cut-off above a
+    /// Each ray is judged against its OWN maximum depth, not the ladder's deepest level. A cut-off above a
     /// ray's maximum tells us nothing - the ray reports the same depth at the same distance either way - so
-    /// only cut-offs that actually reduce a ray's reported depth carry information. Gating on the bucket
+    /// only cut-offs that actually reduce a ray's reported depth carry information. Gating on the ladder
     /// floor instead silently skipped every ray that stopped even one level short of it, which at a coarse
     /// deep resolution is a tenth of a millimetre and cost whole regions their knee.
     /// </summary>
-    private void ResolveRampEndDepths(List<Point64> analysisPoints, List<RankedRayCastResult> rays,
-        List<(double, Paths64)> depthLayers, LayerRegion topLayerRegion, StabilityAnalysisSettings settings,
+    private void ResolveRampEndDepths(List<Point64> analysisPoints, List<PointRays> rays,
+        List<(double, Paths64)> depthLadder, LayerRegion topLayerRegion, StabilityAnalysisSettings settings,
         List<(double depth, Paths64 slice)> rawSlices)
     {
-        if (rays.Count == 0 || depthLayers.Count < 3)
+        if (rays.Count == 0 || depthLadder.Count < 3)
             return;
 
-        double fullDepth = depthLayers[0].Item1;
+        double fullDepth = depthLadder[0].Item1;
         if (fullDepth <= 0)
             return;
 
-        // Anchor distance as reported against the full bucket, for every ray. The comparison is always against
-        // this, never against a ray's own maximum: a ray that stops short of the bucket floor still shows the
+        // Anchor distance as reported against the full ladder, for every ray. The comparison is always against
+        // this, never against a ray's own maximum: a ray that stops short of the ladder floor still shows the
         // flat profile of whatever body it is sitting on, and judging it by its own depth hid exactly that.
         var ownAnchor = new Dictionary<(int, double), double>();
         for (int p = 0; p < rays.Count; p++)
             foreach (var r in rays[p].Rays)
                 if (r.MaxDepth > 0)
-                    ownAnchor[(p, r.Orientation)] = r.ClosestMaxDepthIntersection;
+                    ownAnchor[(p, r.Orientation)] = r.AnchorDistance;
         if (ownAnchor.Count == 0)
             return;
 
@@ -493,7 +493,7 @@ public class ParallelStabilityAnalyser
             {
                 if (r.MaxDepth <= 0) continue;
                 int lv = 0;
-                while (lv < depthLayers.Count - 1 && depthLayers[lv].Item1 > r.MaxDepth + RampFlatToleranceMm)
+                while (lv < depthLadder.Count - 1 && depthLadder[lv].Item1 > r.MaxDepth + RampFlatToleranceMm)
                     lv++;
                 maxLevelOf[(p, r.Orientation)] = lv;
             }
@@ -502,9 +502,9 @@ public class ParallelStabilityAnalyser
         foreach (var grp in maxLevelOf.GroupBy(kv => kv.Value))
         {
             int probeLevel = grp.Key + 1;
-            if (probeLevel > depthLayers.Count - 2) continue;
+            if (probeLevel > depthLadder.Count - 2) continue;
             var pts = grp.Select(kv => kv.Key.Item1).Distinct().ToList();
-            var moved = EvaluateCut(analysisPoints, pts, probeLevel, depthLayers, topLayerRegion, settings,
+            var moved = EvaluateCut(analysisPoints, pts, probeLevel, depthLadder, topLayerRegion, settings,
                 rawSlices, ownAnchor);
             foreach (var kv in grp)
                 if (!moved.ContainsKey(kv.Key))
@@ -514,16 +514,16 @@ public class ParallelStabilityAnalyser
             return;
 
         // Bisect for the level where the rise resumed. "This cut-off reports a nearer anchor than the full
-        // bucket did" is monotone in the cut-off index - false while the cut is still inside the body, true
+        // ladder did" is monotone in the cut-off index - false while the cut is still inside the body, true
         // once it drops below it - so a bracketed search lands on the exact level. A sweep at fixed fractions
         // of the depth cannot: whether it finds a knee at all depends on where its cut-offs happen to fall
         // relative to it, and two adjacent layers with the same geometry can land on opposite sides.
-        int lastCut = depthLayers.Count - 2;
+        int lastCut = depthLadder.Count - 2;
         var lo = new Dictionary<(int, double), int>();
         var hi = new Dictionary<(int, double), int>();
 
         var shallowest = EvaluateCut(analysisPoints, candidates.Select(k => k.Item1).Distinct().ToList(), lastCut,
-            depthLayers, topLayerRegion, settings, rawSlices, ownAnchor);
+            depthLadder, topLayerRegion, settings, rawSlices, ownAnchor);
         foreach (var key in shallowest.Keys)
             if (candidates.Contains(key))
             {
@@ -545,7 +545,7 @@ public class ParallelStabilityAnalyser
 
             foreach (var kv in mids)
             {
-                var res = EvaluateCut(analysisPoints, kv.Value, kv.Key, depthLayers, topLayerRegion, settings,
+                var res = EvaluateCut(analysisPoints, kv.Value, kv.Key, depthLadder, topLayerRegion, settings,
                     rawSlices, ownAnchor);
                 foreach (var key in hi.Keys.ToList())
                 {
@@ -555,8 +555,8 @@ public class ParallelStabilityAnalyser
             }
         }
 
-        // The comparison above is against the full bucket, which is what lets a ray be judged at all even when
-        // it stops short of the bucket floor. But that also makes every cut-off above such a ray's own
+        // The comparison above is against the full ladder, which is what lets a ray be judged at all even when
+        // it stops short of the ladder floor. But that also makes every cut-off above such a ray's own
         // maximum register as flat - the ray simply cannot reach them, so nothing moves - and the bisection
         // reads that empty stretch as a plateau. The flip it then finds is just the ray's own taper resuming
         // one level below its maximum, which every ray does whether or not a body is under it.
@@ -569,23 +569,23 @@ public class ParallelStabilityAnalyser
             {
                 if (!hi.TryGetValue((p, r.Orientation), out int lvl) || lvl < 1)
                     continue;
-                double kneeDepth = depthLayers[lvl].Item1;
-                double levelHere = depthLayers[lvl - 1].Item1 - kneeDepth;
+                double kneeDepth = depthLadder[lvl].Item1;
+                double levelHere = depthLadder[lvl - 1].Item1 - kneeDepth;
                 if (kneeDepth < r.MaxDepth - KneeMinLevelsBelowOwnDepth * levelHere)
                 {
                     r.RampEndDepth = kneeDepth;
-                    r.RampNextDepth = depthLayers[lvl - 1].Item1;
+                    r.RampNextDepth = depthLadder[lvl - 1].Item1;
                 }
             }
     }
 
     /// <summary>
-    /// Casts the given points against the bucket truncated at <paramref name="cut"/> and returns the rays
-    /// whose anchor comes in nearer than it did against the full bucket - i.e. those for which this cut-off
+    /// Casts the given points against the ladder truncated at <paramref name="cut"/> and returns the rays
+    /// whose anchor comes in nearer than it did against the full ladder - i.e. those for which this cut-off
     /// has dropped below the body and is reading the feature's own taper again.
     /// </summary>
     private Dictionary<(int, double), double> EvaluateCut(List<Point64> analysisPoints, List<int> pointIndices,
-        int cut, List<(double, Paths64)> depthLayers, LayerRegion topLayerRegion, StabilityAnalysisSettings settings,
+        int cut, List<(double, Paths64)> depthLadder, LayerRegion topLayerRegion, StabilityAnalysisSettings settings,
         List<(double depth, Paths64 slice)> rawSlices, Dictionary<(int, double), double> ownAnchor)
     {
         var nearer = new Dictionary<(int, double), double>();
@@ -593,8 +593,8 @@ public class ParallelStabilityAnalyser
             return nearer;
 
         var ordered = pointIndices.OrderBy(i => i).ToList();
-        var res = _rayCaster.ComputeRankedRaysInAllDirections(ordered.Select(i => analysisPoints[i]).ToList(),
-            depthLayers.Skip(cut).ToList(), topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices,
+        var res = _rayCaster.CastRays(ordered.Select(i => analysisPoints[i]).ToList(),
+            depthLadder.Skip(cut).ToList(), topLayerRegion, settings.MaxRayLengthMm, settings.RayCount, rawSlices,
             ConnectivityLayerDistanceMm);
 
         for (int q = 0; q < res.Count; q++)
@@ -602,23 +602,23 @@ public class ParallelStabilityAnalyser
             {
                 var key = (ordered[q], r.Orientation);
                 if (r.MaxDepth > 0 && ownAnchor.TryGetValue(key, out double x0)
-                    && r.ClosestMaxDepthIntersection < x0 - RampFlatToleranceMm)
+                    && r.AnchorDistance < x0 - RampFlatToleranceMm)
                     nearer[key] = r.MaxDepth;
             }
         return nearer;
     }
 
     /// <summary>A point of a region not joined to the build plate: flagged unsupported, -1 in place of a deflection.</summary>
-    private SegmentStability CreateUnsupported(Point64 origin, int regionIndex, int pointIndex)
+    private SegmentStability CreateUnsupported(Point64 contourPoint, int regionIndex, int pointIndex)
     {
-        Point2D center = new Point2D() { X = origin.X * Accuracy, Y = origin.Y * Accuracy };
+        Point2D center = new Point2D() { X = contourPoint.X * Accuracy, Y = contourPoint.Y * Accuracy };
         return new SegmentStability(center, new StabilityValues(0, 0, 0, -1, 0, false, false, true), regionIndex, pointIndex);
     }
 
-    private SegmentStability CreateSegmentStability(Point64 origin, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid, int regionIndex,int pointIndex)
+    private SegmentStability CreateSegmentStability(Point64 contourPoint, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid, int regionIndex,int pointIndex)
     {
 
-        Point2D center = new Point2D() { X = origin.X * Accuracy, Y = origin.Y * Accuracy };
+        Point2D center = new Point2D() { X = contourPoint.X * Accuracy, Y = contourPoint.Y * Accuracy };
 
         StabilityValues stabilityValues = new StabilityValues(shortestDistanceToMid, distanceToContour, 0, deformation, inwardDistanceToMid, false, false, false);
         return new SegmentStability(center, stabilityValues,regionIndex,pointIndex);
@@ -650,7 +650,7 @@ public class ParallelStabilityAnalyser
     /// hole's corner measures 270 degrees (correctly *not* treated as a critical point).
     /// </summary>
     /// <param name="path">Closed contour; the repeated closing vertex is optional.</param>
-    /// <param name="originsAndNormals">Sample points paired with their inward (into-material) unit normal.</param>
+    /// <param name="contourPointsAndNormals">Sample points paired with their inward (into-material) unit normal.</param>
     /// <param name="offset">Inward offset in mm applied to every sample along its own normal.</param>
     /// <param name="spacing">Target distance in mm between successive samples.</param>
     /// <param name="cornerPointThresholdDeg">Interior angle in degrees below which a vertex is always sampled.</param>
@@ -659,10 +659,10 @@ public class ParallelStabilityAnalyser
     /// This is scale free: it bounds how far the contour can turn between samples regardless of how finely
     /// the turn is subdivided, so a small rounded feature gets roughly 360/threshold points around it.
     /// </param>
-    private static void SampleContour(Path64 path, out List<(Point64, Point64)> originsAndNormals,
+    private static void SampleContour(Path64 path, out List<(Point64, Point64)> contourPointsAndNormals,
         double offset, double spacing, double cornerPointThresholdDeg, double directionChangeThresholdDeg)
     {
-        originsAndNormals = new List<(Point64, Point64)>();
+        contourPointsAndNormals = new List<(Point64, Point64)>();
 
         if (spacing <= 0)
             throw new ArgumentOutOfRangeException(nameof(spacing), spacing, "Spacing must be positive.");
@@ -795,28 +795,28 @@ public class ParallelStabilityAnalyser
         samples.Sort((x, y) => x.arcMm.CompareTo(y.arcMm));
 
         // Walk the sorted samples once, advancing a single segment cursor.
-        originsAndNormals.Capacity = samples.Count;
+        contourPointsAndNormals.Capacity = samples.Count;
         int segment = 0;
         foreach (var (arcMm, forcedIndex) in samples)
         {
             while (segment < n - 1 && arcMm >= arcAtVertexMm[segment] + segmentLengthMm[segment])
                 segment++;
 
-            Point64 origin, inwardNormal;
+            Point64 contourPoint, inwardNormal;
             if (forcedIndex >= 0)
             {
-                origin = forcedPoint[forcedIndex];
+                contourPoint = forcedPoint[forcedIndex];
                 inwardNormal = forcedNormal[forcedIndex];
             }
             else
             {
                 double t = Math.Clamp((arcMm - arcAtVertexMm[segment]) / segmentLengthMm[segment], 0, 1);
                 Point64 a = vertices[segment], b = vertices[(segment + 1) % n];
-                origin = new Point64(a.X + t * (b.X - a.X), a.Y + t * (b.Y - a.Y));
+                contourPoint = new Point64(a.X + t * (b.X - a.X), a.Y + t * (b.Y - a.Y));
                 inwardNormal = segmentNormal[segment];
             }
 
-            originsAndNormals.Add((origin + new Point64(inwardNormal, offset), inwardNormal));
+            contourPointsAndNormals.Add((contourPoint + new Point64(inwardNormal, offset), inwardNormal));
         }
     }
 

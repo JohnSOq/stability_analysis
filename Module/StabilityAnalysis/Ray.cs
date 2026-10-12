@@ -4,11 +4,11 @@ using StabilityAnalysis;
 /// <summary>
 /// representation of a ray which analyses distance to mid and distance to contour only.
 /// </summary>
-public class MidRayRep
+public class Ray
 {
-    public double ClosestMaxDepthIntersection;
+    public double AnchorDistance;
     public double Orientation;
-    public double ClosestContourIntersection;
+    public double ExitDistance;
     public double MaxDepth;
 
     /// <summary>
@@ -17,20 +17,20 @@ public class MidRayRep
     /// way out. Such a ray is anchored all the way to the contour even if it did not reach the deepest depth
     /// found at this analysis point.
     /// </summary>
-    public bool MaxDepthReachesContour;
+    public bool MaxDepthReachesExit;
 
     /// <summary>
     /// True when a continuous run of material connects this ray to the deepest anchor found at its analysis
     /// point, established by walking down the un-intersected slices (see
-    /// SimplifiedRayCaster.ResolveAnchoringByDescent). Lets a ray on a tilted wall count as anchored even
+    /// PolygonRayCaster.ResolveAnchoringByDescent). Lets a ray on a tilted wall count as anchored even
     /// though it never reached the deepest depth itself, while still rejecting a floating shelf.
     /// </summary>
-    public bool AnchoredToGlobalMaxDepth;
+    public bool AnchoredByDescent;
 
     /// <summary>
     /// Depth at which this ray's own taper stops rising, i.e. the last depth reached strictly nearer than
     /// the anchor. Where a thin feature runs into a much deeper body - a finger growing off a block - the
-    /// depths from here up to MaxDepth are all first reached at the same distance, because the bucket
+    /// depths from here up to MaxDepth are all first reached at the same distance, because the ladder
     /// regions are nested and the body sits inside every one of them. That plateau is the body, not the
     /// feature, so taking MaxDepth as the far end of the taper smears the body's depth back along the
     /// feature and makes it far too stiff. Equals MaxDepth when there is no such plateau, which is the
@@ -47,36 +47,36 @@ public class MidRayRep
 
     /// <summary>
     /// Free length of the outer cantilever: the distance to this ray's anchor, but never longer than
-    /// StabilityAnalysisSettings.CantileverLeverLengthMm. Capped here rather than in the cantilever model so
+    /// StabilityAnalysisSettings.AnchorDistanceCapMm. Capped here rather than in the cantilever model so
     /// that everything downstream agrees on where the cantilever ends - the mid region begins there, and the
-    /// shrinkage factorisation for that region is sampled there. Reading the uncapped anchor instead left a
-    /// stretch between the two that belonged to neither, and had the factorisation characterising material
+    /// shrinkage factorization for that region is sampled there. Reading the uncapped anchor instead left a
+    /// stretch between the two that belonged to neither, and had the factorization characterising material
     /// well beyond the span it was weighting.
     ///
-    /// ClosestMaxDepthIntersection stays as measured: the taper slope is inferred from the depth the ray
+    /// AnchorDistance stays as measured: the taper slope is inferred from the depth the ray
     /// actually reached and the distance it took to get there, so that pair has to survive the cap.
     /// </summary>
-    public double LeverLength;
+    public double CappedAnchorDistance;
 
     /// <summary>
     /// Free length and base depth of this ray's cantilever when it sits on a thin tilted wall that carries on
-    /// down past the top contour - see SimplifiedRayCaster.ExtendTiltedWallLevers. Zero when not extended,
+    /// down past the top contour - see PolygonRayCaster.WalkDownTiltedWalls. Zero when not extended,
     /// which is every ray except those. Seen from the side such a wall is a solid lever of the full height it
     /// runs down, not a sheet as deep as the wall is thick, so the cantilever takes both its span and its root
     /// depth from where the walk down the wall ended.
     ///
     /// Deliberately kept on the ray and nowhere else: the point's StableDepth, the ray selection, the
-    /// factorisation and the mid region all still see the ray as it was cast.
+    /// factorization and the mid region all still see the ray as it was cast.
     /// </summary>
-    public double TiltedWallLeverLength;
-    public double TiltedWallDepth;
+    public double WalkLength;
+    public double WalkDepth;
 
     /// <summary>
     /// Where along the ray a few intermediate depths are first reached, shallowest first - see
-    /// SimplifiedRayCaster.SampleTaperProfiles. With the tip and the ray's own end point they give the
+    /// PolygonRayCaster.SampleDepthProfiles. With the tip and the ray's own end point they give the
     /// cantilever's real depth profile instead of a straight taper between the two. Null when not sampled.
     /// </summary>
-    public (double Distance, double Depth)[]? TaperSamples;
+    public (double Distance, double Depth)[]? DepthProfile;
 
     /// <summary>
     /// Grid ray caster only: for every level of the depth ladder, deepest first, where along the ray it is
@@ -84,62 +84,62 @@ public class MidRayRep
     /// </summary>
     internal double[]? LevelEntry;
 
-    /// <summary>The free length the cantilever is built on: the walked lever for a ray on a thin tilted wall, otherwise LeverLength.</summary>
-    public double CantileverLeverLength => TiltedWallDepth > 0 ? TiltedWallLeverLength : LeverLength;
+    /// <summary>The distance to the cantilever's end: the walked length for a walked ray, otherwise CappedAnchorDistance.</summary>
+    public double EndDistance => WalkDepth > 0 ? WalkLength : CappedAnchorDistance;
 
     /// <summary>
     /// The part of the cantilever's lever that runs along the top surface, out to where the ray leaves the top
     /// layer contour. For every ray that was not walked this is the whole lever.
     /// </summary>
-    public double SurfaceLeverLength => Math.Min(CantileverLeverLength, ClosestContourIntersection);
+    public double LengthBeforeExit => Math.Min(EndDistance, ExitDistance);
 
     /// <summary>
     /// The part of the lever beyond the top contour, which only the walk down a tilted wall can reach - see
-    /// SimplifiedRayCaster.ExtendTiltedWallLevers. Zero for every ray that was not walked.
+    /// PolygonRayCaster.WalkDownTiltedWalls. Zero for every ray that was not walked.
     /// </summary>
-    public double SubsurfaceLeverLength => CantileverLeverLength - SurfaceLeverLength;
+    public double LengthPastExit => EndDistance - LengthBeforeExit;
 
-    public MidRayRep( double orientation, double closestContourIntersection, double maxDepth, double closestMaxDepthIntersection, bool maxDepthReachesContour = false)
+    public Ray( double orientation, double exitDistance, double maxDepth, double anchorDistance, bool maxDepthReachesExit = false)
     {
         Orientation = orientation;
-        ClosestContourIntersection = closestContourIntersection;
+        ExitDistance = exitDistance;
         MaxDepth = maxDepth;
-        ClosestMaxDepthIntersection = closestMaxDepthIntersection;
-        MaxDepthReachesContour = maxDepthReachesContour;
+        AnchorDistance = anchorDistance;
+        MaxDepthReachesExit = maxDepthReachesExit;
         RampEndDepth = maxDepth;
-        LeverLength = closestMaxDepthIntersection;
+        CappedAnchorDistance = anchorDistance;
     }
 }
 
-public class FactorizedMidRayRep : MidRayRep
+public class FactorizedRay : Ray
 {
     /// <summary>
     /// How much of the anchor's motion the cantilever keeps, from the mid region of the top layer around its middle -
-    /// see SimplifiedRayCaster.FactorizeTipSide. 1 unless more of it lies on the tip's side of that point than on the
+    /// see PolygonRayCaster.FactorizeTipSide. 1 unless more of it lies on the tip's side of that point than on the
     /// anchor's, and 1 where the ray has no mid region.
     /// </summary>
-    public double FactorizationAtMid;
-    public double FactorizationDownCenter;
+    public double MidFactor;
+    public double CenterFactor;
 
     /// <summary>
     /// How much of the shrinkage moment the cantilever keeps, from the overhang of the top layer around its middle -
-    /// see SimplifiedRayCaster.FactorizeTipSide. 1 unless more of it lies on the tip's side of that point than on the
+    /// see PolygonRayCaster.FactorizeTipSide. 1 unless more of it lies on the tip's side of that point than on the
     /// anchor's, as around the cantilevers of a dome, where the ring wraps round the tip side.
     /// </summary>
-    public double FactorizationDownMiddle = 1.0;
+    public double OverhangFactor = 1.0;
 
-    public FactorizedMidRayRep(MidRayRep baseRayRep, double factorizationAtMid, double factorizationDownCenter,
-        double factorizationDownMiddle = 1.0) : base(baseRayRep.Orientation, baseRayRep.ClosestContourIntersection, baseRayRep.MaxDepth, baseRayRep.ClosestMaxDepthIntersection, baseRayRep.MaxDepthReachesContour)
+    public FactorizedRay(Ray baseRay, double midFactor, double centerFactor,
+        double overhangFactor = 1.0) : base(baseRay.Orientation, baseRay.ExitDistance, baseRay.MaxDepth, baseRay.AnchorDistance, baseRay.MaxDepthReachesExit)
     {
-        RampEndDepth = baseRayRep.RampEndDepth;
-        RampNextDepth = baseRayRep.RampNextDepth;
-        LeverLength = baseRayRep.LeverLength;
-        TiltedWallLeverLength = baseRayRep.TiltedWallLeverLength;
-        TiltedWallDepth = baseRayRep.TiltedWallDepth;
-        TaperSamples = baseRayRep.TaperSamples;
-        FactorizationAtMid = factorizationAtMid;
-        FactorizationDownCenter = factorizationDownCenter;
-        FactorizationDownMiddle = factorizationDownMiddle;
+        RampEndDepth = baseRay.RampEndDepth;
+        RampNextDepth = baseRay.RampNextDepth;
+        CappedAnchorDistance = baseRay.CappedAnchorDistance;
+        WalkLength = baseRay.WalkLength;
+        WalkDepth = baseRay.WalkDepth;
+        DepthProfile = baseRay.DepthProfile;
+        MidFactor = midFactor;
+        CenterFactor = centerFactor;
+        OverhangFactor = overhangFactor;
     }
 }
 

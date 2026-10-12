@@ -17,7 +17,7 @@ namespace TestStabilityAnalysis
         private static StabilityAnalysisSettings Settings(StabilityAnalysisType type)
         {
             var process = new ProcessParameters { PowderMeltPoolDepth = 0.3, SolidMeltPoolDepths = 0.1, totalShrinkage = 0.013 };
-            return new StabilityAnalysisSettings(midDeformationScale: 1, process, cantileverLeverLengthMm: 1000.0, 0.1, 30, 100, type)
+            return new StabilityAnalysisSettings(midDeformationScale: 1, process, anchorDistanceCapMm: 1000.0, 0.1, 30, 100, type)
             {
                 RayCount = 40,
                 SanitizeLayerGeometry = false

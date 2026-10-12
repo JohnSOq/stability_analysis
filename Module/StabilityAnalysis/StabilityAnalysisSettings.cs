@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 /// <summary>How the rays of the stability analysis are cast.</summary>
 public enum StabilityAnalysisType
 {
-    /// <summary>Clipped against the polygons of each layer's depth bucket - see SimplifiedRayCaster.</summary>
+    /// <summary>Clipped against the polygons of each layer's depth ladder - see PolygonRayCaster.</summary>
     Polygon,
 
     /// <summary>
@@ -25,8 +25,8 @@ public enum StabilityAnalysisType
     DepthGrid
 }
 
-/// <summary>Where a cantilever ray's depth profile between tip and anchor is sampled - see SimplifiedRayCaster.SampleTaperProfiles.</summary>
-public enum TaperProfileResolution
+/// <summary>Where a cantilever ray's depth profile between tip and anchor is sampled - see PolygonRayCaster.SampleDepthProfiles.</summary>
+public enum DepthProfileResolution
 {
     /// <summary>
     /// At every level of the depth ladder: the profile as finely as the ladder holds it. A few samples snap to
@@ -64,7 +64,7 @@ public class StabilityAnalysisSettings
     /// depths over the same span, so the angle enters through how fast the section thickens rather than
     /// through the span alone.
     ///
-    /// Paired with AnchorProbeDepthMm: a ray reaches the probe depth at probeDepth/tan(overhang), so setting
+    /// Paired with ProbeWindowMm: a ray reaches the probe depth at probeDepth/tan(overhang), so setting
     /// the cap equal to the probe depth makes it bind at exactly 45 degrees. Everything shallower than that -
     /// which is everything still analysed, since FullyStableWallAngleDeg resolves 45 degrees and above as
     /// self-supporting - gets the full lever, while locally well-anchored rays keep their short one.
@@ -90,7 +90,7 @@ public class StabilityAnalysisSettings
     /// term for an anchor that is itself displaced, which is the same gap that leaves the hollow cone
     /// backwards.
     /// </summary>
-    public double CantileverLeverLengthMm;
+    public double AnchorDistanceCapMm;
 
     /// <summary>
     /// Vertical spacing between analysed layers, in mm. Only every nth slice is analysed, n chosen so the
@@ -100,15 +100,15 @@ public class StabilityAnalysisSettings
     public double AnalysisLayerHeightMm;
 
     /// <summary>
-    /// How deep below the top layer the depth bucket is built, in mm. This is what a ray walks down to find
+    /// How deep below the top layer the depth ladder is built, in mm. This is what a ray walks down to find
     /// its anchor, so it bounds every reported StableDepth and therefore the section depth the cantilever
-    /// model sees. Note it no longer sets the cantilever's free length - see CantileverLeverLengthMm - but it
+    /// model sees. Note it no longer sets the cantilever's free length - see AnchorDistanceCapMm - but it
     /// still caps the taper slope a ray can measure, and deepening it costs a Clipper intersection per extra
-    /// bucket entry on every analysed layer.
+    /// ladder entry on every analysed layer.
     /// </summary>
-    public double AnchorProbeDepthMm;
+    public double ProbeWindowMm;
 
-    /// <summary>Number of directions in each ray fan. Also the resolution of the shrinkage factorisation.</summary>
+    /// <summary>Number of directions in each ray fan. Also the resolution of the shrinkage factorization.</summary>
     public int RayCount = 40;
 
     /// <summary>
@@ -127,25 +127,25 @@ public class StabilityAnalysisSettings
     /// <summary>Cell size of the depth map, in mm, for StabilityAnalysisType.DepthGrid.</summary>
     public double DepthGridCellMm = 0.05;
 
-    /// <summary>How finely each cantilever's depth profile is sampled - see TaperProfileResolution.</summary>
-    public TaperProfileResolution TaperProfile = TaperProfileResolution.EveryLevel;
+    /// <summary>How finely each cantilever's depth profile is sampled - see DepthProfileResolution.</summary>
+    public DepthProfileResolution DepthProfile = DepthProfileResolution.EveryLevel;
 
     /// <summary>
-    /// Whether each cantilever's shrinkage moment is scaled by FactorizedMidRayRep.FactorizationDownMiddle, the
+    /// Whether each cantilever's shrinkage moment is scaled by FactorizedRay.OverhangFactor, the
     /// balance of top layer material around the middle of the cantilever.
     /// </summary>
-    public bool FactorizeShrinkageAtCantileverMiddle = true;
+    public bool UseOverhangFactor = true;
 
     public StabilityAnalysisSettings(double midDeformationScale, ProcessParameters processParameters,
-        double cantileverLeverLengthMm, double analysisLayerHeightMm, double anchorProbeDepthMm, double maxRayLengthMm,
+        double anchorDistanceCapMm, double analysisLayerHeightMm, double probeWindowMm, double maxRayLengthMm,
         StabilityAnalysisType analysisType = StabilityAnalysisType.Polygon)
     {
         AnalysisType = analysisType;
         MidDeformationScale = midDeformationScale;
         ProcessParameters = processParameters;
-        CantileverLeverLengthMm = cantileverLeverLengthMm;
+        AnchorDistanceCapMm = anchorDistanceCapMm;
         AnalysisLayerHeightMm = analysisLayerHeightMm;
-        AnchorProbeDepthMm = anchorProbeDepthMm;
+        ProbeWindowMm = probeWindowMm;
         MaxRayLengthMm = maxRayLengthMm;
     }
 }

@@ -11,13 +11,13 @@ using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 
-public class SingleLayerRayCastResult
+public class RayFan
 {
-    public List<(double, double)> Orientation2ClosesContourIntersection;
+    public List<(double, double)> Reaches;
 
-    public SingleLayerRayCastResult(List<(double, double)> orientation2ClosesContourIntersection)
+    public RayFan(List<(double, double)> reaches)
     {
-        Orientation2ClosesContourIntersection = orientation2ClosesContourIntersection;
+        Reaches = reaches;
     }
 }
 

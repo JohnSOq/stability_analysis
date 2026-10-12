@@ -9,20 +9,20 @@ public class RayCantileverAnalyser
     #region cantilever spider with factorization
     /// <param name="contourOffset">Distance from the contour point in to the analysis point the rays start from, in mm.</param>
     /// <param name="contourPoint">The contour point itself - the real free edge.</param>
-    public double ComputeDeflection(FactorizedRankedRayCastResult rays, StabilityAnalysisSettings settings, double contourOffset, Point64 contourPoint)
+    public double ComputeDeflection(FactorizedPointRays rays, StabilityAnalysisSettings settings, double contourOffset, Point64 contourPoint)
     {
         double[] globalStiffnessMatrix = new double[6];//K11, K12, K13,K22, K23, K33
         double[] globalRHS = new double[3];
 
         // The inward normal: the analysis point sits contourOffset in from the contour point along it.
-        double nx = rays.rayCastOrigin.X - contourPoint.X, ny = rays.rayCastOrigin.Y - contourPoint.Y;
+        double nx = rays.AnalysisPoint.X - contourPoint.X, ny = rays.AnalysisPoint.Y - contourPoint.Y;
         double norm = Math.Sqrt(nx * nx + ny * ny);
         if (norm > 0) { nx /= norm; ny /= norm; }
 
-        foreach (var cantileverRep in rays.Rays)
+        foreach (var cantilever in rays.Rays)
         {
-            double edgeBehind = norm > 0 ? EdgeBehind(cantileverRep.Orientation, nx, ny, contourOffset) : 0.0;
-            AddStiffnessAndRHS(cantileverRep, settings, rays.StableDepth, ref globalStiffnessMatrix, ref globalRHS,contourOffset, edgeBehind);
+            double edgeBehind = norm > 0 ? EdgeBehind(cantilever.Orientation, nx, ny, contourOffset) : 0.0;
+            AddCantilever(cantilever, settings, rays.StableDepth, ref globalStiffnessMatrix, ref globalRHS,contourOffset, edgeBehind);
         }
         return Solve3x3Symmetric(globalStiffnessMatrix, globalRHS);
 
@@ -103,68 +103,67 @@ public class RayCantileverAnalyser
     /// <summary>Number of points whose stiffness system came out non-finite. Should stay at zero.</summary>
     public static int NonFiniteSystemCount => _nonFiniteSystemCount;
 
-    // A cantilever cannot be shorter than this. lDown is a free length that divides the bending stiffness,
+    // A cantilever cannot be shorter than this. endDistance is a free length that divides the bending stiffness,
     // so zero gives infinite stiffness and poisons the whole assembled system. Below this the point is
     // effectively sitting on its own anchor and the deflection is negligible anyway, so the floor changes
     // nothing physical - it only removes the singularity.
     private const double MinCantileverLengthMm = 0.001;
 
     /// <param name="edgeBehind">Distance back along the ray from the analysis point to the free edge - see EdgeBehind.</param>
-    private void AddStiffnessAndRHS(FactorizedMidRayRep ray, StabilityAnalysisSettings settings, double layerDepth,ref double[] globalStiffness,ref double[] globalLoad,double contourOffset, double edgeBehind)
+    private void AddCantilever(FactorizedRay ray, StabilityAnalysisSettings settings, double stableDepth,ref double[] globalStiffness,ref double[] globalLoad,double contourOffset, double edgeBehind)
     {
        
         //compute bending stiffness
         // The free length is where this ray actually reaches its anchor, but never longer than the
-        // configured lever - see StabilityAnalysisSettings.CantileverLeverLengthMm for why an uncapped one
+        // configured lever - see StabilityAnalysisSettings.AnchorDistanceCapMm for why an uncapped one
         // locks the ratio between two overhang angles. The cap only ever shortens: a ray that anchors early,
         // for instance one running straight into a support rib, keeps its genuinely short lever and the
         // stiffness that comes with it. Letting the cap lengthen such a ray instead handed a point sitting
-        // against a rib the full lever arm, and since a base rotation moves the tip by theta*lDown whatever
+        // against a rib the full lever arm, and since a base rotation moves the tip by theta*endDistance whatever
         // the section, no amount of stiffness from the rib could offset it.
-        double measuredAnchor = Math.Max(ray.ClosestMaxDepthIntersection, MinCantileverLengthMm);
-        double lDown = Math.Max(Math.Max(ray.LeverLength, contourOffset), MinCantileverLengthMm);
+        double anchorDistance = Math.Max(ray.AnchorDistance, MinCantileverLengthMm);
+        double endDistance = Math.Max(Math.Max(ray.CappedAnchorDistance, contourOffset), MinCantileverLengthMm);
 
-        // The ray measured one point of the taper - layerDepth reached at measuredAnchor - so their ratio is
-        // its slope, and re-evaluating at the capped lever keeps the section consistent with the span being
+        // The ray measured one point of its depth profile - rampDepth reached at anchorDistance - so their ratio
+        // is its slope, and re-evaluating at the capped lever keeps the section consistent with the span being
         // used. Because the lever never exceeds the anchor, this only ever interpolates inside geometry the
-        // probe actually saw; the Min is for the degenerate case where the contourOffset floor lifts lDown
+        // probe actually saw; the Min is for the degenerate case where the contourOffset floor lifts endDistance
         // past a near-zero anchor, and stops the section being extrapolated to a depth nothing measured.
-        // The taper is this ray's own, so it runs to where the ray's depth stopped rising - see
-        // MidRayRep.RampEndDepth. layerDepth (the point's stable depth) still governs midThickness below:
-        // the deep body the ray runs into is exactly the mid region, and belongs there rather than in the
-        // cantilever's own section.
-        double rampDepth = Math.Min(ray.RampEndDepth, layerDepth);
-        double depthAtLever = Math.Min(rampDepth * lDown / measuredAnchor, rampDepth);
+        // The depth profile is this ray's own, so it runs to where the ray's depth stopped rising - see
+        // Ray.RampEndDepth. The deeper body the ray runs into beyond is the mid region, and belongs there
+        // rather than in the cantilever's own section.
+        double rampDepth = Math.Min(ray.RampEndDepth, stableDepth);
+        double depthAtEnd = Math.Min(rampDepth * endDistance / anchorDistance, rampDepth);
 
         // A ray on a thin tilted wall that runs on down past the top contour: the walk down that wall found
         // where it pivots and how deep the wall is there, so the cantilever is that lever of that height - see
-        // SimplifiedRayCaster.ExtendTiltedWallLevers. Both come from the walk, which measured them together.
-        if (ray.TiltedWallDepth > 0)
+        // PolygonRayCaster.WalkDownTiltedWalls. Both come from the walk, which measured them together.
+        if (ray.WalkDepth > 0)
         {
-            lDown = Math.Max(Math.Max(ray.TiltedWallLeverLength, contourOffset), MinCantileverLengthMm);
-            depthAtLever = ray.TiltedWallDepth;
+            endDistance = Math.Max(Math.Max(ray.WalkLength, contourOffset), MinCantileverLengthMm);
+            depthAtEnd = ray.WalkDepth;
         }
 
         // A ray whose depth profile was sampled between tip and anchor follows that profile rather than a
-        // straight taper - see SimplifiedRayCaster.SampleTaperProfiles and AddProfiledCantilever.
-        if (ray.TaperSamples is { Length: > 0 })
+        // straight taper - see PolygonRayCaster.SampleDepthProfiles and AddProfiledCantilever.
+        if (ray.DepthProfile is { Length: > 0 })
         {
-            AddProfiledCantilever(ray, settings, lDown, edgeBehind, measuredAnchor, rampDepth, globalStiffness, globalLoad);
+            AddProfiledCantilever(ray, settings, endDistance, edgeBehind, anchorDistance, rampDepth, globalStiffness, globalLoad);
             return;
         }
 
         // Everything above is measured from the analysis point, which sits contourOffset in from the edge.
         // The cantilever itself runs from the free edge, where only the melt pool is there, so its span is
         // longer by the way back to it - see EdgeBehind. The mid region still begins where the lever ends.
-        double lever = lDown + edgeBehind;
+        double lever = endDistance + edgeBehind;
 
         // The outer cantilever is tapered: at the free tip only the pass that just solidified is there, while
         // at the anchored base the whole stable depth carries load. Both ends are stated explicitly rather
         // than folded into one averaged depth, because the bending stiffness and the shrinkage load weight
         // that taper differently.
-        double hTip = settings.ProcessParameters.PowderMeltPoolDepth;
-        double hBase = settings.ProcessParameters.PowderMeltPoolDepth + depthAtLever;
-        double hBend = TaperedEquivalentDepth(hBase, hTip);
+        double lip = settings.ProcessParameters.PowderMeltPoolDepth;
+        double rootDepth = settings.ProcessParameters.PowderMeltPoolDepth + depthAtEnd;
+        double hBend = TaperedEquivalentDepth(rootDepth, lip);
         var I_eff = hBend * hBend * hBend / 12;
         var a = 12 * I_eff / (lever * lever * lever);
         double b = 6 * I_eff / (lever * lever);
@@ -191,15 +190,15 @@ public class RayCantileverAnalyser
         // ShrinkageTipMoment, which turns that curl, integrated over the cantilever's own depth profile, into
         // the tip moment that bends this cantilever as far.
         //
-        // Not scaled by FactorizationDownCenter. That factor balances how far the TOP layer reaches ahead of
+        // Not scaled by CenterFactor. That factor balances how far the TOP layer reaches ahead of
         // the point against how far it reaches behind, so on a thin wall it measures the wall's thickness:
         // 0.74 across 2mm against 0.88 across 4mm on the inward ray, 0.29 against 0.40 at 45 degrees. Once a
-        // ray on such a wall is walked down to its base (MidRayRep.TiltedWallDepth) its cantilever stands for
+        // ray on such a wall is walked down to its base (Ray.WalkDepth) its cantilever stands for
         // the whole wall, and a load weighted by the top layer's strip made the 2mm cone deflect three
         // quarters of the 4mm one where the FE has them equal. Measured over all 89 FE reference points,
         // dropping it takes the error from 29.2% to 25.2% of reference RMS - the test's own 13 points from
         // 2.54% to 1.97% - and lifts the half-dome curve centres by 65-73%, the direction the FE wants.
-        double m_eff = ShrinkageTipMoment(new[] { (0.0, hTip), (lever, hBase) }, settings.ProcessParameters, I_eff, lever) * DownMiddleFactor(ray, settings);
+        double m_eff = ShrinkageTipMoment(new[] { (0.0, lip), (lever, rootDepth) }, settings.ProcessParameters, I_eff, lever) * OverhangFactorOf(ray, settings);
         double localTipMoment = -m_eff;
 
 
@@ -208,15 +207,14 @@ public class RayCantileverAnalyser
         // left the stretch between the capped lever and the anchor in neither, and made the driving load
         // depend on where the anchor happened to land rather than on how much material lies beyond the span
         // being analysed.
-        var midLength = ray.ClosestContourIntersection - lDown;
+        var span = ray.ExitDistance - endDistance;
         // The depth the cantilever attaches over, which is its own base section - not the stable depth read
         // at the tip. The 2D reference the anchor's motion is fitted to has the cantilever's root exactly that
         // deep, on a body taken as unbounded below, so the body's own thickness never enters. Using the
         // tip's stable depth made the rotation depend on how much part happened to lie under the point being
         // analysed: on a uniform bar, two points at different heights got 3.00 and 6.12 for a region that is
         // identical in both cases.
-        var midThickness = hBase;
-        double anchorRotation = -GetAnchorRotation(settings.ProcessParameters, midLength, midThickness)*MidFactor(ray)*settings.MidDeformationScale; //negative rotation = tip goes up
+        double anchorRotation = -GetAnchorRotation(settings.ProcessParameters, span, rootDepth)*ray.MidFactor*settings.MidDeformationScale; //negative rotation = tip goes up
         double localTipForce = -6* I_eff * anchorRotation / (lever * lever) ;
         double localTipMomentFromAnchor = -2 * I_eff * anchorRotation / lever;
         localTipMoment += localTipMomentFromAnchor;
@@ -240,11 +238,11 @@ public class RayCantileverAnalyser
     /// takes K (-theta L, theta). The shrinkage moment comes from the same profile - see ShrinkageTipMoment.
     /// Torsion keeps the single-depth form, on the depth that gives the same tip deflection per tip force.
     /// </summary>
-    private void AddProfiledCantilever(FactorizedMidRayRep ray, StabilityAnalysisSettings settings, double lDown,
-        double edgeBehind, double measuredAnchor, double rampDepth, double[] globalStiffness, double[] globalLoad)
+    private void AddProfiledCantilever(FactorizedRay ray, StabilityAnalysisSettings settings, double endDistance,
+        double edgeBehind, double anchorDistance, double rampDepth, double[] globalStiffness, double[] globalLoad)
     {
         var process = settings.ProcessParameters;
-        double hTip = process.PowderMeltPoolDepth;
+        double lip = process.PowderMeltPoolDepth;
 
         // Samples at the same distance - a cliff, every level from the shallow one down entered at once - come
         // deepest first, so the profile steps straight to the deepest of them.
@@ -254,17 +252,17 @@ public class RayCantileverAnalyser
         // depth already under the analysis point is simply the line's depth there. Measured from the analysis
         // point instead, with depth 0 put there, they sat 0.04-0.08mm above the line on a straight 20 degree
         // finger and stiffened every straight wall.
-        double lever = lDown + edgeBehind;
+        double lever = endDistance + edgeBehind;
         var profile = new List<(double s, double depth)> { (0.0, 0.0) };
-        foreach (var (distance, depth) in ray.TaperSamples!)
+        foreach (var (distance, depth) in ray.DepthProfile!)
         {
             var last = profile[^1];
-            if (edgeBehind + distance > last.s && distance < measuredAnchor && depth > last.depth && depth < rampDepth)
+            if (edgeBehind + distance > last.s && distance < anchorDistance && depth > last.depth && depth < rampDepth)
                 profile.Add((edgeBehind + distance, depth));
         }
         // Where the ramp ends in a cliff, its last level was crossed before the anchor, and the depth at the anchor
         // lies between that level and the next one, which the ray only reached at the cliff itself - see
-        // MidRayRep.RampNextDepth. The probe sees nothing in between, so taking the level made every such anchor up
+        // Ray.RampNextDepth. The probe sees nothing in between, so taking the level made every such anchor up
         // to one level too shallow - 1.32 instead of 1.54mm on a 20 degree finger - and the anchor's rotation grows
         // as that depth shrinks. The ramp's own slope, carried on to the anchor, finds the depth, held inside that
         // bracket.
@@ -275,18 +273,18 @@ public class RayCantileverAnalyser
             var (s0, d0) = profile[^2];
             var (s1, d1) = profile[^1];
             if (s1 > s0 && d1 > d0)
-                anchorDepth = Math.Clamp(d1 + (d1 - d0) / (s1 - s0) * (edgeBehind + measuredAnchor - s1), rampDepth, nextDepth);
+                anchorDepth = Math.Clamp(d1 + (d1 - d0) / (s1 - s0) * (edgeBehind + anchorDistance - s1), rampDepth, nextDepth);
         }
-        profile.Add((edgeBehind + measuredAnchor, anchorDepth));
-        if (ray.TiltedWallDepth > anchorDepth && ray.TiltedWallLeverLength > measuredAnchor)
-            profile.Add((edgeBehind + ray.TiltedWallLeverLength, ray.TiltedWallDepth));
+        profile.Add((edgeBehind + anchorDistance, anchorDepth));
+        if (ray.WalkDepth > anchorDepth && ray.WalkLength > anchorDistance)
+            profile.Add((edgeBehind + ray.WalkLength, ray.WalkDepth));
 
         // The same profile as section depths over the lever: cut at the lever, or held at the ramp depth
         // beyond the end point where the lever is floored past it.
         var nodes = new List<(double s, double h)>();
         for (int k = 0; k < profile.Count && profile[k].s < lever; k++)
-            nodes.Add((profile[k].s, hTip + profile[k].depth));
-        nodes.Add((lever, hTip + DepthAlong(profile, lever)));
+            nodes.Add((profile[k].s, lip + profile[k].depth));
+        nodes.Add((lever, lip + DepthAlong(profile, lever)));
 
         // One equivalent depth for every stiffness term, as for a straight taper: the one a prismatic beam
         // needs for the same tip deflection under a tip force, the integral of s^2/I. On a straight taper
@@ -300,13 +298,13 @@ public class RayCantileverAnalyser
         double a = 12 * I_eff / (lever * lever * lever);
         double b = 6 * I_eff / (lever * lever);
         double d = 4 * I_eff / lever;
-        double g = RectTorsionConstant(hBend, hTip) / (2.0 * (1.0 + 0.3) * lever);
+        double g = RectTorsionConstant(hBend, lip) / (2.0 * (1.0 + 0.3) * lever);
 
-        double hBase = nodes[^1].h;
-        double m_eff = ShrinkageTipMoment(nodes, process, I_eff, lever) * DownMiddleFactor(ray, settings);
+        double rootDepth = nodes[^1].h;
+        double m_eff = ShrinkageTipMoment(nodes, process, I_eff, lever) * OverhangFactorOf(ray, settings);
 
-        double midLength = ray.ClosestContourIntersection - lDown;
-        double anchorRotation = -GetAnchorRotation(process, midLength, hBase) * MidFactor(ray) * settings.MidDeformationScale;
+        double span = ray.ExitDistance - endDistance;
+        double anchorRotation = -GetAnchorRotation(process, span, rootDepth) * ray.MidFactor * settings.MidDeformationScale;
         double localTipForce = -6 * I_eff * anchorRotation / (lever * lever);
         double localTipMoment = -m_eff - 2 * I_eff * anchorRotation / lever;
 
@@ -324,13 +322,12 @@ public class RayCantileverAnalyser
     }
 
     // The share of its shrinkage moment a cantilever keeps where the top layer around its middle reaches further
-    // to the tip's side than to the anchor's - see FactorizedMidRayRep.FactorizationDownMiddle.
+    // to the tip's side than to the anchor's - see FactorizedRay.OverhangFactor.
     // The shares a cantilever keeps of what the mid region and its own overhang drive - see
-    // FactorizedMidRayRep.FactorizationAtMid and FactorizationDownMiddle.
-    private static double MidFactor(FactorizedMidRayRep ray) => ray.FactorizationAtMid;
+    // FactorizedRay.MidFactor and OverhangFactor.
 
-    private static double DownMiddleFactor(FactorizedMidRayRep ray, StabilityAnalysisSettings settings) =>
-        settings.FactorizeShrinkageAtCantileverMiddle ? ray.FactorizationDownMiddle : 1.0;
+    private static double OverhangFactorOf(FactorizedRay ray, StabilityAnalysisSettings settings) =>
+        settings.UseOverhangFactor ? ray.OverhangFactor : 1.0;
 
     private static double DepthAlong(List<(double s, double depth)> profile, double at)
     {
@@ -456,15 +453,15 @@ public class RayCantileverAnalyser
     /// so it is dominated by the root, and simply averaging the two end depths under-predicts the stiffness
     /// by 30-40% at the tapers seen here.
     /// </summary>
-    private static double TaperedEquivalentDepth(double hBase, double hTip)
+    private static double TaperedEquivalentDepth(double rootDepth, double lip)
     {
-        double r = hTip / hBase;
+        double r = lip / rootDepth;
         double d = r - 1.0;
         // J -> 1/3 as the taper vanishes, where the closed form is 0/0; fall back to its series there.
         double J = Math.Abs(d) < 1e-3
             ? 1.0 / 3.0 - 0.25 * d
             : (1.5 + Math.Log(r) + 0.5 * r * r - 2.0 * r) / (d * d * d);
-        return hBase / Math.Cbrt(3.0 * J);
+        return rootDepth / Math.Cbrt(3.0 * J);
     }
 
     static double RectTorsionConstant(double h, double t = 1.0)
@@ -497,11 +494,10 @@ public class RayCantileverAnalyser
     private const double AnchorRotationSpanFactor = 1.6533;
     private const double AnchorRotationSpanExponent = 1.3732;
 
-    private double GetAnchorRotation(ProcessParameters process, double midlengths, double midHeight)
+    private double GetAnchorRotation(ProcessParameters process, double span, double rootDepth)
     {
-        double span = Math.Max(midlengths, 0.0);
-        double saturation = 1.0 - Math.Exp(-Math.Pow(span / (AnchorRotationSpanFactor * midHeight), AnchorRotationSpanExponent));
-        return AnchorRotationScale * process.totalShrinkage * process.SolidMeltPoolDepths / midHeight * saturation;
+        double saturation = 1.0 - Math.Exp(-Math.Pow(Math.Max(span, 0.0) / (AnchorRotationSpanFactor * rootDepth), AnchorRotationSpanExponent));
+        return AnchorRotationScale * process.totalShrinkage * process.SolidMeltPoolDepths / rootDepth * saturation;
     }
 
     #endregion

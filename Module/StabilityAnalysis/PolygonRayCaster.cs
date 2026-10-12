@@ -3,12 +3,12 @@ using Microsoft.VisualBasic;
 
 namespace StabilityAnalysis;
 
-public class SimplifiedRayCaster
+public class PolygonRayCaster
 {
     private readonly double Clipper2MMSCale;
     private readonly double MM2ClipperScale;
 
-    public SimplifiedRayCaster(double clipper2MmsCale)
+    public PolygonRayCaster(double clipper2MmsCale)
     {
         Clipper2MMSCale = clipper2MmsCale;
         MM2ClipperScale = 1.0/clipper2MmsCale;
@@ -24,7 +24,7 @@ public class SimplifiedRayCaster
     /// only a vertical or inward-leaning wall, 45 the classic self-supporting limit.
     /// </param>
     public Point64 CheckRankOfPointAndComputeOfsettedAnalysisPoint(Point64 contourPoint, Point64 inwardNormal,
-        List<(double, Paths64)> depthLayers, LayerRegion layerRegion, double contourOffset, double stableProbeDepth,
+        List<(double, Paths64)> depthLadder, LayerRegion layerRegion, double contourOffset, double stableProbeDepth,
         double stableAngleDeg, out bool fullyStablePoint,out bool structureTooThin)
     {
         Point64 testPoint;
@@ -39,7 +39,7 @@ public class SimplifiedRayCaster
         double probeDepth = 0;
         Paths64 probeLayer = null;
         double smallestDeviation = double.MaxValue;
-        foreach (var (depth, layer) in depthLayers)
+        foreach (var (depth, layer) in depthLadder)
         {
             if (depth <= 0)
                 continue; //the top layer itself carries no depth information
@@ -95,25 +95,25 @@ public class SimplifiedRayCaster
 
 
     /// <summary>
-    /// Casts a fan of rays from every analysis point. depthLayers and layerRegion are shared by all points;
+    /// Casts a fan of rays from every analysis point. depthLadder and layerRegion are shared by all points;
     /// only the ray-cast origin varies per entry. The result at index i corresponds to analysisPoints[i].
     ///
     /// Every (point, direction) ray is batched into a handful of Clipper64.Execute calls:
     ///  - one Execute for the top-layer-contour intersection, across ALL points and ALL rays at once;
     ///  - one Execute per depth layer for the "find the nearest mid layer" search, across only the rays that
     ///    are still unresolved at that depth, so each ray drops out once it gets its first hit.
-    /// Total Execute calls is O(depthLayers.Count), independent of how many points/rays are being cast,
-    /// instead of O(pointCount * rayCount * depthLayers.Count) for a ray-at-a-time implementation.
+    /// Total Execute calls is O(depthLadder.Count), independent of how many points/rays are being cast,
+    /// instead of O(pointCount * rayCount * depthLadder.Count) for a ray-at-a-time implementation.
     ///
     /// To recover which output segment belongs to which (point, ray) pair after batching, every ray's
     /// endpoints are tagged with a unique id in Point64.Z (requires the Clipper2Z/USINGZ build), and a
     /// ZCallback propagates that id onto any newly created intersection point.
     /// </summary>
-    public List<RankedRayCastResult> ComputeRankedRaysInAllDirections(List<Point64> analysisPoints, List<(double, Paths64)> depthLayers, LayerRegion layerRegion,
+    public List<PointRays> CastRays(List<Point64> analysisPoints, List<(double, Paths64)> depthLadder, LayerRegion layerRegion,
          double maxRayLengths, int rayCount, List<(double depth, Paths64 slice)> rawSlices = null, double connectivityLayerDistanceMm = 0)
     {
         int pointCount = analysisPoints.Count;
-        var results = new List<RankedRayCastResult>(pointCount);
+        var results = new List<PointRays>(pointCount);
         if (pointCount == 0)
             return results;
 
@@ -167,7 +167,7 @@ public class SimplifiedRayCaster
 
         // --- Step 2: batched mid-layer search. Process depth layers in order, dropping each ray out of the
         // active set as soon as it gets its first hit. ---
-        var midRayReps = new MidRayRep[rayTagCount];
+        var midRayReps = new Ray[rayTagCount];
         var stillActive = new HashSet<long>(Enumerable.Range(1, rayTagCount).Select(i => (long)i));
         double reachesContourToleranceSqr = Math.Pow(DepthRegionReachesContourToleranceMm / Clipper2MMSCale, 2);
 
@@ -177,9 +177,9 @@ public class SimplifiedRayCaster
         var midClosestPoint = new Point64[rayTagCount];
         var midReachesContour = new bool[rayTagCount];
 
-        for (int stableIndex = 0; stableIndex < depthLayers.Count && stillActive.Count > 0; stableIndex++)
+        for (int stableIndex = 0; stableIndex < depthLadder.Count && stillActive.Count > 0; stableIndex++)
         {
-            var stableLayer = depthLayers[stableIndex].Item2;
+            var stableLayer = depthLadder[stableIndex].Item2;
 
             var midRays = new List<(long tag, Point64 origin, Point64 end)>(stillActive.Count);
             foreach (var tag in stillActive)
@@ -224,8 +224,8 @@ public class SimplifiedRayCaster
                 double angle = r * angleStep;
 
                 midRayReps[ix] = foundConnectedMid
-                    ? new MidRayRep(angle, firstContourIntersection[ix], depthLayers[stableIndex].Item1, closestMidIntersection, midReachesContour[ix])
-                    : new MidRayRep(angle, firstContourIntersection[ix], 0, closestMidIntersection);
+                    ? new Ray(angle, firstContourIntersection[ix], depthLadder[stableIndex].Item1, closestMidIntersection, midReachesContour[ix])
+                    : new Ray(angle, firstContourIntersection[ix], 0, closestMidIntersection);
 
                 resolvedThisLayer.Add(tag);
             }
@@ -234,11 +234,11 @@ public class SimplifiedRayCaster
                 stillActive.Remove(tag);
         }
 
-        // --- Step 3: assemble one RankedRayCastResult per analysis point ---
+        // --- Step 3: assemble one PointRays per analysis point ---
         var pointMaxDepth = new double[pointCount];
         for (int p = 0; p < pointCount; p++)
         {
-            var rays = new List<MidRayRep>();
+            var rays = new List<Ray>();
             for (int r = 0; r < rayCount; r++)
             {
                 var rep = midRayReps[p * rayCount + r];
@@ -249,13 +249,13 @@ public class SimplifiedRayCaster
             if (rays.Count == 0)
             {
                 pointMaxDepth[p] = 1;
-                results.Add(new RankedRayCastResult(rays, analysisPoints[p], 1));
+                results.Add(new PointRays(rays, analysisPoints[p], 1));
             }
             else
             {
                 double maxDepth = rays.Max(c => c.MaxDepth);
                 pointMaxDepth[p] = maxDepth;
-                results.Add(new RankedRayCastResult(rays, analysisPoints[p], maxDepth));
+                results.Add(new PointRays(rays, analysisPoints[p], maxDepth));
             }
         }
 
@@ -268,7 +268,7 @@ public class SimplifiedRayCaster
 
     /// <summary>
     /// A ray that only reached a shallow depth can still be properly anchored: on a tilted wall the material
-    /// continues downwards and outwards, just not within the current contour. The depth bucket cannot show
+    /// continues downwards and outwards, just not within the current contour. The depth ladder cannot show
     /// this because every entry is intersected with the current layer, so this works on the un-intersected
     /// slices instead.
     ///
@@ -281,7 +281,7 @@ public class SimplifiedRayCaster
     /// Only rays that reached the contour at a depth below their point's maximum are candidates, which on
     /// real geometry is a small percentage, so the walk is cheap despite being iterative.
     /// </summary>
-    private void ResolveAnchoringByDescent(MidRayRep[] midRayReps, Point64[] rayOrigin, double[] pointMaxDepth,
+    private void ResolveAnchoringByDescent(Ray[] midRayReps, Point64[] rayOrigin, double[] pointMaxDepth,
         List<(double depth, Paths64 slice)> rawSlices, int rayCount, double maxRayLengths, double angleStep,
         double connectivityLayerDistanceMm)
     {
@@ -292,7 +292,7 @@ public class SimplifiedRayCaster
         for (int ix = 0; ix < midRayReps.Length; ix++)
         {
             var rep = midRayReps[ix];
-            if (rep == null || !rep.MaxDepthReachesContour)
+            if (rep == null || !rep.MaxDepthReachesExit)
                 continue;
             if (rep.MaxDepth <= 0 || rep.MaxDepth >= pointMaxDepth[ix / rayCount])
                 continue; // no depth reached, or already at the point's deepest anchor
@@ -340,7 +340,7 @@ public class SimplifiedRayCaster
                 double entry = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[0])) * Clipper2MMSCale;
                 double exit = Math.Sqrt(Clipper.DistanceSqr(rayOrigin[ix], path[1])) * Clipper2MMSCale;
                 // the stretch the ray is actually on: the first segment at or beyond where it entered
-                if (entry <= midRayReps[ix].ClosestMaxDepthIntersection + SliceContactToleranceMm && exit > reach[ix])
+                if (entry <= midRayReps[ix].AnchorDistance + SliceContactToleranceMm && exit > reach[ix])
                     reach[ix] = exit;
             });
 
@@ -400,7 +400,7 @@ public class SimplifiedRayCaster
                 reach[ix] = extended[ix];
                 if (s == targetSliceIndex[ix])
                 {
-                    midRayReps[ix].AnchoredToGlobalMaxDepth = true;
+                    midRayReps[ix].AnchoredByDescent = true;
                     walking.Remove(ix);
                 }
             }
@@ -409,7 +409,7 @@ public class SimplifiedRayCaster
 
     /// <summary>
     /// Lengthens the cantilever of rays that sit on a thin tilted wall carrying on down past the top contour,
-    /// by walking that wall down. Fills MidRayRep.TiltedWallLeverLength and TiltedWallDepth; nothing else.
+    /// by walking that wall down. Fills Ray.WalkLength and WalkDepth; nothing else.
     ///
     /// Such a ray crosses the wall, leaves the top contour after as far as the wall is thick, and has reached
     /// only as deep as that crossing lets it - on a 2mm wall at 30 degrees, 1.15mm at 2mm. Its cantilever then
@@ -433,7 +433,7 @@ public class SimplifiedRayCaster
     /// is never a candidate: there is no contour out there for a longer lever to belong to.
     /// </summary>
     /// <param name="contourPaths">Per result, the contour path its analysis point was sampled from.</param>
-    public void ExtendTiltedWallLevers(List<RankedRayCastResult> results, List<Path64> contourPaths,
+    public void WalkDownTiltedWalls(List<PointRays> results, List<Path64> contourPaths,
         List<(double depth, Paths64 slice)> rawSlices, double maxRayLengths, double connectivityLayerDistanceMm)
     {
         if (rawSlices == null || rawSlices.Count == 0)
@@ -441,7 +441,7 @@ public class SimplifiedRayCaster
 
         double deepest = rawSlices[0].depth; // slices are ordered deepest first
 
-        var candidates = new List<(int result, MidRayRep ray)>();
+        var candidates = new List<(int result, Ray ray)>();
         var caps = new List<double>();
         for (int i = 0; i < results.Count; i++)
         {
@@ -452,10 +452,10 @@ public class SimplifiedRayCaster
             {
                 // Only rays that will carry a cantilever, and only those whose depth region runs out to the
                 // contour - a ray stopped short by the geometry of the top layer alone is not on a wall.
-                if (ray.MaxDepth != stableDepth || !ray.MaxDepthReachesContour || ray.MaxDepth <= 0)
+                if (ray.MaxDepth != stableDepth || !ray.MaxDepthReachesExit || ray.MaxDepth <= 0)
                     continue;
-                double cap = Math.Min(ContourReachAlong(contourPaths[i], results[i].rayCastOrigin, ray.Orientation), maxRayLengths);
-                if (cap <= Math.Max(ray.ClosestMaxDepthIntersection, ray.LeverLength) + TiltedWallMinExtensionMm)
+                double cap = Math.Min(ContourReachAlong(contourPaths[i], results[i].AnalysisPoint, ray.Orientation), maxRayLengths);
+                if (cap <= Math.Max(ray.AnchorDistance, ray.CappedAnchorDistance) + MinWalkExtensionMm)
                     continue; // the contour never carries on past where this ray already reached its depth
                 candidates.Add((i, ray));
                 caps.Add(cap);
@@ -470,7 +470,7 @@ public class SimplifiedRayCaster
         for (int c = 0; c < n; c++)
         {
             var (i, ray) = candidates[c];
-            origin[c] = results[i].rayCastOrigin;
+            origin[c] = results[i].AnalysisPoint;
             var direction = RotateNormal(new Point64(MM2ClipperScale, 0), ray.Orientation);
             var vector = new Point64(direction, maxRayLengths);
             fullEnd[c] = new Point64(origin[c].X + vector.X, origin[c].Y + vector.Y);
@@ -493,12 +493,12 @@ public class SimplifiedRayCaster
                 int c = (int)(tag - 1);
                 double segmentEntry = Distance(c, path[0]);
                 double segmentExit = Distance(c, path[1]);
-                if (segmentEntry > candidates[c].ray.ClosestMaxDepthIntersection + SliceContactToleranceMm)
+                if (segmentEntry > candidates[c].ray.AnchorDistance + SliceContactToleranceMm)
                     return;
                 if (!seeded[c] || segmentExit > reach[c])
                 {
                     reach[c] = segmentExit;
-                    entry[c] = candidates[c].ray.ClosestMaxDepthIntersection;
+                    entry[c] = candidates[c].ray.AnchorDistance;
                     depthReached[c] = candidates[c].ray.MaxDepth;
                     seeded[c] = true;
                 }
@@ -566,73 +566,73 @@ public class SimplifiedRayCaster
             var ray = candidates[c].ray;
             // Only a walk that actually carried the pivot further out than the ray's own lever counts. A wall
             // that falls straight down keeps its entry where it was and is left alone.
-            if (depthReached[c] > ray.MaxDepth + SliceContactToleranceMm && entry[c] > ray.LeverLength + SliceContactToleranceMm)
+            if (depthReached[c] > ray.MaxDepth + SliceContactToleranceMm && entry[c] > ray.CappedAnchorDistance + SliceContactToleranceMm)
             {
-                ray.TiltedWallLeverLength = entry[c];
-                ray.TiltedWallDepth = depthReached[c];
+                ray.WalkLength = entry[c];
+                ray.WalkDepth = depthReached[c];
             }
         }
     }
 
     /// <summary>
     /// Samples the real depth profile of every cantilever ray at a few intermediate depths and stores it in
-    /// MidRayRep.TaperSamples. The cantilever model otherwise joins the tip to the ray's end point with a
+    /// Ray.DepthProfile. The cantilever model otherwise joins the tip to the ray's end point with a
     /// straight taper. That is exact on a flat wall at one angle, but a curved underside steepens as it goes
     /// down - under a half dome the radial ray gains depth slowly near the tip and fast further out - and
     /// the straight taper then makes the tip far too thick: 5 to 6 times too stiff for a tip moment at every
     /// dome height measured.
     ///
-    /// Every bucket level strictly between the surface and the ray's ramp depth is intersected with the ray,
+    /// Every ladder level strictly between the surface and the ray's ramp depth is intersected with the ray,
     /// and the distance at which the ray enters it is a sample - or, given fractions, only the level nearest
     /// each fraction of the ramp depth. The levels are nested, so the
     /// distances grow with depth. Walked rays are sampled the same way: the samples describe the part of
     /// their lever under the top contour, and the walk continues the profile from there - under a half dome
     /// every cantilever ray of a curve-centre point is walked, so skipping them would miss the domes entirely.
     /// </summary>
-    public void SampleTaperProfiles(List<RankedRayCastResult> results, List<(double, Paths64)> depthLayers, IReadOnlyList<double>? fractions)
+    public void SampleDepthProfiles(List<PointRays> results, List<(double, Paths64)> depthLadder, IReadOnlyList<double>? fractions)
     {
-        var requests = new List<(MidRayRep ray, Point64 origin, Point64 end, int layer)>();
+        var requests = new List<(Ray ray, Point64 origin, Point64 end, int layer)>();
         foreach (var result in results)
         {
             double stableDepth = result.StableDepth;
             foreach (var ray in result.Rays)
             {
                 // Only rays that will carry a cantilever.
-                if (!(ray.MaxDepth == stableDepth || ray.AnchoredToGlobalMaxDepth))
+                if (!(ray.MaxDepth == stableDepth || ray.AnchoredByDescent))
                     continue;
                 double rampDepth = Math.Min(ray.RampEndDepth, stableDepth);
-                if (rampDepth <= 0 || ray.ClosestMaxDepthIntersection <= 0 || ray.ClosestContourIntersection <= 0)
+                if (rampDepth <= 0 || ray.AnchorDistance <= 0 || ray.ExitDistance <= 0)
                     continue;
 
                 var direction = RotateNormal(new Point64(MM2ClipperScale, 0), ray.Orientation);
-                var end = result.rayCastOrigin + new Point64(direction, ray.ClosestContourIntersection);
+                var end = result.AnalysisPoint + new Point64(direction, ray.ExitDistance);
                 if (fractions == null)
                 {
-                    for (int layer = 0; layer < depthLayers.Count; layer++)
-                        if (depthLayers[layer].Item1 > 0 && depthLayers[layer].Item1 < rampDepth - 1e-9)
-                            requests.Add((ray, result.rayCastOrigin, end, layer));
+                    for (int layer = 0; layer < depthLadder.Count; layer++)
+                        if (depthLadder[layer].Item1 > 0 && depthLadder[layer].Item1 < rampDepth - 1e-9)
+                            requests.Add((ray, result.AnalysisPoint, end, layer));
                     continue;
                 }
                 var layersForRay = new HashSet<int>();
                 foreach (double fraction in fractions)
                 {
-                    int layer = LayerIndexNearestDepth(depthLayers, fraction * rampDepth, rampDepth);
+                    int layer = LayerIndexNearestDepth(depthLadder, fraction * rampDepth, rampDepth);
                     if (layer >= 0 && layersForRay.Add(layer))
-                        requests.Add((ray, result.rayCastOrigin, end, layer));
+                        requests.Add((ray, result.AnalysisPoint, end, layer));
                 }
             }
         }
         if (requests.Count == 0)
             return;
 
-        var samples = new Dictionary<MidRayRep, List<(double, double)>>();
+        var samples = new Dictionary<Ray, List<(double, double)>>();
         foreach (var group in Enumerable.Range(0, requests.Count).GroupBy(k => requests[k].layer))
         {
             var members = group.ToList();
             var entry = new double[members.Count];
             var found = new bool[members.Count];
             var rays = members.Select((k, j) => ((long)j + 1, requests[k].origin, requests[k].end)).ToList();
-            StreamChunkedIntersections(depthLayers[group.Key].Item2, rays, ChunkSizeShortRays, (tag, path) =>
+            StreamChunkedIntersections(depthLadder[group.Key].Item2, rays, ChunkSizeShortRays, (tag, path) =>
             {
                 int j = (int)(tag - 1);
                 double distance = Math.Sqrt(Clipper.DistanceSqr(requests[members[j]].origin, path[0])) * Clipper2MMSCale;
@@ -643,11 +643,11 @@ public class SimplifiedRayCaster
                 }
             });
 
-            double depth = depthLayers[group.Key].Item1;
+            double depth = depthLadder[group.Key].Item1;
             for (int j = 0; j < members.Count; j++)
             {
                 var ray = requests[members[j]].ray;
-                if (!found[j] || entry[j] <= 0 || entry[j] >= ray.ClosestMaxDepthIntersection)
+                if (!found[j] || entry[j] <= 0 || entry[j] >= ray.AnchorDistance)
                     continue; // no sample strictly between the tip and where the ray reaches its depth
                 if (!samples.TryGetValue(ray, out var list))
                     samples[ray] = list = new List<(double, double)>();
@@ -656,17 +656,17 @@ public class SimplifiedRayCaster
         }
 
         foreach (var (ray, list) in samples)
-            ray.TaperSamples = list.OrderBy(t => t.Item1).ThenByDescending(t => t.Item2).ToArray();
+            ray.DepthProfile = list.OrderBy(t => t.Item1).ThenByDescending(t => t.Item2).ToArray();
     }
 
-    // The bucket level whose depth is nearest the target, strictly between the surface and rampDepth, or -1.
-    internal static int LayerIndexNearestDepth(List<(double, Paths64)> depthLayers, double target, double rampDepth)
+    // The ladder level whose depth is nearest the target, strictly between the surface and rampDepth, or -1.
+    internal static int LayerIndexNearestDepth(List<(double, Paths64)> depthLadder, double target, double rampDepth)
     {
         int best = -1;
         double bestDelta = double.MaxValue;
-        for (int i = 0; i < depthLayers.Count; i++)
+        for (int i = 0; i < depthLadder.Count; i++)
         {
-            double depth = depthLayers[i].Item1;
+            double depth = depthLadder[i].Item1;
             if (depth <= 0 || depth >= rampDepth - 1e-9)
                 continue;
             double delta = Math.Abs(depth - target);
@@ -682,7 +682,7 @@ public class SimplifiedRayCaster
     // A ray is only walked when its contour carries on at least this far past where the ray already reached
     // its depth. Below it the difference is the sagitta of a curved face across a narrow feature - 0.07mm
     // across a 6mm finger cut from a 68mm radius - not a wall carrying on.
-    internal const double TiltedWallMinExtensionMm = 0.1;
+    internal const double MinWalkExtensionMm = 0.1;
 
     /// <summary>The path of contourAndHoles that contourPoint lies on, or nearest to.</summary>
     public static Path64 PathContaining(Point64 contourPoint, Paths64 contourAndHoles)
@@ -812,10 +812,10 @@ public class SimplifiedRayCaster
 
 
     /// <summary>
-    /// Same as FactorizeRankedRayCastResut(RankedRayCastResult, ...), but for a batch of ranked results.
-    /// depthLayers replaces the single maxRankContour parameter: each result's own maxRankContour is derived
+    /// Same as Factorize(PointRays, ...), but for a batch of ranked results.
+    /// depthLadder replaces the single maxRankContour parameter: each result's own maxRankContour is derived
     /// from its StableDepth exactly the way the call site used to do it -
-    /// depthLayers.First(t => t.Item1 <= result.StableDepth).Item2 - so results sharing the same StableDepth
+    /// depthLadder.First(t => t.Item1 <= result.StableDepth).Item2 - so results sharing the same StableDepth
     /// resolve to the same contour and get cast together. Results with different StableDepth values are
     /// genuinely being clipped against different regions, so they can't be combined for that part of the work
     /// (per your note).
@@ -829,16 +829,16 @@ public class SimplifiedRayCaster
     ///    the same layerRegion - so this is one Execute for every ray of every result, instead of one per ray
     ///    per direction.
     /// Every ray-fan direction is itself tagged via Point64.Z and a ZCallback (same mechanism as
-    /// ComputeRankedRaysInAllDirections's list overload), so the flat Clipper output can be split back out
+    /// CastRays's list overload), so the flat Clipper output can be split back out
     /// per (result, ray, direction) after the batched Execute.
     /// </summary>
     /// <param name="contourPoints">Each result's contour point, the free edge its analysis point sits in from - see
     /// FactorizeTipSide.</param>
-    public List<FactorizedRankedRayCastResult> FactorizeRankedRayCastResut(List<RankedRayCastResult> originalResults,
+    public List<FactorizedPointRays> Factorize(List<PointRays> originalResults,
         LayerRegion layerRegion, int rayCount, double maxRayLength, double contourOffset, IReadOnlyList<Point64>? contourPoints = null)
     {
         int n = originalResults.Count;
-        var results = new List<FactorizedRankedRayCastResult>(n);
+        var results = new List<FactorizedPointRays>(n);
         if (n == 0)
             return results;
 
@@ -849,7 +849,7 @@ public class SimplifiedRayCaster
         var centerRays = new List<(long tag, Point64 origin, Point64 rayEnd)>();
         for (int i = 0; i < n; i++)
         {
-            var origin = originalResults[i].rayCastOrigin;
+            var origin = originalResults[i].AnalysisPoint;
             for (int d = 0; d < rayCount; d++)
             {
                 long tag = i * (long)rayCount + d + 1;
@@ -861,13 +861,13 @@ public class SimplifiedRayCaster
         }
         var centerDistances = BatchFirstContourIntersections(layerRegion.ContourAndHoles, centerRays);
 
-        var centerResultPerAnalysis = new SingleLayerRayCastResult[n];
+        var centerResultPerAnalysis = new RayFan[n];
         for (int i = 0; i < n; i++)
         {
             var orientation2Distance = new List<(double, double)>(rayCount);
             for (int d = 0; d < rayCount; d++)
                 orientation2Distance.Add((d * angleStep, centerDistances[i * rayCount + d]));
-            centerResultPerAnalysis[i] = new SingleLayerRayCastResult(orientation2Distance);
+            centerResultPerAnalysis[i] = new RayFan(orientation2Distance);
         }
 
         // ---- Part B: the overhang and mid region ray-fans, one each per (result, ray), from those parts' middles -
@@ -876,12 +876,12 @@ public class SimplifiedRayCaster
         var requestOwners = new List<(int resultIndex, int rayIndex)>();
         var requestSides = new List<(double normal, double midSide)>();
         var midRays = new List<(long tag, Point64 origin, Point64 rayEnd)>();
-        var downRays = new List<(long tag, Point64 origin, Point64 rayEnd)>();
+        var overhangRays = new List<(long tag, Point64 origin, Point64 rayEnd)>();
 
         for (int i = 0; i < n; i++)
         {
             var rays = originalResults[i].Rays;
-            var resultOrigin = originalResults[i].rayCastOrigin;
+            var analysisPoint = originalResults[i].AnalysisPoint;
             double nearestEdge = double.MaxValue;
             for (int d = 0; d < rayCount; d++)
                 nearestEdge = Math.Min(nearestEdge, centerDistances[i * rayCount + d]);
@@ -894,37 +894,37 @@ public class SimplifiedRayCaster
 
                 int opposite = ((int)Math.Round(ray.Orientation / angleStep) + rayCount / 2) % rayCount;
                 double edgeBehind = Math.Min(centerDistances[i * rayCount + opposite], 2 * nearestEdge);
-                var (normal, offset) = InwardNormal(resultOrigin, contourPoints?[i], ray.Orientation, Clipper2MMSCale);
+                var (normal, offset) = InwardNormal(analysisPoint, contourPoints?[i], ray.Orientation, Clipper2MMSCale);
                 var (overhang, mid, midSide) = RegionMiddles(ray, normal, offset, edgeBehind);
                 requestSides.Add((normal, midSide));
 
                 var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), ray.Orientation);
-                var downFaceMiddle = resultOrigin + new Point64(rayDirection, overhang);
-                var midRegionMiddle = double.IsNaN(mid) ? downFaceMiddle : resultOrigin + new Point64(rayDirection, mid);
+                var overhangMiddle = analysisPoint + new Point64(rayDirection, overhang);
+                var midMiddle = double.IsNaN(mid) ? overhangMiddle : analysisPoint + new Point64(rayDirection, mid);
 
                 for (int d = 0; d < rayCount; d++)
                 {
                     long tag = requestIndex * (long)rayCount + d + 1;
                     var dir = RotateNormal(new Point64(clipperUnitLength, 0), d * angleStep);
                     var vec = new Point64(dir, maxRayLength);
-                    midRays.Add((tag, midRegionMiddle, new Point64(midRegionMiddle.X + vec.X, midRegionMiddle.Y + vec.Y)));
-                    downRays.Add((tag, downFaceMiddle, new Point64(downFaceMiddle.X + vec.X, downFaceMiddle.Y + vec.Y)));
+                    midRays.Add((tag, midMiddle, new Point64(midMiddle.X + vec.X, midMiddle.Y + vec.Y)));
+                    overhangRays.Add((tag, overhangMiddle, new Point64(overhangMiddle.X + vec.X, overhangMiddle.Y + vec.Y)));
                 }
             }
         }
 
-        var downFactorByRequest = new double[requestOwners.Count];
+        var overhangFactorByRequest = new double[requestOwners.Count];
         var midFactorByRequest = new double[requestOwners.Count];
         if (requestOwners.Count > 0)
         {
-            var downDistances = BatchFirstContourIntersections(layerRegion.ContourAndHoles, downRays);
+            var overhangDistances = BatchFirstContourIntersections(layerRegion.ContourAndHoles, overhangRays);
             var midDistances = BatchFirstContourIntersections(layerRegion.ContourAndHoles, midRays);
             for (int requestIndex = 0; requestIndex < requestOwners.Count; requestIndex++)
             {
                 var (normal, midSide) = requestSides[requestIndex];
                 IEnumerable<(double, double)> Fan(double[] distances) =>
                     Enumerable.Range(0, rayCount).Select(d => (d * angleStep, distances[requestIndex * rayCount + d]));
-                downFactorByRequest[requestIndex] = FactorizeTipSide(Fan(downDistances), normal);
+                overhangFactorByRequest[requestIndex] = FactorizeTipSide(Fan(overhangDistances), normal);
                 midFactorByRequest[requestIndex] = double.IsNaN(midSide) ? 1.0 : FactorizeTipSide(Fan(midDistances), normal, midSide);
             }
         }
@@ -934,17 +934,17 @@ public class SimplifiedRayCaster
         for (int i = 0; i < n; i++)
         {
             var rays = originalResults[i].Rays;
-            var factorizedRays = new List<FactorizedMidRayRep>(rays.Count);
+            var factorizedRays = new List<FactorizedRay>(rays.Count);
 
             for (int rIdx = 0; rIdx < rays.Count; rIdx++)
             {
                 var ray = rays[rIdx];
                 double centerFactor = factorizeShrinkage(ray.Orientation, centerResultPerAnalysis[i]);
-                factorizedRays.Add(new FactorizedMidRayRep(ray, midFactorByRequest[request], centerFactor, downFactorByRequest[request]));
+                factorizedRays.Add(new FactorizedRay(ray, midFactorByRequest[request], centerFactor, overhangFactorByRequest[request]));
                 request++;
             }
 
-            results.Add(new FactorizedRankedRayCastResult(factorizedRays, originalResults[i].rayCastOrigin, originalResults[i].StableDepth));
+            results.Add(new FactorizedPointRays(factorizedRays, originalResults[i].AnalysisPoint, originalResults[i].StableDepth));
         }
 
         return results;
@@ -1107,8 +1107,8 @@ public class SimplifiedRayCaster
     /// inwards, and the cantilever keeps 2A / (A + T).
     ///
     /// Taken twice per ray: around the middle of the overhang, for the shrinkage moment
-    /// (FactorizedMidRayRep.FactorizationDownMiddle), and around the middle of the mid region, for the anchor's motion
-    /// that region drives (FactorizedMidRayRep.FactorizationAtMid).
+    /// (FactorizedRay.OverhangFactor), and around the middle of the mid region, for the anchor's motion
+    /// that region drives (FactorizedRay.MidFactor).
     /// </summary>
     /// <param name="fan">Direction and reach in mm to the region's contour, from the part's middle; all 0 where the
     /// middle lies outside the region.</param>
@@ -1137,16 +1137,16 @@ public class SimplifiedRayCaster
     /// angle to the normal, which is exact on a straight edge, where the lever's own edgeBehind is held short for rays
     /// running near it. Mid is NaN where the ray has no mid region.
     /// </summary>
-    internal static (double overhang, double mid, double midSide) RegionMiddles(MidRayRep ray, double normal,
+    internal static (double overhang, double mid, double midSide) RegionMiddles(Ray ray, double normal,
         double offset, double edgeBehind)
     {
-        double end = ray.SurfaceLeverLength;
+        double end = ray.LengthBeforeExit;
         double cos = Math.Cos(ray.Orientation - normal);
         double behind = cos > MinNormalCosine ? offset / cos : edgeBehind;
         double overhang = 0.5 * (end - behind);
-        if (!(end < ray.ClosestContourIntersection - SplitToleranceMm))
+        if (!(end < ray.ExitDistance - SplitToleranceMm))
             return (overhang, double.NaN, double.NaN);
-        double mid = 0.5 * (end + ray.ClosestContourIntersection);
+        double mid = 0.5 * (end + ray.ExitDistance);
         return (overhang, mid, (mid - end) * cos);
     }
 
@@ -1165,19 +1165,19 @@ public class SimplifiedRayCaster
     // A cantilever ending this close to the contour leaves no mid region.
     private const double SplitToleranceMm = 1e-5;
 
-    internal static double factorizeShrinkage(double inwardOrientation, SingleLayerRayCastResult rayCasts)
+    internal static double factorizeShrinkage(double inwardOrientation, RayFan rayCasts)
     {
 
 
-        if (rayCasts.Orientation2ClosesContourIntersection.Count == 0)
+        if (rayCasts.Reaches.Count == 0)
             return 0.0; // neutral
 
         double eps = 1e-12;
 
-        double num = rayCasts.Orientation2ClosesContourIntersection
+        double num = rayCasts.Reaches
             .Sum(t => Math.Cos(t.Item1 - inwardOrientation) * t.Item2);
 
-        double den = rayCasts.Orientation2ClosesContourIntersection
+        double den = rayCasts.Reaches
             .Sum(t => Math.Abs(Math.Cos(t.Item1 - inwardOrientation) * t.Item2));
 
         if (den < eps)

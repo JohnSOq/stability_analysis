@@ -3,9 +3,9 @@
 namespace StabilityAnalysis;
 
 /// <summary>
-/// Builds the depth bucket for one top layer at a time, without carrying any state between layers.
+/// Builds the depth ladder for one top layer at a time, without carrying any state between layers.
 ///
-/// The bucket entry at depth d is the intersection of every layer from d below up to and including the top
+/// The ladder entry at depth d is the intersection of every layer from d below up to and including the top
 /// layer - a sliding window of slices that all end at the same place. Tracking it incrementally, as a running
 /// state advanced layer by layer, forces the whole analysis through one sequential scan and pays for every
 /// layer even when only every nth is analysed. Since all the entries are nested windows sharing the same end,
@@ -17,7 +17,7 @@ namespace StabilityAnalysis;
 /// resolution decides which depths are reported, never which layers are multiplied in, so a single thin layer
 /// still constrains every window that spans it.
 /// </summary>
-public sealed class LayerBucketBuilder
+public sealed class DepthLadderBuilder
 {
     private readonly IReadOnlyList<Paths64> _layers;
 
@@ -25,7 +25,7 @@ public sealed class LayerBucketBuilder
     // the window start rather than depth/thickness matters for the first layers of a build: the tracker this
     // replaces seeded every entry with layer 0, so until the build is deeper than MaxDepth an entry's content
     // is the window [0, L] whatever depth it claims.
-    private readonly (double depth, int birthLayer)[][] _bucketPlan;
+    private readonly (double depth, int birthLayer)[][] _ladderPlan;
     private readonly (double depth, int birthLayer)[][] _slicePlan;
 
     // Top of each layer above the plate. An entry born at layer b and read at layer L spans exactly
@@ -34,11 +34,11 @@ public sealed class LayerBucketBuilder
 
     /// <param name="layers">All layers of the job, bottom first.</param>
     /// <param name="layerThicknesses">Thickness of each layer, same indexing as <paramref name="layers"/>.</param>
-    public LayerBucketBuilder(IReadOnlyList<Paths64> layers, IReadOnlyList<double> layerThicknesses,
+    public DepthLadderBuilder(IReadOnlyList<Paths64> layers, IReadOnlyList<double> layerThicknesses,
         double maxDepth, List<(double, double)> depth2Resolution)
     {
         _layers = layers;
-        _bucketPlan = new (double, int)[layers.Count][];
+        _ladderPlan = new (double, int)[layers.Count][];
         _slicePlan = new (double, int)[layers.Count][];
 
         _height = new double[layers.Count];
@@ -52,29 +52,29 @@ public sealed class LayerBucketBuilder
         // The ladder is pure arithmetic - no geometry - so the whole history can be replayed for a few
         // microseconds. It has to be replayed rather than derived, because coarsening only ever deletes
         // entries and which ones survive depends on the sequence of depths seen so far.
-        var bucket = new List<(double depth, int birthLayer)>();
+        var ladder = new List<(double depth, int birthLayer)>();
         var slices = new List<(double depth, int birthLayer)>();
 
         double initialThickness = layerThicknesses[0];
         int seeded = (int)Math.Ceiling(maxDepth / initialThickness) + 1;
         for (int i = 0; i < seeded; i++)
         {
-            bucket.Insert(0, (i * initialThickness, 0));
+            ladder.Insert(0, (i * initialThickness, 0));
             slices.Insert(0, (i * initialThickness, 0));
         }
-        Coarsen(bucket, depth2Resolution);
-        _bucketPlan[0] = bucket.ToArray();
+        Coarsen(ladder, depth2Resolution);
+        _ladderPlan[0] = ladder.ToArray();
         _slicePlan[0] = slices.ToArray();
 
         for (int layerIndex = 1; layerIndex < layers.Count; layerIndex++)
         {
             double thickness = layerThicknesses[layerIndex];
 
-            if (bucket[0].depth + thickness > maxDepth)
-                bucket.RemoveAt(0);
-            for (int i = 0; i < bucket.Count; i++)
-                bucket[i] = (bucket[i].depth + thickness, bucket[i].birthLayer);
-            bucket.Add((0.0, layerIndex));
+            if (ladder[0].depth + thickness > maxDepth)
+                ladder.RemoveAt(0);
+            for (int i = 0; i < ladder.Count; i++)
+                ladder[i] = (ladder[i].depth + thickness, ladder[i].birthLayer);
+            ladder.Add((0.0, layerIndex));
 
             // The slices are never coarsened: the connectivity walk steps down one layer at a time.
             if (slices.Count > 0 && slices[0].depth + thickness > maxDepth)
@@ -83,20 +83,20 @@ public sealed class LayerBucketBuilder
                 slices[i] = (slices[i].depth + thickness, slices[i].birthLayer);
             slices.Add((0.0, layerIndex));
 
-            Coarsen(bucket, depth2Resolution);
+            Coarsen(ladder, depth2Resolution);
 
-            _bucketPlan[layerIndex] = bucket.ToArray();
+            _ladderPlan[layerIndex] = ladder.ToArray();
             _slicePlan[layerIndex] = slices.ToArray();
         }
     }
 
     /// <summary>
-    /// The depth bucket for this top layer, deepest first, the last entry being the layer itself at depth 0.
+    /// The depth ladder for this top layer, deepest first, the last entry being the layer itself at depth 0.
     /// Pure: safe to call for different layers concurrently.
     /// </summary>
-    public List<(double, Paths64)> BuildDepthLayerBucket(int layerIndex)
+    public List<(double, Paths64)> BuildDepthLadder(int layerIndex)
     {
-        var plan = _bucketPlan[layerIndex];
+        var plan = _ladderPlan[layerIndex];
         var result = new (double, Paths64)[plan.Length];
 
         // Walk the ladder from the shallowest entry down, so the running intersection only ever has to be
@@ -144,7 +144,7 @@ public sealed class LayerBucketBuilder
         var result = new List<(double, Paths64)>(plan.Length);
         foreach (var (depth, birthLayer) in plan)
         {
-            // Same invented depth as the bucket has until the build is maxDepth tall: the seeded entries are
+            // Same invented depth as the ladder has until the build is maxDepth tall: the seeded entries are
             // all layer 0 claiming ever greater depths below it. Walking down them finds the first layer
             // again and again, so a wall seemed to carry on 30mm deep under a part only 9.5mm tall. Report
             // the depth the slice really lies at, and hand the bottom layer out once.
@@ -157,14 +157,14 @@ public sealed class LayerBucketBuilder
     }
 
     /// <summary>
-    /// The depth bucket's ladder without its geometry: the depth of every entry BuildDepthLayerBucket returns,
+    /// The depth ladder's levels without their geometry: the depth of every entry BuildDepthLadder returns,
     /// in the same order and after the same clamping and trimming, with the layer its window starts at. The
     /// entry's region is exactly the set of points inside every layer from that birth layer up to this one,
     /// which is all a grid needs to reproduce it - see GridRayCaster.
     /// </summary>
-    public List<(double depth, int birthLayer)> BucketLevels(int layerIndex)
+    public List<(double depth, int birthLayer)> LadderLevels(int layerIndex)
     {
-        var plan = _bucketPlan[layerIndex];
+        var plan = _ladderPlan[layerIndex];
         var result = new List<(double, int)>(plan.Length);
         foreach (var (depth, birthLayer) in plan)
         {
@@ -191,13 +191,13 @@ public sealed class LayerBucketBuilder
     }
 
     /// <summary>
-    /// Only the two entries of the depth bucket the fully stable check reads: the one nearest probeDepth -
-    /// chosen exactly as SimplifiedRayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint chooses it from
-    /// the full bucket - and the top layer. A handful of intersections instead of the whole ladder.
+    /// Only the two entries of the depth ladder the fully stable check reads: the one nearest probeDepth -
+    /// chosen exactly as PolygonRayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint chooses it from
+    /// the full ladder - and the top layer. A handful of intersections instead of the whole ladder.
     /// </summary>
-    public List<(double, Paths64)> BuildProbeBucket(int layerIndex, double probeDepth)
+    public List<(double, Paths64)> BuildProbeLevels(int layerIndex, double probeDepth)
     {
-        var levels = BucketLevels(layerIndex);
+        var levels = LadderLevels(layerIndex);
         int chosen = -1;
         double smallestDeviation = double.MaxValue;
         for (int i = 0; i < levels.Count; i++)

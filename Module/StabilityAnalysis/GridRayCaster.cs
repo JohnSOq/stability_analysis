@@ -5,9 +5,9 @@ namespace StabilityAnalysis;
 /// <summary>
 /// Per-cell layer history of the whole build, on a regular grid: for every cell the last layer it was inside
 /// and how many consecutive layers ended there. Updated one layer at a time, it holds everything the depth
-/// bucket and the raw slices of LayerBucketBuilder describe with polygons:
+/// ladder and the raw slices of DepthLadderBuilder describe with polygons:
 ///
-///  - a cell lies in the bucket entry whose window starts at layer b, as seen from top layer L, exactly when
+///  - a cell lies in the ladder entry whose window starts at layer b, as seen from top layer L, exactly when
 ///    it was inside every layer from b to L - its last layer is L and its run is at least L - b + 1;
 ///  - a cell lies in the raw slice of layer j when j falls within its most recent run.
 ///
@@ -523,15 +523,15 @@ public sealed class EdgeGrid
 }
 
 /// <summary>
-/// The ray casts of SimplifiedRayCaster for one analysed layer, on a DepthMap instead of polygon clipping.
+/// The ray casts of PolygonRayCaster for one analysed layer, on a DepthMap instead of polygon clipping.
 ///
-/// SimplifiedRayCaster intersects every ray with every depth level of the bucket, recasts it against cut
+/// PolygonRayCaster intersects every ray with every depth level of the ladder, recasts it against cut
 /// down ladders to find where a ray's own taper ends, walks tilted walls down slice by slice, and fans out
-/// long rays for the shrinkage factorisation. Here one march along a ray gives it everything about depth at
+/// long rays for the shrinkage factorization. Here one march along a ray gives it everything about depth at
 /// once - for every level of the ladder, where the ray first enters it - and the ray's depth and anchor, the
-/// ramp end and the taper samples are read off that.
+/// ramp end and the depth profile samples are read off that.
 ///
-/// The ladder is the bucket's own, so the results are the same quantities, quantised the same way. The cells
+/// The ladder is the polygon caster's own, so the results are the same quantities, quantised the same way. The cells
 /// only say roughly where things happen: every boundary that decides a result - a ray's exit, where it enters
 /// a level, where a slice walked down begins and ends - is taken from the layers' own edges, so the grid's
 /// resolution does not show in the results.
@@ -568,7 +568,7 @@ public sealed class GridRayCaster
     // no layer boundaries to hand, or to find roughly where a slice begins. A cell's centre can be a few cells
     // off where a boundary at a shallow angle to the ray crosses it; on the boundaries themselves the polygon
     // caster's SliceContactToleranceMm applies.
-    private double ContactTolerance => Math.Max(SimplifiedRayCaster.SliceContactToleranceMm, 3 * _map.Cell * _mmPerUnit);
+    private double ContactTolerance => Math.Max(PolygonRayCaster.SliceContactToleranceMm, 3 * _map.Cell * _mmPerUnit);
 
     private EdgeGrid EdgeGridOf(LayerRegion region)
     {
@@ -631,7 +631,7 @@ public sealed class GridRayCaster
     private const double BracketRuns = 1.5;
 
     /// <summary>
-    /// The direction SimplifiedRayCaster casts a ray at this angle along: a millimetre-long vector rotated and
+    /// The direction PolygonRayCaster casts a ray at this angle along: a millimetre-long vector rotated and
     /// rounded to whole units, as a Point64 is - a few hundredths of a degree off the angle, enough to move
     /// where a long ray grazing an edge leaves it by a tenth of a millimetre. Also unnormalised, as the
     /// integer vector itself, for points the polygon caster places by scaling it.
@@ -648,7 +648,7 @@ public sealed class GridRayCaster
     // Boundaries closer together along a ray than this are one and the same.
     private const double CoincidentMm = 1e-5;
 
-    // SimplifiedRayCaster.DepthRegionReachesContourToleranceMm.
+    // PolygonRayCaster.DepthRegionReachesContourToleranceMm.
     private const double ReachesContourToleranceMm = 0.01;
 
     // How far before the exit a level found only at the exit point is entered - it touches the ray there, and
@@ -849,7 +849,7 @@ public sealed class GridRayCaster
         if (_layerGrid == null)
             return (deepest, runAtExit >= _levelRun[deepest]);
 
-        // Whether the deepest level runs out to the contour: SimplifiedRayCaster lets its stretch of the ray end
+        // Whether the deepest level runs out to the contour: PolygonRayCaster lets its stretch of the ray end
         // up to DepthRegionReachesContourToleranceMm short of the exit, so look just inside that - on the
         // level's birth layer, the cells vouching for the layers above it. Counting the layers held there exactly
         // settles a few more borderline rays, where a level's boundary passes within hundredths of a millimetre
@@ -884,23 +884,23 @@ public sealed class GridRayCaster
     }
 
     /// <summary>
-    /// SimplifiedRayCaster.ComputeRankedRaysInAllDirections: every ray's top-layer exit, the deepest ladder level
+    /// PolygonRayCaster.CastRays: every ray's top-layer exit, the deepest ladder level
     /// it enters before it, where it enters that level, and whether that level reaches the exit - plus, kept on
     /// the ray for what follows, where it enters every other level.
     /// </summary>
-    public List<RankedRayCastResult> ComputeRankedRays(List<Point64> analysisPoints, LayerRegion region,
+    public List<PointRays> CastRays(List<Point64> analysisPoints, LayerRegion region,
         double maxRayLengthMm, int rayCount, double connectivityLayerDistanceMm)
     {
         var edgeGrid = EdgeGridOf(region);
         double maxUnits = maxRayLengthMm / _mmPerUnit;
         int levels = _levelDepth.Length;
-        var results = new List<RankedRayCastResult>(analysisPoints.Count);
+        var results = new List<PointRays>(analysisPoints.Count);
 
         foreach (var origin in analysisPoints)
         {
             int originRun = ExactRunAt(origin.X, origin.Y);
             bool originInside = edgeGrid.Inside(origin.X, origin.Y);
-            var rays = new List<MidRayRep>(rayCount);
+            var rays = new List<Ray>(rayCount);
             for (int r = 0; r < rayCount; r++)
             {
                 double angle = r * Math.PI * 2 / rayCount;
@@ -915,20 +915,20 @@ public sealed class GridRayCaster
                 if (exitUnits > 0)
                     (deepest, reaches) = MarchLevels(origin.X, origin.Y, dx, dy, exitUnits, exitMm, entry, originRun);
 
-                MidRayRep rep;
+                Ray rep;
                 if (deepest < levels && entry[deepest] < exitMm - 1e-9)
-                    rep = new MidRayRep(angle, exitMm, _levelDepth[deepest], entry[deepest],
+                    rep = new Ray(angle, exitMm, _levelDepth[deepest], entry[deepest],
                         _levelDepth[deepest] > 0 && reaches);
                 else
-                    rep = new MidRayRep(angle, exitMm, 0, 0);
+                    rep = new Ray(angle, exitMm, 0, 0);
                 if (rep.MaxDepth <= 0)
-                    rep.MaxDepthReachesContour = false;
+                    rep.MaxDepthReachesExit = false;
                 rep.LevelEntry = entry;
                 rays.Add(rep);
             }
 
             double stableDepth = rays.Count == 0 ? 1 : rays.Max(c => c.MaxDepth);
-            results.Add(new RankedRayCastResult(rays, origin, stableDepth));
+            results.Add(new PointRays(rays, origin, stableDepth));
         }
 
         ResolveAnchoringByDescent(results, maxRayLengthMm, connectivityLayerDistanceMm);
@@ -1114,7 +1114,7 @@ public sealed class GridRayCaster
         return best;
     }
 
-    // SimplifiedRayCaster.SliceVisitOrder over the slice depths: shallowest first, spaced, deepest always.
+    // PolygonRayCaster.SliceVisitOrder over the slice depths: shallowest first, spaced, deepest always.
     private int[] SliceVisitOrder(double minSpacingMm, ICollection<int>? alwaysVisit = null)
     {
         var order = new List<int>();
@@ -1138,7 +1138,7 @@ public sealed class GridRayCaster
     // to the ray - a ray walking down a tilted wall almost along it - that puts its crossing several cells off.
     // Whether the next slice down still touches the stretch reached so far, and how far it carries on, decides
     // where the walk stops, and one slice more or less there moves the lever's end by millimetres. So each step
-    // is taken on the slice's boundary itself, with SimplifiedRayCaster's contact tolerance; the cells only
+    // is taken on the slice's boundary itself, with PolygonRayCaster's contact tolerance; the cells only
     // point to where the slice first begins along the ray.
 
     /// <summary>
@@ -1201,13 +1201,13 @@ public sealed class GridRayCaster
     // How far either side of the cells' first stretch the slice's own first boundary is looked for.
     private const int FirstEntryWindowCells = 20;
 
-    /// <summary>SimplifiedRayCaster.ResolveAnchoringByDescent on the depth map.</summary>
-    private void ResolveAnchoringByDescent(List<RankedRayCastResult> results, double maxRayLengthMm, double connectivityLayerDistanceMm)
+    /// <summary>PolygonRayCaster.ResolveAnchoringByDescent on the depth map.</summary>
+    private void ResolveAnchoringByDescent(List<PointRays> results, double maxRayLengthMm, double connectivityLayerDistanceMm)
     {
         if (_sliceDepth.Length == 0)
             return;
         bool exact = _layerGrid != null;
-        double tol = exact ? SimplifiedRayCaster.SliceContactToleranceMm : ContactTolerance;
+        double tol = exact ? PolygonRayCaster.SliceContactToleranceMm : ContactTolerance;
 
         // The polygon version walks every candidate of the batch at once, always visiting all their target
         // slices; the same set here keeps the visited slices, and so the contact chain, the same.
@@ -1216,7 +1216,7 @@ public sealed class GridRayCaster
         {
             double pointMax = result.Rays.Count == 0 ? 0 : result.Rays.Max(r => r.MaxDepth);
             foreach (var ray in result.Rays)
-                if (ray.MaxDepthReachesContour && ray.MaxDepth > 0 && ray.MaxDepth < pointMax)
+                if (ray.MaxDepthReachesExit && ray.MaxDepth > 0 && ray.MaxDepth < pointMax)
                     targets.Add(SliceIndexNearestDepth(pointMax));
         }
 
@@ -1224,10 +1224,10 @@ public sealed class GridRayCaster
         foreach (var result in results)
         {
             double pointMax = result.Rays.Count == 0 ? 0 : result.Rays.Max(r => r.MaxDepth);
-            var origin = result.rayCastOrigin;
+            var origin = result.AnalysisPoint;
             foreach (var ray in result.Rays)
             {
-                if (!ray.MaxDepthReachesContour || ray.MaxDepth <= 0 || ray.MaxDepth >= pointMax)
+                if (!ray.MaxDepthReachesExit || ray.MaxDepth <= 0 || ray.MaxDepth >= pointMax)
                     continue;
 
                 int target = SliceIndexNearestDepth(pointMax);
@@ -1239,7 +1239,7 @@ public sealed class GridRayCaster
 
                 // seed: the stretch at the ray's own depth that starts where the ray entered it
                 int seedSlice = SliceIndexNearestDepth(ray.MaxDepth);
-                if (!Reach(seedSlice, ray.ClosestMaxDepthIntersection + tol, out double reach) || reach <= 0)
+                if (!Reach(seedSlice, ray.AnchorDistance + tol, out double reach) || reach <= 0)
                     continue;
 
                 foreach (int s in visitOrder)
@@ -1251,7 +1251,7 @@ public sealed class GridRayCaster
                     reach = extended;
                     if (s == target)
                     {
-                        ray.AnchoredToGlobalMaxDepth = true;
+                        ray.AnchoredByDescent = true;
                         break;
                     }
                 }
@@ -1259,14 +1259,14 @@ public sealed class GridRayCaster
         }
     }
 
-    /// <summary>SimplifiedRayCaster.ExtendTiltedWallLevers on the depth map.</summary>
-    public void ExtendTiltedWallLevers(List<RankedRayCastResult> results, List<Path64> contourPaths, double maxRayLengthMm,
+    /// <summary>PolygonRayCaster.WalkDownTiltedWalls on the depth map.</summary>
+    public void WalkDownTiltedWalls(List<PointRays> results, List<Path64> contourPaths, double maxRayLengthMm,
         double connectivityLayerDistanceMm)
     {
         if (_sliceDepth.Length == 0)
             return;
         bool exact = _layerGrid != null;
-        double tol = exact ? SimplifiedRayCaster.SliceContactToleranceMm : ContactTolerance;
+        double tol = exact ? PolygonRayCaster.SliceContactToleranceMm : ContactTolerance;
         double deepest = _sliceDepth[0];
         var visitOrder = SliceVisitOrder(connectivityLayerDistanceMm);
 
@@ -1275,13 +1275,13 @@ public sealed class GridRayCaster
             double stableDepth = results[i].StableDepth;
             if (stableDepth >= deepest - tol || contourPaths[i] == null)
                 continue;
-            var origin = results[i].rayCastOrigin;
+            var origin = results[i].AnalysisPoint;
             foreach (var ray in results[i].Rays)
             {
-                if (ray.MaxDepth != stableDepth || !ray.MaxDepthReachesContour || ray.MaxDepth <= 0)
+                if (ray.MaxDepth != stableDepth || !ray.MaxDepthReachesExit || ray.MaxDepth <= 0)
                     continue;
                 double cap = Math.Min(ContourReachAlong(contourPaths[i], origin, ray.Orientation), maxRayLengthMm);
-                if (cap <= Math.Max(ray.ClosestMaxDepthIntersection, ray.LeverLength) + SimplifiedRayCaster.TiltedWallMinExtensionMm)
+                if (cap <= Math.Max(ray.AnchorDistance, ray.CappedAnchorDistance) + PolygonRayCaster.MinWalkExtensionMm)
                     continue;
 
                 var (dx, dy, _, _) = RayDirection(ray.Orientation);
@@ -1289,11 +1289,11 @@ public sealed class GridRayCaster
                 int seedSlice = SliceIndexNearestDepth(ray.MaxDepth);
                 double reach;
                 bool seeded = exact
-                    ? ExactReach(_layerGrid!(_sliceLayer[seedSlice]), origin, dx, dy, ray.ClosestMaxDepthIntersection + tol, maxRayLengthMm, out reach)
-                    : column.Span(_sliceLayer[seedSlice], ray.ClosestMaxDepthIntersection + tol, false, out _, out reach);
+                    ? ExactReach(_layerGrid!(_sliceLayer[seedSlice]), origin, dx, dy, ray.AnchorDistance + tol, maxRayLengthMm, out reach)
+                    : column.Span(_sliceLayer[seedSlice], ray.AnchorDistance + tol, false, out _, out reach);
                 if (!seeded)
                     continue;
-                double entry = ray.ClosestMaxDepthIntersection, depthReached = ray.MaxDepth;
+                double entry = ray.AnchorDistance, depthReached = ray.MaxDepth;
 
                 foreach (int s in visitOrder)
                 {
@@ -1329,10 +1329,10 @@ public sealed class GridRayCaster
                     depthReached = depth;
                 }
 
-                if (depthReached > ray.MaxDepth + tol && entry > ray.LeverLength + tol)
+                if (depthReached > ray.MaxDepth + tol && entry > ray.CappedAnchorDistance + tol)
                 {
-                    ray.TiltedWallLeverLength = entry;
-                    ray.TiltedWallDepth = depthReached;
+                    ray.WalkLength = entry;
+                    ray.WalkDepth = depthReached;
                 }
             }
         }
@@ -1356,7 +1356,7 @@ public sealed class GridRayCaster
     /// recasting leaves the ray at the deepest level it reached among those at or above c - which, the levels
     /// being nested, is its own deepest level or c itself - entered where the march already recorded.
     /// </summary>
-    public void ResolveRampEndDepths(List<RankedRayCastResult> results, double rampFlatToleranceMm, double kneeMinLevelsBelowOwnDepth)
+    public void ResolveRampEndDepths(List<PointRays> results, double rampFlatToleranceMm, double kneeMinLevelsBelowOwnDepth)
     {
         int levels = _levelDepth.Length;
         if (results.Count == 0 || levels < 3 || _levelDepth[0] <= 0)
@@ -1369,7 +1369,7 @@ public sealed class GridRayCaster
                 if (ray.MaxDepth <= 0 || ray.LevelEntry == null)
                     continue;
                 var entry = ray.LevelEntry;
-                double own = ray.ClosestMaxDepthIntersection;
+                double own = ray.AnchorDistance;
                 int reached = Array.FindIndex(entry, e => !double.IsPositiveInfinity(e));
                 if (reached < 0)
                     continue;
@@ -1379,7 +1379,7 @@ public sealed class GridRayCaster
                     if (cut <= 0)
                         return false;
                     int level = Math.Max(reached, cut);
-                    return _levelDepth[level] > 0 && entry[level] < ray.ClosestContourIntersection
+                    return _levelDepth[level] > 0 && entry[level] < ray.ExitDistance
                            && entry[level] < own - rampFlatToleranceMm;
                 }
 
@@ -1411,25 +1411,25 @@ public sealed class GridRayCaster
             }
     }
 
-    /// <summary>SimplifiedRayCaster.SampleTaperProfiles, read off the per-level entries.</summary>
-    public void SampleTaperProfiles(List<RankedRayCastResult> results, IReadOnlyList<double>? fractions)
+    /// <summary>PolygonRayCaster.SampleDepthProfiles, read off the per-level entries.</summary>
+    public void SampleDepthProfiles(List<PointRays> results, IReadOnlyList<double>? fractions)
     {
         foreach (var result in results)
         {
             double stableDepth = result.StableDepth;
             foreach (var ray in result.Rays)
             {
-                if (!(ray.MaxDepth == stableDepth || ray.AnchoredToGlobalMaxDepth) || ray.LevelEntry == null)
+                if (!(ray.MaxDepth == stableDepth || ray.AnchoredByDescent) || ray.LevelEntry == null)
                     continue;
                 double rampDepth = Math.Min(ray.RampEndDepth, stableDepth);
-                if (rampDepth <= 0 || ray.ClosestMaxDepthIntersection <= 0 || ray.ClosestContourIntersection <= 0)
+                if (rampDepth <= 0 || ray.AnchorDistance <= 0 || ray.ExitDistance <= 0)
                     continue;
 
                 var samples = new List<(double, double)>();
                 void Sample(int level)
                 {
                     double distance = ray.LevelEntry[level];
-                    if (double.IsPositiveInfinity(distance) || distance <= 0 || distance >= ray.ClosestMaxDepthIntersection)
+                    if (double.IsPositiveInfinity(distance) || distance <= 0 || distance >= ray.AnchorDistance)
                         return;
                     samples.Add((distance, _levelDepth[level]));
                 }
@@ -1450,7 +1450,7 @@ public sealed class GridRayCaster
                     }
                 }
                 if (samples.Count > 0)
-                    ray.TaperSamples = samples.OrderBy(t => t.Item1).ThenByDescending(t => t.Item2).ToArray();
+                    ray.DepthProfile = samples.OrderBy(t => t.Item1).ThenByDescending(t => t.Item2).ToArray();
             }
         }
     }
@@ -1471,13 +1471,13 @@ public sealed class GridRayCaster
     }
 
     // ------------------------------------------------------------------------------------------------------
-    // Shrinkage factorisation
+    // Shrinkage factorization
     // ------------------------------------------------------------------------------------------------------
 
-    /// <summary>SimplifiedRayCaster.FactorizeRankedRayCastResut, with the fans cast on the region's edges.</summary>
+    /// <summary>PolygonRayCaster.Factorize, with the fans cast on the region's edges.</summary>
     /// <param name="contourPoints">Each result's contour point, the free edge its analysis point sits in from - see
-    /// SimplifiedRayCaster.FactorizeTipSide.</param>
-    public List<FactorizedRankedRayCastResult> Factorize(List<RankedRayCastResult> originalResults, LayerRegion region,
+    /// PolygonRayCaster.FactorizeTipSide.</param>
+    public List<FactorizedPointRays> Factorize(List<PointRays> originalResults, LayerRegion region,
         int rayCount, double maxRayLengthMm, double contourOffset, IReadOnlyList<Point64>? contourPoints = null)
     {
         var edgeGrid = EdgeGridOf(region);
@@ -1488,38 +1488,38 @@ public sealed class GridRayCaster
         for (int d = 0; d < rayCount; d++)
             (cos[d], sin[d], _, _) = RayDirection(d * angleStep);
 
-        SingleLayerRayCastResult Fan(double px, double py)
+        RayFan Fan(double px, double py)
         {
             var orientation2Distance = new List<(double, double)>(rayCount);
             bool inside = edgeGrid.Inside(px, py);
             for (int d = 0; d < rayCount; d++)
                 orientation2Distance.Add((d * angleStep, inside ? edgeGrid.FirstCrossing(px, py, cos[d], sin[d], maxUnits) * _mmPerUnit : 0));
-            return new SingleLayerRayCastResult(orientation2Distance);
+            return new RayFan(orientation2Distance);
         }
 
-        var results = new List<FactorizedRankedRayCastResult>(originalResults.Count);
+        var results = new List<FactorizedPointRays>(originalResults.Count);
         for (int k = 0; k < originalResults.Count; k++)
         {
             var original = originalResults[k];
-            var origin = original.rayCastOrigin;
+            var origin = original.AnalysisPoint;
             var center = Fan(origin.X, origin.Y);
-            double nearestEdge = center.Orientation2ClosesContourIntersection.Min(q => q.Item2);
-            var factorized = new List<FactorizedMidRayRep>(original.Rays.Count);
+            double nearestEdge = center.Reaches.Min(q => q.Item2);
+            var factorized = new List<FactorizedRay>(original.Rays.Count);
             foreach (var ray in original.Rays)
             {
                 int opposite = ((int)Math.Round(ray.Orientation / angleStep) + rayCount / 2) % rayCount;
-                double edgeBehind = Math.Min(center.Orientation2ClosesContourIntersection[opposite].Item2, 2 * nearestEdge);
-                var (normal, offset) = SimplifiedRayCaster.InwardNormal(origin, contourPoints?[k], ray.Orientation, _mmPerUnit);
-                var (overhang, mid, midSide) = SimplifiedRayCaster.RegionMiddles(ray, normal, offset, edgeBehind);
+                double edgeBehind = Math.Min(center.Reaches[opposite].Item2, 2 * nearestEdge);
+                var (normal, offset) = PolygonRayCaster.InwardNormal(origin, contourPoints?[k], ray.Orientation, _mmPerUnit);
+                var (overhang, mid, midSide) = PolygonRayCaster.RegionMiddles(ray, normal, offset, edgeBehind);
                 // the middles where they are, not rounded to whole units as the polygon caster places them
                 double rx = Math.Cos(ray.Orientation) / _mmPerUnit, ry = Math.Sin(ray.Orientation) / _mmPerUnit;
-                SingleLayerRayCastResult FanAlongRay(double distance) => Fan(origin.X + rx * distance, origin.Y + ry * distance);
-                double down = SimplifiedRayCaster.FactorizeTipSide(FanAlongRay(overhang).Orientation2ClosesContourIntersection, normal);
-                double atMid = double.IsNaN(mid) ? 1.0
-                    : SimplifiedRayCaster.FactorizeTipSide(FanAlongRay(mid).Orientation2ClosesContourIntersection, normal, midSide);
-                factorized.Add(new FactorizedMidRayRep(ray, atMid, SimplifiedRayCaster.factorizeShrinkage(ray.Orientation, center), down));
+                RayFan FanAlongRay(double distance) => Fan(origin.X + rx * distance, origin.Y + ry * distance);
+                double overhangFactor = PolygonRayCaster.FactorizeTipSide(FanAlongRay(overhang).Reaches, normal);
+                double midFactor = double.IsNaN(mid) ? 1.0
+                    : PolygonRayCaster.FactorizeTipSide(FanAlongRay(mid).Reaches, normal, midSide);
+                factorized.Add(new FactorizedRay(ray, midFactor, PolygonRayCaster.factorizeShrinkage(ray.Orientation, center), overhangFactor));
             }
-            results.Add(new FactorizedRankedRayCastResult(factorized, origin, original.StableDepth));
+            results.Add(new FactorizedPointRays(factorized, origin, original.StableDepth));
         }
         return results;
     }
