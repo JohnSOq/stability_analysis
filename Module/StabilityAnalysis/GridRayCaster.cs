@@ -1510,11 +1510,11 @@ public sealed class GridRayCaster
                 int opposite = ((int)Math.Round(ray.Orientation / angleStep) + rayCount / 2) % rayCount;
                 double edgeBehind = Math.Min(center.Orientation2ClosesContourIntersection[opposite].Item2, 2 * nearestEdge);
                 var (normal, offset) = SimplifiedRayCaster.InwardNormal(origin, contourPoints?[k], ray.Orientation, _mmPerUnit);
-                var (overhang, overhangSide, mid, midSide) = SimplifiedRayCaster.RegionMiddles(ray, normal, offset, edgeBehind);
+                var (overhang, mid, midSide) = SimplifiedRayCaster.RegionMiddles(ray, normal, offset, edgeBehind);
                 // the middles where they are, not rounded to whole units as the polygon caster places them
                 double rx = Math.Cos(ray.Orientation) / _mmPerUnit, ry = Math.Sin(ray.Orientation) / _mmPerUnit;
                 SingleLayerRayCastResult FanAlongRay(double distance) => Fan(origin.X + rx * distance, origin.Y + ry * distance);
-                double down = SimplifiedRayCaster.FactorizeTipSide(FanAlongRay(overhang).Orientation2ClosesContourIntersection, normal, overhangSide);
+                double down = SimplifiedRayCaster.FactorizeTipSide(FanAlongRay(overhang).Orientation2ClosesContourIntersection, normal);
                 double atMid = double.IsNaN(mid) ? 1.0
                     : SimplifiedRayCaster.FactorizeTipSide(FanAlongRay(mid).Orientation2ClosesContourIntersection, normal, midSide);
                 factorized.Add(new FactorizedMidRayRep(ray, atMid, SimplifiedRayCaster.factorizeShrinkage(ray.Orientation, center), down));

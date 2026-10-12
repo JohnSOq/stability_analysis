@@ -1,0 +1,282 @@
+# The stability analysis model - how it works and what its terms mean
+
+> Maintained together with the model: a change to the model updates this file in the same change. Each concept has
+> one name here; the name it has in the code is given alongside. "Since" gives when a term entered the model;
+> *uncommitted* marks the working tree of 2026-10-12.
+
+Units are mm and rad. Values in *italics* are the ones the tests and `Program.cs` use.
+
+---
+
+## 1. What the model computes
+
+At every point along the **free edge** of every analysed layer - the part of the layer's contour that overhangs - the
+model estimates how far that edge rises when the **sheet** of freshly re-melted material on top shrinks. That rise is
+the point's **deflection**, in mm. A large deflection means risk; the decisions downstream are made at about 0.1mm.
+
+It does not solve an FE problem. Around each point it builds a small set of beams - **cantilevers** - from the
+material below. It loads them with the sheet's shrinkage and solves for the point's motion.
+
+## 2. The model in eight steps
+
+1. **Contour points.** Along the free edge there is a **contour point** every *1mm*. The **analysis point** sits
+   *0.3mm* inside it, along the **inward normal**. A point is **fully stable** and skipped when the material *0.2mm*
+   below the top layer reaches out to it within 45 degrees, i.e. when the wall there is self-supporting.
+
+2. **What lies below.** The **depth ladder** is a set of **levels** from just below the top layer down to the **probe
+   window**, *30mm* deep. Each level is the region that is solid all the way from that depth up to the top layer. The
+   **raw slices** are the layers below, one by one.
+
+3. **Rays.** *40* **rays** start from the analysis point, every 9 degrees.
+   - Each ray records where it enters each level. That gives the **depth profile**: how deep the material under the
+     ray is, going inwards from the free edge.
+   - The ray's **anchor** is where it first reaches the deepest level it reaches at all (its **MaxDepth**).
+   - The ray leaves the top layer at its **exit**.
+
+4. **Walk.** Sometimes a ray stays at its deepest level all the way out to its exit: a thin tilted wall, such as a
+   cone. The ray then **walks** down that wall past the exit. Its cantilever becomes longer and deeper.
+
+5. **The point's cantilevers.** The point's **stable depth** is the deepest MaxDepth of all its rays. Only the rays
+   that reach it carry a cantilever. Together they are the **spider**.
+
+6. **Each cantilever.** It is a beam from the free edge to its **end**: the anchor, or for a walked ray the walk's
+   end. Its depth follows the depth profile, plus the *0.3mm* **melt-pool lip** under it. Two things make its tip
+   rise:
+   - **Curl.** The shrinking sheet on top of the cantilever bends the cantilever itself, like a bimetal strip.
+   - **Anchor rotation.** The sheet also shrinks on the **mid region**, the top layer behind the cantilever's end.
+     That region curls up too, so the cantilever's end turns by theta. The cantilever follows as a rigid body, so its
+     tip rises by theta·L. How much the end turns comes from the **anchor law**, fitted to 2D simulations of a
+     **block**.
+
+7. **Factorization.** At a curved free edge - a dome, a hole - more of the top layer can lie on the tip's side of a
+   cantilever than on its end's side. That material shrinks too and pulls against the curl. Two **factors**,
+   2A/(A+T), reduce the curl (**overhang factor**) and the anchor rotation (**mid factor**) there. On every straight
+   extrusion they are exactly 1.
+
+8. **Combine.** The spider's cantilevers are joined at the analysis point and share one motion of the point: its
+   rise and its two tilts. Each brings its own full curl and its own anchor rotation; solving the 3x3 system finds
+   the motion that balances them all, and its rise is the deflection.
+   - A wider part has more cantilevers reaching the stable depth at an angle, longer than the one along the normal,
+     so it deflects more. How much more depends on its shape: from 2mm to 40mm wide, a 30 degree knee gains nothing,
+     a finger 1.3-1.6 times, a wall 1.6 times. The FE puts 10mm wide parts at 1.28 times 2mm ones, and experiments
+     show corners deflecting more than the middle of an edge. Width and corners are an open issue.
+
+---
+
+## 3. Sketches
+
+### 3.1 Section along a ray: cantilever, mid region, plate
+
+```
+                analysis point (0.3 in from the free edge)
+                 |
+   free edge     v                                anchor = the cantilever's end
+       |         .<-------------- lever L ------------>|<------------ span -------------->|
+       v                                               |                                  | exit: the ray
+  z -> +=====================sheet ts (0.1)============+==================================+ leaves the top
+       |\      top layer                               |                                  | layer
+       | \                                             |          mid region              |
+  lip  |  \_   cantilever                        root  |                                  |
+  0.3  |    \__                                  depth |                                  |
+       +       \__        underside              h     |    body under the mid region     |
+                  \__                                  |    (the anchor law's "block")    |
+                     \__                               +                                  |
+                        \______________________________|                                  |
+                                                       |   stem                           |
+   ====================================================+==================================+==== plate
+```
+
+### 3.2 What the anchor rotation is
+
+```
+  before shrinking:
+        tip                       end
+         +=========================+==================================+   top layer
+          \__     cantilever       |          mid region              |
+             \__                   |                                  |
+
+  after (exaggerated): the sheet on the mid region curls it up like a bimetal strip. Its face, where the
+  cantilever hangs, tilts by the ANCHOR ROTATION theta. The cantilever is carried along rigidly:
+
+        tip  +  rises by theta·L
+              ' .                       end
+                  ' .                 +   <- turned by theta
+                      ' .            /'========================+
+                          ' .       /     mid region (curled)  |
+```
+
+The anchor rotation has been in the model since 2026-06. Its effect on the tip grows with the lever L. The end also
+rises a little as a whole (the lift, section 6), which the model leaves out.
+
+### 3.3 Plan view: rays, inward normal, overhang region and mid region
+
+```
+   ------------------------------------------+------------------------------------------   free edge
+                                             | contour point
+                                             o analysis point
+                   ray at angle a  .        /|\
+                               .           / | \        40 rays, 9 degrees apart
+                           .              /  |  \
+                       .                 /   | n = inward normal
+       overhang region      x overhang middle
+   - - - - - - - - - - - - - - - - - - - - - + - - - - - - - - - - - - - - - - - - - - - -   split: through the
+       mid region                            x mid middle                                    cantilever's end,
+                                             |                                               parallel to the free edge
+   ------------------------------------------+------------------------------------------   contour, where the ray exits
+```
+
+- From each middle, a fan of rays runs to the top layer's contour, and every reach is projected on n.
+- Reaches towards the cantilever's end add to **A**, reaches towards the tip add to **T**. The factor is 2A/(A+T)
+  where T > A, otherwise 1.
+- The mid middle's fan stops at the split on its tip side. The overhang middle's fan runs on into the mid region.
+
+### 3.4 Depth ladder along a ray: anchor and knee
+
+```
+  distance along the ray ->                anchor (where MaxDepth is first reached)
+  +======+======+======+==================+===================== top layer (depth 0)
+  |\_ level 0.1        |                   |
+  |  \_______ level 0.2                    |
+  |          \_______ level 0.3 = ramp end: the last depth the depth profile reaches before a knee
+  |                  \______________       |
+  |                                 |______|  knee (cliff): the deeper levels all start at the anchor,
+  |                                        |  e.g. a finger running into its stem; next level = RampNextDepth
+  =========================================+===================== MaxDepth
+```
+
+### 3.5 Walk down a thin tilted wall (cone)
+
+```
+        top layer ring
+  free  +====+                       the ray exits the top layer at the ring's inner contour,
+  edge   \    \                      then walks down the wall layer by layer while it stays connected,
+          \    \                     no further along the ray than the point's own contour reaches (the cap)
+           \    \
+            \    \
+             \____\ <- the walk's end: the cantilever's end, walked length along the ray, walked depth
+  ======================================== plate
+```
+
+The walked cantilever is the full wedge from the free edge to the walk's end. A thin cone shell is treated as stiff
+as a solid wedge, which is how the model represents the ring's 3D stiffening. A walked cantilever has no mid region.
+
+### 3.6 The block the anchor law was fitted to
+
+```
+                 span                                 sheet on the block's top only
+   |<------------------------------>|
+   +================================+---------------------------+  arm: the cantilever's root,
+   |                                |  arm (no sheet)           | h  h deep, 4h long, free underneath
+   |        block                   +---------------------------+
+   |   (stands in for the mid       |   theta = the arm's rigid rotation
+   |    region and the body below)  |
+   +================================+   fixed underneath, 10mm below the top
+```
+
+---
+
+## 4. Glossary
+
+### Geometry
+
+| Term | Code | Meaning | Since |
+|---|---|---|---|
+| Top layer | `layerIndex` | The layer being analysed. Everything else is read from the layers below it. | |
+| Contour | `ContourAndHoles` | The boundary of the top layer: outer contours and holes. | |
+| Free edge | | The part of the contour that overhangs. The cantilevers' tips lie on it. | |
+| Plate | | The build plate. Rigid. | |
+| Depth | | Distance below the top of the top layer. | |
+| Depth ladder, level | `BucketLevels`, `_levelDepth` | Regions solid from a given depth up to the top layer. Spacing *0.1mm to 1mm deep, 0.2 to 2, 0.3 to 6, 0.5 beyond*, down to the probe window. | |
+| Probe window | `AnchorProbeDepthMm` (*30*) | How deep below the top layer the model looks. | |
+| Raw slices | `BuildRawSlices`, `_sliceDepth` | The layers below, one by one. The walk uses them. | |
+
+### Points and rays
+
+| Term | Code | Meaning | Since |
+|---|---|---|---|
+| Contour point | `contourPoint` | A sample on the free edge, every *1mm*. | |
+| Inward normal n | `inwardNormal`, `(nx, ny)` | Direction from the free edge into the part. | |
+| Analysis point | `analysisPoint` | Where the rays start: *0.3mm* in along n (`contourOffset`). | |
+| Fully stable point | `fullyStablePoint` | Self-supporting (45 degrees or steeper), not analysed. | |
+| Ray | `MidRayRep` | One of the *40* directions from the analysis point. | |
+| Exit | `ClosestContourIntersection` | Where the ray leaves the top layer, i.e. crosses the contour. | |
+| Depth profile | `TaperSamples` | How deep the material under the ray is, from the free edge inwards, read from the levels the ray enters. | 2026-09-26 |
+| MaxDepth | `MaxDepth` | The deepest level the ray reaches before its exit. | |
+| Anchor | `ClosestMaxDepthIntersection` | Where the ray first reaches its MaxDepth. | |
+| Ramp end, knee | `RampEndDepth`, `RampNextDepth` | Where the depth profile ends in a cliff into a deeper body, the knee: ramp end is the last level before it, next level the first after. The depth at the anchor lies between the two. | 2026-09-18, 2026-10-09 |
+| Walk | `TiltedWallLeverLength`, `TiltedWallDepth` | Following a thin tilted wall down past the exit (3.5): walked length and walked depth. | 2026-09-25 |
+| Cap | `ContourReachAlong` | How far along the ray a walk may go: as far as the point's own contour reaches in that direction. | 2026-09-25 |
+| Stable depth | `StableDepth` | The deepest MaxDepth of all the point's rays. | 2026-07 |
+| Spider | selected rays | The point's cantilevers: those of its rays that reach the stable depth. | 2026-07 |
+
+### Cantilever and its loads
+
+| Term | Symbol, code | Meaning | Since |
+|---|---|---|---|
+| Cantilever | | A beam along a ray, from the free edge to the cantilever's end, as deep as the depth profile. | |
+| Cantilever's end | | The anchor, or for a walked ray the walk's end. Its section is the **root**. | |
+| Lever | L, `lever` | The cantilever's length, from the free edge to its end. | |
+| Melt-pool lip | `PowderMeltPoolDepth` (*0.3*) | The melt pool hanging under every down-facing surface: the cantilever's depth at its tip, and added along its underside. | |
+| Root depth | h, `hBase` | How deep the cantilever is at its end: from the top surface down to its underside there, plus the 0.3mm lip. A finger's own thickness where it meets its stem; a wedge standing on the plate, its whole height there. | |
+| Sheet | ts, `SolidMeltPoolDepths` (*0.1*) | The top of the top layer, re-melted and shrinking in this pass. | |
+| Shrinkage | eps, `totalShrinkage` (*0.013*) | The sheet's strain. | |
+| Curl | w0, `FreeCurlDeflection` | How far the sheet on the cantilever bends the cantilever's own tip up, integrated over its depth profile. | 2026-10-06 |
+| Mid region | | The top layer behind the cantilever's end. Along the ray it runs from the end to the exit; as an area (factorization, 3.3) it is everything from the split to the contour. A walked cantilever has none. | |
+| Span | `midLength` | The mid region's length along the ray. | |
+| Anchor rotation | theta, `GetAnchorRotation` | How far the mid region turns the cantilever's end when the sheet on it shrinks (3.2). Larger for a thinner root, growing with span until the span is a few root depths. | 2026-06 |
+| Anchor law | | The formula for the anchor rotation, fitted to the 2D block (3.6). | 2026-10-09 |
+
+### Factorization and combining
+
+| Term | Symbol, code | Meaning | Since |
+|---|---|---|---|
+| Overhang region | `RegionMiddles` | The top layer between the free edge and the split. A walked cantilever's overhang region is the whole region. | 2026-10-09 |
+| Split | | The line through the cantilever's end, parallel to the free edge. It separates the overhang region from the mid region. | 2026-10-09 |
+| A, T | `towardsAnchor`, `towardsTip` | How much top layer lies on the end's side and on the tip's side of a region's middle. | 2026-10-05 |
+| Overhang factor | `FactorizationDownMiddle` | 2A/(A+T) from the overhang middle. Scales the curl. | 2026-10-05 |
+| Mid factor | `FactorizationAtMid` | 2A/(A+T) from the mid middle. Scales the anchor rotation. | 2026-07 |
+| Deflection | `ZDeformation` | How far the point rises: the result. | |
+
+### References and tests
+
+| Term | Where | Meaning |
+|---|---|---|
+| 2D section | `SectionReferenceTool`, `SectionReferenceSet.feature` | A plane-stress FE of a part's profile. The reference for every extruded part. The model is meant to be almost exact on these. |
+| Meridian section (twin) | W30w, W20a, Dome, T30m104 | The 2D section of a cone, half cone, dome or solid cone, without its curvature. The FE's value over its twin's is what the 3D shape adds. |
+| FE reference | `FeReferenceSet.feature` | 3D FE values of the parts that have no 2D equivalent (domes, cones). |
+| Scale | | The single factor that maps the model onto a reference set: *~1.00* for 2D, *~0.26* for FE, which has its own absolute level. |
+| Max off | feature column | A point's own limit: 1.1 x its deviation + 3 points. A point past it is one a change has made worse. |
+
+---
+
+## 5. Code names (for reading the code)
+
+The code measures most lengths from the analysis point, the lever L from the free edge.
+
+| Code | Meaning |
+|---|---|
+| `LeverLength` | Distance to the anchor, capped at `CantileverLeverLengthMm` (*1000*: effectively off). |
+| `lDown` | Distance to the cantilever's end: LeverLength, or the walked length. L = lDown + edgeBehind. |
+| `edgeBehind` | How far behind the analysis point the free edge lies along the ray: contourOffset / cos a, with a the ray's angle to the inward normal (cos at least 0.5). |
+| `CantileverLeverLength` | The walked length for a walked ray, otherwise LeverLength. |
+| `SurfaceLeverLength`, `SubsurfaceLeverLength` | The part of the cantilever before the exit, and the walked part after it. |
+| `MaxDepthReachesContour` | The ray stays at its MaxDepth out to its exit. A ray needs it to walk. |
+| `AnchoredToGlobalMaxDepth` | Anchored through a connected run down the raw slices, though the ray did not reach the stable depth itself. Such rays also join the spider. |
+| `FactorizationDownCenter` | Computed from the analysis point's own fan; not used. |
+| `MidDeformationScale` | Scales the anchor rotation (*1*). |
+| `ShrinkageTipMoment` | The tip moment that bends a cantilever as far as its curl. |
+| `a, b, d, g` | The cantilever's tip stiffness: bending 12I/L³, 6I/L², 4I/L, and torsion. |
+| `GridRayCaster`, `SimplifiedRayCaster` | The production depth-grid caster and the polygon caster it reproduces. |
+
+---
+
+## 6. Removed terms
+
+Terms you may meet in older commits or notes, no longer in the model.
+
+| Term | Was | Removed |
+|---|---|---|
+| Lift (w) | The rise of the cantilever's end as a whole, besides its rotation, when the sheet on the mid region shrinks: 1.1332 eps ts ln(span/h). Added in e32c40ea2. Under 4% of every 3D deflection, nothing at half the 2D points; only in the first millimetre of an overhang did it matter (up to 15%), making single fingers worse and 30 degree knees better. Without it 2D 5.69% against 5.81%, FE 11.60% against 11.12%. | 2026-10-12, *uncommitted* |
+| Block depth D | How deep the body under the mid region reaches before the plate holds it, which capped the lift's span at 2.125 D and cut the rotation where D < 2h. Only ever in the working tree. | 2026-10-12, *uncommitted* |
+| Share along the normal | Each cantilever's curl counted times cos²a and its anchor rotation times cos a, a its angle to the inward normal: the part as a cylinder bent about its free edge. Every straight extrusion then deflected as its 2D section at any width, which removed the real width effect and gave corners no extra. | 2026-10-12, *uncommitted* |
+| Shared anchor rotation | Every cantilever taking the anchor rotation found along the ray nearest the normal. Went with the share along the normal. | 2026-10-12, *uncommitted* |

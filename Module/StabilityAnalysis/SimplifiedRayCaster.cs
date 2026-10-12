@@ -874,7 +874,7 @@ public class SimplifiedRayCaster
         // see FactorizeTipSide and RegionMiddles. A ray with no mid region casts its mid fan from the overhang's middle
         // and takes no factor from it. One shared clip region means each is a single batch.
         var requestOwners = new List<(int resultIndex, int rayIndex)>();
-        var requestSides = new List<(double normal, double overhangSide, double midSide)>();
+        var requestSides = new List<(double normal, double midSide)>();
         var midRays = new List<(long tag, Point64 origin, Point64 rayEnd)>();
         var downRays = new List<(long tag, Point64 origin, Point64 rayEnd)>();
 
@@ -895,8 +895,8 @@ public class SimplifiedRayCaster
                 int opposite = ((int)Math.Round(ray.Orientation / angleStep) + rayCount / 2) % rayCount;
                 double edgeBehind = Math.Min(centerDistances[i * rayCount + opposite], 2 * nearestEdge);
                 var (normal, offset) = InwardNormal(resultOrigin, contourPoints?[i], ray.Orientation, Clipper2MMSCale);
-                var (overhang, overhangSide, mid, midSide) = RegionMiddles(ray, normal, offset, edgeBehind);
-                requestSides.Add((normal, overhangSide, midSide));
+                var (overhang, mid, midSide) = RegionMiddles(ray, normal, offset, edgeBehind);
+                requestSides.Add((normal, midSide));
 
                 var rayDirection = RotateNormal(new Point64(MM2ClipperScale, 0), ray.Orientation);
                 var downFaceMiddle = resultOrigin + new Point64(rayDirection, overhang);
@@ -921,10 +921,10 @@ public class SimplifiedRayCaster
             var midDistances = BatchFirstContourIntersections(layerRegion.ContourAndHoles, midRays);
             for (int requestIndex = 0; requestIndex < requestOwners.Count; requestIndex++)
             {
-                var (normal, overhangSide, midSide) = requestSides[requestIndex];
+                var (normal, midSide) = requestSides[requestIndex];
                 IEnumerable<(double, double)> Fan(double[] distances) =>
                     Enumerable.Range(0, rayCount).Select(d => (d * angleStep, distances[requestIndex * rayCount + d]));
-                downFactorByRequest[requestIndex] = FactorizeTipSide(Fan(downDistances), normal, overhangSide);
+                downFactorByRequest[requestIndex] = FactorizeTipSide(Fan(downDistances), normal);
                 midFactorByRequest[requestIndex] = double.IsNaN(midSide) ? 1.0 : FactorizeTipSide(Fan(midDistances), normal, midSide);
             }
         }
@@ -1092,12 +1092,19 @@ public class SimplifiedRayCaster
     /// middle. Along each ray the top layer has two parts: the overhang, from the free edge to where the cantilever
     /// ends, and the mid region beyond, on to the contour; across the layer the line through the cantilever's end,
     /// parallel to the edge, splits the two. A cantilever walked down a wall ends at the contour or past it, and then
-    /// the whole region is overhang. From the middle of either part - see RegionMiddles - a fan runs to that part's
-    /// boundary, the region's contour or the split, and each reach is weighed along the inward normal: towards the
-    /// anchor into A, towards the tip into T. Where A holds at least as much the cantilever keeps all of it. On any
-    /// straight extrusion - a finger, a knee, a wall - both parts mirror across a line parallel to the edge, so A = T
-    /// for every ray, oblique ones too, and nothing changes. Around a dome the ring wraps round the tip's side instead,
-    /// the material there shrinking with the overhang pulls it inwards, and the cantilever keeps 2A / (A + T).
+    /// the whole region is overhang. From the middle of either part - see RegionMiddles - a fan runs to the region's
+    /// contour, and each reach is weighed along the inward normal: towards the anchor into A, towards the tip into T.
+    /// The mid region's fan stops at the split on its tip side, where the overhang begins. The overhang's runs on past
+    /// the split on its anchor side, into the mid region: all of that holds the overhang down. Stopped at the split, a
+    /// ring round a hole had nothing on its anchor side but the split's straight line, while its tip side wraps round
+    /// the hole, and the half cones' overhangs standing on the plate kept 0.73 of their shrinkage where the FE has them
+    /// at their 2D sections' level.
+    ///
+    /// Where A holds at least as much the cantilever keeps all of it. On any straight extrusion - a finger, a knee, a
+    /// wall - the tip side mirrors the overhang's own anchor side across a line parallel to the edge and the mid
+    /// region's two sides mirror each other, so A >= T for every ray, oblique ones too, and nothing changes. Around a
+    /// dome the ring wraps round the tip's side instead, the material there shrinking with the overhang pulls it
+    /// inwards, and the cantilever keeps 2A / (A + T).
     ///
     /// Taken twice per ray: around the middle of the overhang, for the shrinkage moment
     /// (FactorizedMidRayRep.FactorizationDownMiddle), and around the middle of the mid region, for the anchor's motion
@@ -1106,16 +1113,17 @@ public class SimplifiedRayCaster
     /// <param name="fan">Direction and reach in mm to the region's contour, from the part's middle; all 0 where the
     /// middle lies outside the region.</param>
     /// <param name="normal">The inward normal's direction: from the free edge into the part.</param>
-    /// <param name="side">How far the middle lies from the split along the normal, in mm: below 0 on the overhang's
-    /// side, NaN where there is no split.</param>
-    internal static double FactorizeTipSide(IEnumerable<(double direction, double reach)> fan, double normal, double side)
+    /// <param name="splitBehind">How far behind the middle, along the normal towards the tip, the fan stops: the
+    /// mid region's distance from the split; nowhere for the overhang's fan.</param>
+    internal static double FactorizeTipSide(IEnumerable<(double direction, double reach)> fan, double normal,
+        double splitBehind = double.PositiveInfinity)
     {
         double towardsAnchor = 0, towardsTip = 0;
         foreach (var (direction, reach) in fan)
         {
             double along = Math.Cos(direction - normal), r = reach;
-            if (side * along < 0)
-                r = Math.Min(r, -side / along);
+            if (along < 0)
+                r = Math.Min(r, splitBehind / -along);
             double c = along * r;
             if (c > 0) towardsAnchor += c; else towardsTip -= c;
         }
@@ -1124,22 +1132,22 @@ public class SimplifiedRayCaster
 
     /// <summary>
     /// Where the middles of the ray's two parts of the top layer lie along the ray from the analysis point, in mm - see
-    /// FactorizeTipSide - with each one's distance from the split along the normal. The overhang's middle is halfway
-    /// between the edge and the split across the layer: the edge lies offset / cos back along a ray at that angle to
-    /// the normal, which is exact on a straight edge, where the lever's own edgeBehind is held short for rays running
-    /// near it. Mid is NaN where the ray has no mid region.
+    /// FactorizeTipSide - with the mid region's distance from the split along the normal. The overhang's middle is
+    /// halfway between the edge and the split across the layer: the edge lies offset / cos back along a ray at that
+    /// angle to the normal, which is exact on a straight edge, where the lever's own edgeBehind is held short for rays
+    /// running near it. Mid is NaN where the ray has no mid region.
     /// </summary>
-    internal static (double overhang, double overhangSide, double mid, double midSide) RegionMiddles(MidRayRep ray,
-        double normal, double offset, double edgeBehind)
+    internal static (double overhang, double mid, double midSide) RegionMiddles(MidRayRep ray, double normal,
+        double offset, double edgeBehind)
     {
         double end = ray.SurfaceLeverLength;
         double cos = Math.Cos(ray.Orientation - normal);
         double behind = cos > MinNormalCosine ? offset / cos : edgeBehind;
         double overhang = 0.5 * (end - behind);
         if (!(end < ray.ClosestContourIntersection - SplitToleranceMm))
-            return (overhang, double.NaN, double.NaN, double.NaN);
+            return (overhang, double.NaN, double.NaN);
         double mid = 0.5 * (end + ray.ClosestContourIntersection);
-        return (overhang, (overhang - end) * cos, mid, (mid - end) * cos);
+        return (overhang, mid, (mid - end) * cos);
     }
 
     /// <summary>The inward normal's direction and the analysis point's offset in mm, from the contour point; the ray's own

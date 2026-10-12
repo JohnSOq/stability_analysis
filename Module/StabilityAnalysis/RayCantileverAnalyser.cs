@@ -220,11 +220,6 @@ public class RayCantileverAnalyser
         double localTipForce = -6* I_eff * anchorRotation / (lever * lever) ;
         double localTipMomentFromAnchor = -2 * I_eff * anchorRotation / lever;
         localTipMoment += localTipMomentFromAnchor;
-        // The anchor lifts as well as turns - see GetAnchorLift - and lifting the whole lever rigidly moves the tip
-        // by (w, 0), held by K (w, 0).
-        double anchorLift = GetAnchorLift(settings.ProcessParameters, midLength, midThickness) * MidFactor(ray) * settings.MidDeformationScale;
-        localTipForce += a * anchorLift;
-        localTipMoment += b * anchorLift;
 
         //rotate local load to global system
         globalLoad[0] += localTipForce;
@@ -240,9 +235,9 @@ public class RayCantileverAnalyser
     /// The tip stiffness comes from the flexibility of that profile: with s running from the tip and E = 1,
     /// deflection per tip force is the integral of s^2/I, rotation per tip moment that of 1/I, and the cross
     /// term that of s/I, all over the lever. Inverting that 2x2 is exact for any profile; for a prismatic beam
-    /// it is 12I/L^3, 6I/L^2, 4I/L. The anchor's motion enters through the same stiffness: turning the whole
+    /// it is 12I/L^3, 6I/L^2, 4I/L. The anchor's rotation enters through the same stiffness: turning the whole
     /// lever rigidly moves the tip by (-theta L, theta) with no internal force, so holding the tip against it
-    /// takes K (-theta L, theta), and lifting it by w takes K (w, 0). The shrinkage moment comes from the same profile - see ShrinkageTipMoment.
+    /// takes K (-theta L, theta). The shrinkage moment comes from the same profile - see ShrinkageTipMoment.
     /// Torsion keeps the single-depth form, on the depth that gives the same tip deflection per tip force.
     /// </summary>
     private void AddProfiledCantilever(FactorizedMidRayRep ray, StabilityAnalysisSettings settings, double lDown,
@@ -270,9 +265,9 @@ public class RayCantileverAnalyser
         // Where the ramp ends in a cliff, its last level was crossed before the anchor, and the depth at the anchor
         // lies between that level and the next one, which the ray only reached at the cliff itself - see
         // MidRayRep.RampNextDepth. The probe sees nothing in between, so taking the level made every such anchor up
-        // to one level too shallow - 1.32 instead of 1.54mm on a 20 degree finger - and the anchor's rotation and
-        // lift grow as that depth shrinks. The ramp's own slope, carried on to the anchor, finds the depth, held
-        // inside that bracket.
+        // to one level too shallow - 1.32 instead of 1.54mm on a 20 degree finger - and the anchor's rotation grows
+        // as that depth shrinks. The ramp's own slope, carried on to the anchor, finds the depth, held inside that
+        // bracket.
         double anchorDepth = rampDepth;
         double nextDepth = Math.Min(ray.RampNextDepth, ray.MaxDepth);
         if (rampDepth == ray.RampEndDepth && nextDepth > rampDepth && profile.Count >= 2)
@@ -314,9 +309,6 @@ public class RayCantileverAnalyser
         double anchorRotation = -GetAnchorRotation(process, midLength, hBase) * MidFactor(ray) * settings.MidDeformationScale;
         double localTipForce = -6 * I_eff * anchorRotation / (lever * lever);
         double localTipMoment = -m_eff - 2 * I_eff * anchorRotation / lever;
-        double anchorLift = GetAnchorLift(process, midLength, hBase) * MidFactor(ray) * settings.MidDeformationScale;
-        localTipForce += a * anchorLift;
-        localTipMoment += b * anchorLift;
 
         double c = Math.Cos(ray.Orientation);
         double s = Math.Sin(ray.Orientation);
@@ -483,30 +475,27 @@ public class RayCantileverAnalyser
     }
 
 
-    // How the mid region moves the cantilever's root as the sheet on it shrinks: it turns by GetAnchorRotation and
-    // lifts by GetAnchorLift, and beyond about a millimetre from the root the cantilever follows as a rigid body.
-    // Measured in the 2D sections of SectionReferenceSet - sheet only on the mid region - the share of the edge's
-    // deflection this causes is w + theta L to within 0.2% on every finger root, whatever the overhang angle.
+    // How the mid region turns the cantilever's root as the sheet on it shrinks; beyond about a millimetre from the
+    // root the cantilever follows as a rigid body.
     //
     // Fitted to a 2D plane-stress block that stands in for any mid region: span wide with its far face free, 10mm
     // deep and fixed underneath, the sheet SolidMeltPoolDepths deep shrinking over its whole top. On its near face an
-    // elastic arm as deep as the cantilever's root (midHeight) and four times as long, carrying no sheet: w and theta
-    // are its rigid motion. The arm is the cantilever's own root holding the face; a face held perfectly flat instead
-    // turns 6-18% too little and lifts up to 63% too little against the fingers, a free face turns far too much. The
-    // block with the arm gives the fingers' rotation to within 0-12% and their lift to within 6%.
+    // elastic arm as deep as the cantilever's root (midHeight) and four times as long, carrying no sheet: theta is its
+    // rigid rotation. The arm is the cantilever's own root holding the face; a face held perfectly flat instead turns
+    // 6-18% too little against the fingers, a free face far too much. The block with the arm gives the fingers'
+    // rotation to within 0-12%. The rotation goes as 1/midHeight and saturates with span on the scale of midHeight:
+    // once the span is a few times the root depth, more mid region adds nothing. Fitted over midHeight 0.4..4mm and
+    // spans 0.3..40mm, to within 15% wherever it is not near zero; linear in the sheet's depth and strain.
     //
-    //  - the rotation goes as 1/midHeight and saturates with span on the scale of midHeight: once the span is a few
-    //    times the root depth, more mid region adds nothing.
-    //  - the lift grows with the logarithm of span/midHeight and is nothing once the span is shorter than the root
-    //    is deep. On a short lever it is most of the anchor's share: a third to two thirds of it a quarter of a
-    //    millimetre into a finger.
-    //
-    // Fitted over midHeight 0.4..4mm and spans 0.3..40mm, the rotation to within 15% wherever it is not near zero,
-    // the lift to within 0.3um up to 20mm of span. Both are linear in the sheet's depth and strain.
+    // The root also rises as a whole, and the same block gives that lift as eps ts times the logarithm of span over
+    // root depth. It is left out. It is under 4% of the deflection of every 3D part, and nothing at half the 2D
+    // points; only in the first millimetre of an overhang does it reach 15%. There it made the single fingers
+    // worse and the 30 degree knees better: without it A20 is 10.3% off its 2D sections against 13.7%, K30m20 15.8%
+    // against 13.8%. Over all 2D sections the model is 5.69% off without it against 5.81%, over the FE set 11.60%
+    // against 11.12%.
     private const double AnchorRotationScale = 4.4933;
     private const double AnchorRotationSpanFactor = 1.6533;
     private const double AnchorRotationSpanExponent = 1.3732;
-    private const double AnchorLiftScale = 1.1332;
 
     private double GetAnchorRotation(ProcessParameters process, double midlengths, double midHeight)
     {
@@ -514,9 +503,6 @@ public class RayCantileverAnalyser
         double saturation = 1.0 - Math.Exp(-Math.Pow(span / (AnchorRotationSpanFactor * midHeight), AnchorRotationSpanExponent));
         return AnchorRotationScale * process.totalShrinkage * process.SolidMeltPoolDepths / midHeight * saturation;
     }
-
-    private static double GetAnchorLift(ProcessParameters process, double midlengths, double midHeight) =>
-        AnchorLiftScale * process.totalShrinkage * process.SolidMeltPoolDepths * Math.Log(Math.Max(midlengths / midHeight, 1.0));
 
     #endregion
 
