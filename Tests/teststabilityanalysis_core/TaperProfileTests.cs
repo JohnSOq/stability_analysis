@@ -45,25 +45,33 @@ namespace TestStabilityAnalysis
         }
 
         [Test]
-        public void TheCurlingPartEndsAtTheFirstBendOrTheContourBound()
+        public void TheWalkStopsAtTheFirstBendAndCurlsToTheContourBoundButNotShortOfTheExit()
         {
             // A wall leaning out from 2mm, dropping straight down at 4mm, then turning back towards the free edge.
             var trace = new PolygonRayCaster.WalkTrace(2, 1);
-            trace.Step(3, 1.5);
-            trace.Step(4, 2);
-            trace.Step(4, 3);
-            Assert.That(trace.Bend, Is.EqualTo(double.PositiveInfinity), "a straight drop is no bend");
-            trace.Step(3.5, 4);
-            trace.Step(5, 5);
-            Assert.That(trace.Bend, Is.EqualTo(4), "the pivot where the wall first turned back");
+            Assert.That(trace.Step(3, 1.5), Is.True);
+            Assert.That(trace.Step(4, 2), Is.True);
+            Assert.That(trace.Step(4, 3), Is.True, "a straight drop is no bend");
+            Assert.That(trace.Step(3.995, 3.5), Is.True, "a step back within the tolerance is no bend");
+            Assert.That(trace.Bent, Is.False);
+            Assert.That(trace.Step(3.5, 4), Is.False, "the wall turns back: the walk ends");
+            Assert.That(trace.Bent, Is.True);
+            Assert.That((trace.Entry, trace.Depth), Is.EqualTo((4.0, 3.5)), "where it was before the bend");
 
+            // ray exit 2, anchored at 2: the walk carried the pivot to 4
             var ray = new Ray(0, 2, 1, 2, true);
             trace.Finish(ray, 10, new[] { 5.0, 4, 3, 2, 1, 0 }, 0.1);
-            Assert.That(ray.CapDistance, Is.EqualTo(4), "the bend comes before the contour bound");
+            Assert.That(ray.WalkLength, Is.EqualTo(4));
+            Assert.That(ray.ReachedDepth, Is.EqualTo(3), "no deeper than before the bend");
+            Assert.That(ray.CapDistance, Is.EqualTo(4), "the walk ends before the contour bound");
 
             var bounded = new Ray(0, 2, 1, 2, true);
             trace.Finish(bounded, 3, new[] { 5.0, 4, 3, 2, 1, 0 }, 0.1);
-            Assert.That(bounded.CapDistance, Is.EqualTo(3), "the contour bound comes before the bend");
+            Assert.That(bounded.CapDistance, Is.EqualTo(3), "the contour bound comes before the walk's end");
+
+            var exitBeyond = new Ray(0, 3.5, 1, 2, true);
+            trace.Finish(exitBeyond, 3, new[] { 5.0, 4, 3, 2, 1, 0 }, 0.1);
+            Assert.That(exitBeyond.CapDistance, Is.EqualTo(3.5), "never short of the exit");
         }
 
         [Test]

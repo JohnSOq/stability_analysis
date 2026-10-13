@@ -271,13 +271,17 @@ public class PolygonRayCaster
     /// breaks or at the deepest slice. How deep it got is the ray's ReachedDepth, which picks the spider; where
     /// along the ray it reached each depth is its WalkProfile.
     ///
-    /// The contour bound does not stop the walk: how far the point's contour carries on in the ray's direction,
-    /// measured from the analysis point. A ring's outer contour runs on round to the far side, so the ray
-    /// crossing its wall walks down inside its contour bound; a finger's contour goes no further in that
-    /// direction than the finger's own inner face, so a finger's walk runs on under powder past it. Only the top
-    /// layer shrinks, so the cantilever's curling part ends where the walk exceeds the contour bound - or before,
-    /// at the first bend, where the wall turns back towards the free edge. The cap node marks that end,
-    /// Ray.CapDistance.
+    /// Only material touching the stretch the walk stands on carries it on: a separate piece further back along the
+    /// ray - another plate under the point, with powder between - is not where the wall goes. Where the slice holds
+    /// the walk's position the wall drops straight down there, whatever joins it from the side - a lower finger
+    /// growing out of the stem the walk is going down; where it does not, the wall leans out to where the slice's
+    /// material begins further along. The walk is unidirectional: it ends where neither holds, the wall having turned
+    /// back towards the free edge - a bend; an anchor path completes it from there. The contour bound does not stop the walk: how far the point's contour
+    /// carries on in the ray's direction, measured from the analysis point. A ring's outer contour runs on round to
+    /// the far side, so the ray crossing its wall walks down inside its contour bound; a finger's contour goes no
+    /// further in that direction than the finger's own inner face, so a finger's walk runs on under powder past it.
+    /// Only the top layer shrinks, so the cantilever's curling part ends where the walk exceeds the contour bound,
+    /// but not before the ray's exit - see WalkTrace.Finish. The cap node marks that end, Ray.CapDistance.
     /// </summary>
     /// <param name="contourPaths">Per result, the contour path its analysis point was sampled from.</param>
     /// <param name="levelDepths">The depth ladder's levels, deepest first, which ReachedDepth is read on.</param>
@@ -365,15 +369,19 @@ public class PolygonRayCaster
             var nextReach = new double[n];
             var nextEntry = new double[n];
             var touched = new bool[n];
+            var holdsPosition = new bool[n];
             var rays = stepping.Select(c => ((long)c + 1, origin[c], fullEnd[c])).ToList();
             StreamChunkedIntersections(slice, rays, ChunkSizeLongRays, (tag, path) =>
             {
                 int c = (int)(tag - 1);
                 double segmentEntry = Distance(c, path[0]);
                 double segmentExit = Distance(c, path[1]);
-                if (segmentEntry > reach[c] + SliceContactToleranceMm)
-                    return; // beyond what the chain reaches, so a separate piece of material
-                if (!touched[c] || segmentEntry < nextEntry[c])
+                double position = trace[c].Entry;
+                if (segmentEntry > reach[c] + SliceContactToleranceMm || segmentExit < position - SliceContactToleranceMm)
+                    return; // not touching the stretch the walk stands on, so a separate piece of material
+                if (segmentEntry <= position + SliceContactToleranceMm)
+                    holdsPosition[c] = true;
+                else if (!touched[c] || segmentEntry < nextEntry[c])
                     nextEntry[c] = segmentEntry;
                 if (!touched[c] || segmentExit > nextReach[c])
                     nextReach[c] = segmentExit;
@@ -382,13 +390,13 @@ public class PolygonRayCaster
 
             foreach (int c in stepping)
             {
-                if (!touched[c])
+                if (holdsPosition[c])
+                    nextEntry[c] = trace[c].Entry; // the wall drops straight down
+                if (!touched[c] || !trace[c].Step(nextEntry[c], depth))
                 {
-                    walking.Remove(c); // the wall ends here
+                    walking.Remove(c); // the wall ends here, or turns back
                     continue;
                 }
-
-                trace[c].Step(nextEntry[c], depth);
                 reach[c] = nextReach[c];
             }
         }
@@ -405,15 +413,16 @@ public class PolygonRayCaster
     {
         private readonly List<(double Distance, double Depth)> _points = new();
 
+        /// <summary>Where along the ray the walk stands: the pivot so far, the walked cantilever's length.</summary>
         public double Entry { get; private set; }
         public double Depth { get; private set; }
 
         /// <summary>
-        /// Where the wall first turned back: the pivot at the first slice whose material begins nearer to the free
-        /// edge than the pivot so far. Infinite while it has not. A wall dropping straight down is no bend - a
-        /// cone-like part may run at constant diameter for a while.
+        /// Whether the walk stopped at a bend: a slice whose material, connected to the stretch the walk stands on,
+        /// begins nearer to the free edge than the pivot so far - the wall turning back. A wall dropping straight
+        /// down is no bend - a cone-like part may run at constant diameter for a while.
         /// </summary>
-        public double Bend { get; private set; } = double.PositiveInfinity;
+        public bool Bent { get; private set; }
 
         /// <param name="entry">Where along the ray it reached its MaxDepth: the walk starts from there.</param>
         public WalkTrace(double entry, double depth)
@@ -424,15 +433,18 @@ public class PolygonRayCaster
         }
 
         /// <summary>
-        /// One slice deeper, whose material begins nextEntry along the ray. Where that is nearer than the pivot
-        /// so far - a wall leaning back in - the pivot stays: the material out to it is all still there. Where
-        /// the pivot does not move the wall drops straight down there, which the profile keeps as a step: the
-        /// depth on arriving and the deepest it drops to, at the same distance.
+        /// One slice deeper, whose connected material begins nextEntry along the ray; false, and the walk ends, where
+        /// that is nearer than the pivot so far - the bend. Where the pivot does not move the wall drops straight
+        /// down there, which the profile keeps as a step: the depth on arriving and the deepest it drops to, at the
+        /// same distance.
         /// </summary>
-        public void Step(double nextEntry, double depth)
+        public bool Step(double nextEntry, double depth)
         {
-            if (double.IsPositiveInfinity(Bend) && nextEntry < Entry - SliceContactToleranceMm)
-                Bend = Entry;
+            if (nextEntry < Entry - SliceContactToleranceMm)
+            {
+                Bent = true;
+                return false;
+            }
             Entry = Math.Max(Entry, nextEntry);
             Depth = depth;
             var last = _points[^1];
@@ -442,11 +454,15 @@ public class PolygonRayCaster
                 _points[^1] = (last.Distance, depth); // further down the same drop
             else
                 _points.Add((last.Distance, depth));
+            return true;
         }
 
         /// <summary>
-        /// Writes the walk onto the ray: how deep it reached, read on the depth ladder, and where it carried the
-        /// pivot out past the ray's own lever, the walked cantilever with its depth profile and its cap node.
+        /// Writes the walk onto the ray: how deep it reached, read on the depth ladder; where it carried the pivot
+        /// out past the ray's own lever, the walked cantilever with its depth profile; and the cap node, where the
+        /// curling part ends: where the walk exceeds the contour bound, but not before the ray's exit -
+        /// max(min(walk length, contour bound), exit), the walk length 0 where it carried the pivot no further.
+        /// A switched ray keeps that cap node.
         /// </summary>
         /// <param name="contourBound">How far the point's contour reaches in the ray's direction.</param>
         /// <param name="depthStep">How far apart the walk probed its slices; the profile is kept to that.</param>
@@ -455,12 +471,12 @@ public class PolygonRayCaster
             ray.ReachedDepth = Math.Max(ray.MaxDepth, LevelAtOrAbove(levelDepths, Depth));
             // Only a walk that actually carried the pivot further out than the ray's own lever lengthens the
             // cantilever. A wall that falls straight down keeps its entry where it was and is left alone.
-            if (!(Depth > ray.MaxDepth + SliceContactToleranceMm && Entry > ray.CappedAnchorDistance + SliceContactToleranceMm))
+            bool lengthens = Depth > ray.MaxDepth + SliceContactToleranceMm && Entry > ray.CappedAnchorDistance + SliceContactToleranceMm;
+            ray.CapDistance = Math.Max(Math.Min(lengthens ? Entry : 0, contourBound), ray.ExitDistance);
+            if (!lengthens)
                 return;
             ray.WalkLength = Entry;
             ray.WalkDepth = Depth;
-            // the curling part ends at the first bend, or where the walk exceeds the contour bound
-            ray.CapDistance = Math.Min(contourBound, Bend);
             var kept = Simplify(_points, depthStep);
             ray.WalkProfile = kept.Skip(1).ToArray(); // without the start, which the cantilever has as its anchor
         }

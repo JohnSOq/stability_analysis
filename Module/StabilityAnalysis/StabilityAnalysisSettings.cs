@@ -166,13 +166,6 @@ public class StabilityAnalysisSettings
     /// </summary>
     public double AnchorPathMinDepthLips = 3;
 
-    /// <summary>
-    /// Where a switched cantilever's curl ends - its cap node - between its switch point (0) and its contour bound
-    /// (1). Made up, not fitted: the switch point alone curls too little, the contour bound, which on an oblique ray
-    /// reaches the tip corner past where the ray leaves the part, too much.
-    /// </summary>
-    public double AnchorPathCurlReach = 0.5;
-
     /// <summary>Cell size of the anchor path field, in mm - see AnchorPathField.</summary>
     public double AnchorPathCellMm = 0.5;
 

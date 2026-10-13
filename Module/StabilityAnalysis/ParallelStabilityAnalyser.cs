@@ -515,8 +515,8 @@ public class ParallelStabilityAnalyser
                 settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
 
         // Which rays switch to an anchor path, with the walks done: only recorded in a dry run; otherwise each such
-        // ray becomes a cantilever out to where it switches and on along its path, curling out to between the two -
-        // see AnchorPathCurlReach.
+        // ray becomes a cantilever out to where it switches and on along its path. It curls as far as its own
+        // unidirectional walk would have let it - see WalkTrace.Finish - or out to its exit where it did not walk.
         Lap("  walk");
         var switches = anchorPaths != null && grid != null ? FindAnchorPathSwitches(pointRays, grid, anchorPaths, settings) : null;
         var dryRun = switches?.Select(list => list.Select(w => (w.ray.Orientation * 180 / Math.PI, w.at, w.depth, w.path)).ToList()).ToArray();
@@ -526,10 +526,8 @@ public class ParallelStabilityAnalyser
                 foreach (var w in switches[k])
                 {
                     switched.Add(w.ray);
-                    double contourBound = Math.Min(grid!.ContourReachAlong(contourPaths[k], pointRays[k].AnalysisPoint, w.ray.Orientation),
-                        settings.MaxRayLengthMm);
-                    double cap = w.at + settings.AnchorPathCurlReach * Math.Max(0, contourBound - w.at);
-                    SwitchToAnchorPath(w.ray, w.at, w.depth, w.path, grid.DeepestLevelDepth, cap);
+                    double cap = double.IsPositiveInfinity(w.ray.CapDistance) ? w.ray.ExitDistance : w.ray.CapDistance;
+                    SwitchToAnchorPath(w.ray, w.at, w.depth, w.path, grid!.DeepestLevelDepth, cap);
                 }
 
         // The spider: the rays reaching the deepest any ray of the point reaches, in the top layer or down a
@@ -705,7 +703,7 @@ public class ParallelStabilityAnalyser
     /// Makes a ray the cantilever of its anchor path: its own depth profile out to where it switches - its end in
     /// the top layer - and from there, as long as the anchor path distance, a part whose depth rises straight from
     /// the switch depth, to the probe depth until ExtrapolateSwitchedDepth sets it once the ray's profile is known.
-    /// It curls out to its cap node, between the switch point and its contour bound. In the terms of a walked ray:
+    /// It curls out to its cap node, that of its unidirectional walk. In the terms of a walked ray:
     /// anchored at the switch point at the switch depth, walked on to the path's end. The ray then counts as reaching
     /// probe depth and is in the spider until the stiffness rule - see KeepSwitchedAsStiffAsDirect.
     /// </summary>

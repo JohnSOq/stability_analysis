@@ -1218,6 +1218,21 @@ public sealed class GridRayCaster
         }
 
         /// <summary>
+        /// GridRayCaster.ExactConnectedEntry on the cells: position itself where a stretch of layer j holds it, else
+        /// where the next one ahead begins, no later than limit. NaN if neither.
+        /// </summary>
+        public double ConnectedEntry(int j, double position, double limit)
+        {
+            for (int k = 0; Has(k) && _enter[k] <= limit; k++)
+            {
+                if (!Holds(k, j) || _leave[k] < position)
+                    continue;
+                return _enter[k] > position ? _enter[k] : position;
+            }
+            return double.NaN;
+        }
+
+        /// <summary>
         /// Of the stretches along the ray that the raw slice of layer j holds and that begin no later than limit
         /// (mm): whether there are any, where the last of them ends, and - when asked for - where the first
         /// begins. The last is found looking back from the limit.
@@ -1330,29 +1345,29 @@ public sealed class GridRayCaster
     }
 
     /// <summary>
-    /// Where the slice first holds the ray, found on its boundary from a little before where the cells put it
-    /// (roughMm) - which they may put early, where they cannot tell - on to where its reach ends at the latest.
+    /// Where the walk goes on in this slice, at positionMm along the ray so far: there still, where the slice holds
+    /// that position - the wall dropping straight down, whatever joins it from the side; where it does not, where
+    /// the slice's material begins further along, up to limitMm - the wall leaning out; still there as well where
+    /// the material behind reaches the position within the contact tolerance. NaN where none of these: the wall has
+    /// turned back towards the free edge, and the walk ends. Looked at a little past the position, so a wall
+    /// dropping straight down holds it.
     /// </summary>
-    private double ExactFirstEntry(EdgeGrid slice, Point64 origin, double dx, double dy, double roughMm, double reachMm)
+    private double ExactConnectedEntry(EdgeGrid slice, Point64 origin, double dx, double dy, double positionMm, double limitMm, double lengthMm)
     {
-        double window = FirstEntryWindowCells * _map.Cell * _mmPerUnit;
-        double start = Math.Max(0, roughMm - window);
-        double sp = start / _mmPerUnit, sx = origin.X + dx * sp, sy = origin.Y + dy * sp;
-        double length = Math.Max(2 * window, reachMm - start);
-        double t = slice.NextCrossing(sx, sy, dx, dy, length / _mmPerUnit, out bool entering);
-        if (double.IsPositiveInfinity(t))
-            return roughMm;
-        if (entering)
-            return start + t * _mmPerUnit;
-        // Inside already where the search began: the slice begins further back, or at the origin.
-        if (start <= 0)
-            return 0;
-        double back = slice.NextCrossing(sx, sy, -dx, -dy, sp, out bool enteringBackwards);
-        return double.IsPositiveInfinity(back) ? 0 : enteringBackwards ? roughMm : start - back * _mmPerUnit;
+        double q = positionMm + WalkProbeMm, qu = q / _mmPerUnit, qx = origin.X + dx * qu, qy = origin.Y + dy * qu;
+        double ahead = slice.NextCrossing(qx, qy, dx, dy, lengthMm / _mmPerUnit - qu, out bool entering);
+        bool inside = double.IsPositiveInfinity(ahead) ? slice.Inside(qx, qy) : !entering;
+        if (inside)
+            return positionMm;
+        if (!double.IsPositiveInfinity(ahead) && q + ahead * _mmPerUnit <= limitMm)
+            return q + ahead * _mmPerUnit;
+        double back = slice.NextCrossing(qx, qy, -dx, -dy, qu, out _);
+        return !double.IsPositiveInfinity(back) && q - back * _mmPerUnit >= positionMm - PolygonRayCaster.SliceContactToleranceMm
+            ? positionMm : double.NaN;
     }
 
-    // How far either side of the cells' first stretch the slice's own first boundary is looked for.
-    private const int FirstEntryWindowCells = 20;
+    // How far past the walk's position the slice is looked at: well inside the contact tolerance.
+    private const double WalkProbeMm = PolygonRayCaster.SliceContactToleranceMm / 2;
 
     /// <summary>PolygonRayCaster.WalkDownTiltedWalls on the depth map.</summary>
     public void WalkDownTiltedWalls(List<PointRays> results, List<Path64> contourPaths, double maxRayLengthMm,
@@ -1393,22 +1408,31 @@ public sealed class GridRayCaster
                     if (!(depth > trace.Depth + 1e-9))
                         continue;
 
+                    // Only material touching the stretch the walk stands on carries it on - see
+                    // PolygonRayCaster.WalkDownTiltedWalls: straight down where the slice holds the walk's position,
+                    // out to where its material begins further along where it does not, and the walk ends where
+                    // neither - the wall turning back.
                     double nextEntry, nextReach;
                     if (exact)
                     {
                         var slice = _layerGrid!(_sliceLayer[s]);
-                        if (!ExactReach(slice, origin, dx, dy, reach + tol, maxRayLengthMm, out nextReach))
+                        if (!ExactReach(slice, origin, dx, dy, reach + tol, maxRayLengthMm, out nextReach) || nextReach < trace.Entry - tol)
                             break; // the wall ends here
-                        // The cells point to where the slice begins; with a wider reach, as they need, so they
-                        // still find it where the boundary lies a few cells off theirs.
-                        double rough = column.FirstHeld(_sliceLayer[s], reach + ContactTolerance, out double cellEntry, orMaybe: true)
-                            ? cellEntry : nextReach;
-                        nextEntry = Math.Min(ExactFirstEntry(slice, origin, dx, dy, rough, nextReach), nextReach);
+                        nextEntry = ExactConnectedEntry(slice, origin, dx, dy, trace.Entry, nextReach + tol, maxRayLengthMm);
+                        if (double.IsNaN(nextEntry))
+                            break;
                     }
-                    else if (!column.Span(_sliceLayer[s], reach + tol, true, out nextEntry, out nextReach))
-                        break; // the wall ends here
+                    else
+                    {
+                        if (!column.Span(_sliceLayer[s], reach + tol, false, out _, out nextReach) || nextReach < trace.Entry - tol)
+                            break; // the wall ends here
+                        nextEntry = column.ConnectedEntry(_sliceLayer[s], trace.Entry, reach + tol);
+                        if (double.IsNaN(nextEntry))
+                            break;
+                    }
 
-                    trace.Step(nextEntry, depth);
+                    if (!trace.Step(nextEntry, depth))
+                        break; // the wall turns back: the walk ends at its first bend
                     reach = nextReach;
                 }
 

@@ -80,10 +80,11 @@ public class Ray
     public (double Distance, double Depth)[]? WalkProfile;
 
     /// <summary>
-    /// The cap node: where the cantilever's curling part ends, from the analysis point. That is where the walk
-    /// exceeds the contour bound - how far the point's contour reaches in this ray's direction, past which the
-    /// walk carries on under powder - or before, at the walk's first bend, where the wall turns back towards the
-    /// free edge and stops being one beam with the top layer. Infinite for every ray that was not walked.
+    /// The cap node: where the cantilever's curling part ends, from the analysis point. That is where the
+    /// unidirectional walk - which stops at its first bend - exceeds the contour bound - how far the point's contour reaches in this ray's direction,
+    /// past which the walk carries on under powder - but not before the ray's exit: max(min(walk length, contour
+    /// bound), exit). A switched ray keeps it, or curls out to its exit where it did not walk. Infinite for every
+    /// other ray that was not walked, whose lever ends before its exit anyway.
     /// </summary>
     public double CapDistance = double.PositiveInfinity;
 
