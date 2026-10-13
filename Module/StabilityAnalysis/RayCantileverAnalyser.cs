@@ -309,10 +309,13 @@ public class RayCantileverAnalyser
 
         // The same profile as section depths over the lever: cut at the lever, or held at the ramp depth
         // beyond the end point where the lever is floored past it.
+        // A profile stepping down at the lever itself keeps the step: the depth before it as well as the deepest.
+        // Taking only the deepest joined the last point before the lever straight to it.
         var nodes = new List<(double s, double h)>();
-        for (int k = 0; k < profile.Count && profile[k].s < lever; k++)
+        for (int k = 0; k < profile.Count && profile[k].s <= lever; k++)
             nodes.Add((profile[k].s, lip + profile[k].depth));
-        nodes.Add((lever, lip + DepthAlong(profile, lever)));
+        if (nodes[^1].s < lever)
+            nodes.Add((lever, lip + DepthAlong(profile, lever)));
 
         // One equivalent depth for every stiffness term, as for a straight taper: the one a prismatic beam
         // needs for the same tip deflection under a tip force, the integral of s^2/I. On a straight taper
