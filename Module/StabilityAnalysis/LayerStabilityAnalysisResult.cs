@@ -25,6 +25,14 @@ public class SegmentStability
 
     /// <summary>The contour's inward normal at the point, unit length - which way the surface there faces.</summary>
     public Point2D InwardNormal { get; init; }
+
+    /// <summary>
+    /// AnchorPathMode.DryRun only: the rays that would switch to an anchor path - their angle in degrees, where
+    /// along the ray they would switch and how deep the material is there, the path's length - out to there plus
+    /// the anchor path distance from there - and the ray's classic anchor distance (infinity where it does not reach probe depth). Empty where none
+    /// would; null without a dry run.
+    /// </summary>
+    public List<(double angle, double at, double depth, double path, double classic)>? AnchorPathDryRun { get; set; }
 }
 
 public class StabilityValues

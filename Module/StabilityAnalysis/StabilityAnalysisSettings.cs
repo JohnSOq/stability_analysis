@@ -25,6 +25,25 @@ public enum StabilityAnalysisType
     DepthGrid
 }
 
+/// <summary>Whether the anchor path distance takes part - see AnchorPathField.</summary>
+public enum AnchorPathMode
+{
+    /// <summary>Not computed.</summary>
+    Off,
+
+    /// <summary>
+    /// Computed, and every analysed point records which of its rays would switch to an anchor path - see
+    /// SegmentStability.AnchorPathDryRun - but no result changes. Depth grid only.
+    /// </summary>
+    DryRun,
+
+    /// <summary>
+    /// Rays switch to their anchor path where it is shorter - see ParallelStabilityAnalyser.FindAnchorPathSwitches
+    /// - and every ray reaching probe depth, by any of the three ways, joins the spider. Depth grid only.
+    /// </summary>
+    SwitchRays
+}
+
 /// <summary>Where a cantilever ray's depth profile between tip and anchor is sampled - see PolygonRayCaster.SampleDepthProfiles.</summary>
 public enum DepthProfileResolution
 {
@@ -135,6 +154,43 @@ public class StabilityAnalysisSettings
     /// balance of top layer material around the middle of the cantilever.
     /// </summary>
     public bool UseOverhangFactor = true;
+
+    /// <summary>Whether the anchor path distance takes part - see AnchorPathMode.</summary>
+    public AnchorPathMode AnchorPath = AnchorPathMode.SwitchRays;
+
+    /// <summary>
+    /// A ray switches to an anchor path only where that path - out to a depth maximum of the ray, then the anchor
+    /// path distance from there - is shorter than the ray's own classic anchor by at least this share of it.
+    /// </summary>
+    public double AnchorPathSwitchMargin = 0.1;
+
+    /// <summary>
+    /// A ray's depth maximum only counts as a place to switch from with at least this many melt-pool lips
+    /// (ProcessParameters.PowderMeltPoolDepth) of material under it: a ray pointing back out of the part has its
+    /// maximum right at its start, over the melt pool alone.
+    /// </summary>
+    public double AnchorPathMinDepthLips = 3;
+
+    /// <summary>
+    /// Experimental, the nearest-anchor rule: a ray switches only if its path is also shorter, by AnchorPathSwitchMargin, than the nearest
+    /// classic anchor of any ray of its point. Keeps the oblique rays of a narrow finger, which leave it sideways,
+    /// from switching where the straight-on ray reaches probe depth classically; but it also stops a path over a
+    /// support under one overhang wherever another direction has a short classic anchor.
+    /// TO CHECK where results look off near supports reached at an angle: run with this off. Without it the 2D set
+    /// goes from 5.6% to 8.0%, from the oblique finger rays - their contour bound reaches the finger's tip corner,
+    /// past where they leave the finger sideways - while the 16mm and solid cones improve, FE 11.2% to 9.3%.
+    /// </summary>
+    public bool AnchorPathMustBeatNearestAnchor = true;
+
+    /// <summary>
+    /// Where a switched cantilever's curl ends - its cap node - between its switch point (0) and its contour bound
+    /// (1). Made up, not fitted: the switch point alone curls too little, the contour bound, which on an oblique ray
+    /// reaches the tip corner past where the ray leaves the part, too much.
+    /// </summary>
+    public double AnchorPathCurlReach = 0.5;
+
+    /// <summary>Cell size of the anchor path field, in mm - see AnchorPathField.</summary>
+    public double AnchorPathCellMm = 0.5;
 
     public StabilityAnalysisSettings(double midDeformationScale, ProcessParameters processParameters,
         double anchorDistanceCapMm, double analysisLayerHeightMm, double probeWindowMm, double maxRayLengthMm,

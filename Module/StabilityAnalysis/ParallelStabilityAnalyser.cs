@@ -19,6 +19,9 @@ public class ParallelStabilityAnalyser
     // Contour sampling for analysis points. The spacing is the coarseness knob; the corner threshold is what
     // makes coarsening safe, since sharp vertices stay in the sample set at any spacing.
     internal const double AnalysisPointSpacingMm = 1;
+
+    // The depth ladder's spacing: down to each depth, its levels this far apart.
+    private static readonly (double depth, double step)[] LadderResolution = { (1.0, 0.1), (2.0, 0.2), (6.0, 0.3), (100.0, 0.5) };
     private const double CornerPointThresholdDeg = 135;
     private const double DirectionChangeThresholdDeg = 45;
     // Depth spacing of the slices probed when checking whether a ray connects downwards to its anchor.
@@ -56,7 +59,7 @@ public class ParallelStabilityAnalyser
         if (layerThicknesses[0] <= 0 && layers.Count > 1)
             layerThicknesses[0] = layerThicknesses[1]; //a first slice sitting on z=0 carries no height of its own
 
-        var ladderBuilder = new DepthLadderBuilder(ClipperLayers, layerThicknesses, settings.ProbeWindowMm, new List<(double, double)> { (1.0, 0.1), (2.0, 0.2), (6.0, 0.3), (100.0, 0.5) });
+        var ladderBuilder = new DepthLadderBuilder(ClipperLayers, layerThicknesses, settings.ProbeWindowMm, LadderResolution.ToList());
 
         LayerStabilityAnalysisResult[] stabilityResults = new LayerStabilityAnalysisResult[layers.Count];
         stabilityResults[0] = new LayerStabilityAnalysisResult(new List<SegmentStability>()); //first layer is always stable
@@ -156,6 +159,7 @@ public class ParallelStabilityAnalyser
         var watch = System.Diagnostics.Stopwatch.StartNew();
         Console.WriteLine($"analysing {analysedLayers.Count} of {layers.Count} layers on a {map.Nx} x {map.Ny} depth grid " +
                           $"({map.Cell * Accuracy:F3} mm cells), one layer at a time with its points in parallel");
+        var anchorPaths = settings.AnchorPath == AnchorPathMode.Off ? null : CreateAnchorPathField(clipperLayers, settings);
 
         for (int i = 0; i < layers.Count; i++)
         {
@@ -163,10 +167,11 @@ public class ParallelStabilityAnalyser
             if (!analysed.Contains(i))
                 continue;
 
+            anchorPaths?.Add(clipperLayers[i], layers[i].Height);
             var probeLevels = ladderBuilder.BuildProbeLevels(i, FullyStableProbeDepthMm);
             var levels = ladderBuilder.LadderLevels(i);
             var grid = new GridRayCaster(map, i, levels, ladderBuilder.SliceLevels(i), Accuracy, LayerGrid);
-            stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(probeLevels, null, settings, i, true, grid);
+            stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(probeLevels, null, settings, i, true, grid, anchorPaths);
             (previousGrids, layerGrids) = (layerGrids, previousGrids);
             layerGrids.Clear();
 
@@ -181,7 +186,7 @@ public class ParallelStabilityAnalyser
         Console.WriteLine($"done: {analysedLayers.Count} layers in {FormatDuration(watch.Elapsed.TotalSeconds)}");
     }
 
-    private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double, Paths64)> depthLadder, List<(double depth, Paths64 slice)>? rawSlices, StabilityAnalysisSettings settings, int layerIndex, bool parallelWithinLayer, GridRayCaster? grid = null)
+    private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double, Paths64)> depthLadder, List<(double depth, Paths64 slice)>? rawSlices, StabilityAnalysisSettings settings, int layerIndex, bool parallelWithinLayer, GridRayCaster? grid = null, AnchorPathField? anchorPaths = null)
     {
 
         var topLayerRegions = LayerRegion.CreateConnectionRegions(depthLadder.Last().Item2);
@@ -286,7 +291,7 @@ public class ParallelStabilityAnalyser
         void RunWorkItem((int regionIndex, List<(Point64 analysisPoint, int contourPointIndex)> points) item)
         {
             var entry = perRegion[item.regionIndex];
-            ProcessAnalysisPoints(item.points, entry.contourPoints, depthLadder, rawSlices, entry.region, settings, analyser, entry.values,layerIndex, grid);
+            ProcessAnalysisPoints(item.points, entry.contourPoints, depthLadder, rawSlices, entry.region, settings, analyser, entry.values,layerIndex, grid, anchorPaths);
         }
 
         if (parallelWithinLayer)
@@ -313,7 +318,7 @@ public class ParallelStabilityAnalyser
     // call concurrently for disjoint point groups, since each point's contourPointIndex is unique within a region).
     private void ProcessAnalysisPoints(List<(Point64 analysisPoint, int contourPointIndex)> points, List<(Point64 contourPoint, Point64 inwardNormal)> contourPoints,
         List<(double, Paths64)> depthLadder, List<(double depth, Paths64 slice)>? rawSlices, LayerRegion topLayerRegion, StabilityAnalysisSettings settings, RayCantileverAnalyser analyser,
-        SegmentStability[] stabilityRegionValues, int layerIndex, GridRayCaster? grid = null)
+        SegmentStability[] stabilityRegionValues, int layerIndex, GridRayCaster? grid = null, AnchorPathField? anchorPaths = null)
     {
         if (points.Count == 0)
             return;
@@ -350,6 +355,21 @@ public class ParallelStabilityAnalyser
         else
             _rayCaster.WalkDownTiltedWalls(pointRays, contourPaths, rawSlices, depthLadder.Select(level => level.Item1).ToList(),
                 settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
+
+        // Which rays switch to an anchor path, with the walks done: only recorded in a dry run; otherwise each such
+        // ray becomes a cantilever out to where it switches and on along its path, curling out to between the two -
+        // see AnchorPathCurlReach.
+        var switches = anchorPaths != null && grid != null ? FindAnchorPathSwitches(pointRays, grid, anchorPaths, settings) : null;
+        var dryRun = switches?.Select(list => list.Select(w => (w.ray.Orientation * 180 / Math.PI, w.at, w.depth, w.path, w.classic)).ToList()).ToArray();
+        if (switches != null && settings.AnchorPath == AnchorPathMode.SwitchRays)
+            for (int k = 0; k < switches.Length; k++)
+                foreach (var w in switches[k])
+                {
+                    double contourBound = Math.Min(grid!.ContourReachAlong(contourPaths[k], pointRays[k].AnalysisPoint, w.ray.Orientation),
+                        settings.MaxRayLengthMm);
+                    double cap = w.at + settings.AnchorPathCurlReach * Math.Max(0, contourBound - w.at);
+                    SwitchToAnchorPath(w.ray, w.at, w.depth, w.path, grid.DeepestLevelDepth, cap);
+                }
 
         // The spider: the rays reaching the deepest any ray of the point reaches, in the top layer or down a
         // wall.
@@ -426,7 +446,95 @@ public class ParallelStabilityAnalyser
             }
 
             stabilityRegionValues[i] = CreateSegmentStability(contourPoint, inwardNormal, deflection, closestAnchorDistance, 0, 0, topLayerRegion.Index,i);
+            if (dryRun != null)
+                stabilityRegionValues[i].AnchorPathDryRun = dryRun[k];
         }
+    }
+
+    /// <summary>
+    /// For every ray of every point, whether it switches to an anchor path: at a depth maximum of the ray in the top
+    /// layer, before its classic anchor and with at least AnchorPathMinDepthLips melt-pool lips under it, the length
+    /// out to there plus the anchor path distance from there, if that is shorter than the classic anchor by
+    /// AnchorPathSwitchMargin. The classic anchor is where the ray reaches probe depth, in the top layer or by its
+    /// walk - infinitely far where it does not. With AnchorPathMustBeatNearestAnchor, the path has to beat the nearest classic
+    /// anchor of the point's rays as well.
+    /// </summary>
+    private static List<(Ray ray, double at, double depth, double path, double classic)>[] FindAnchorPathSwitches(
+        List<PointRays> pointRays, GridRayCaster grid, AnchorPathField anchorPaths, StabilityAnalysisSettings settings)
+    {
+        double deepest = grid.DeepestLevelDepth;
+        double minDepth = settings.AnchorPathMinDepthLips * settings.ProcessParameters.PowderMeltPoolDepth;
+        double ClassicOf(Ray ray) => ray.ReachedDepth >= deepest - PolygonRayCaster.SliceContactToleranceMm
+            ? Math.Max(ray.EndDistance, ray.AnchorDistance) : double.PositiveInfinity;
+        var result = new List<(Ray, double, double, double, double)>[pointRays.Count];
+        for (int k = 0; k < pointRays.Count; k++)
+        {
+            var switches = result[k] = new List<(Ray, double, double, double, double)>();
+            var origin = pointRays[k].AnalysisPoint;
+            double nearestClassic = settings.AnchorPathMustBeatNearestAnchor && pointRays[k].Rays.Count > 0
+                ? pointRays[k].Rays.Min(ClassicOf) : double.PositiveInfinity;
+            foreach (var ray in pointRays[k].Rays)
+            {
+                double classic = ClassicOf(ray);
+                double bestPath = double.PositiveInfinity, bestAt = 0, bestDepth = 0;
+                foreach (var (at, depth) in grid.DepthMaximaAlong(origin, ray.Orientation, ray.ExitDistance, settings.AnchorPathCellMm))
+                {
+                    if (depth < minDepth || at >= classic)
+                        continue;
+                    double x = (origin.X + Math.Cos(ray.Orientation) * at / Accuracy) * Accuracy;
+                    double y = (origin.Y + Math.Sin(ray.Orientation) * at / Accuracy) * Accuracy;
+                    double path = at + anchorPaths.DistanceAt(x, y);
+                    if (path < bestPath)
+                        (bestPath, bestAt, bestDepth) = (path, at, depth);
+                }
+                if (!double.IsPositiveInfinity(bestPath) && bestPath <= (1 - settings.AnchorPathSwitchMargin) * Math.Min(classic, nearestClassic))
+                    switches.Add((ray, bestAt, bestDepth, bestPath, classic));
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Makes a ray the cantilever of its anchor path: its own depth profile out to where it switches - its end in
+    /// the top layer - and from there, as long as the anchor path distance, a part whose depth rises straight from
+    /// the switch depth to the probe depth. It curls out to its cap node, between the switch point and its contour bound. In the terms of a
+    /// walked ray: anchored at the switch point at the switch depth, walked on to the path's end at probe depth.
+    /// The ray then reaches probe depth and joins the spider.
+    /// </summary>
+    private static void SwitchToAnchorPath(Ray ray, double at, double depth, double path, double probeDepth, double cap)
+    {
+        ray.AnchorDistance = at;
+        ray.CappedAnchorDistance = at;
+        ray.RampEndDepth = depth;
+        ray.RampNextDepth = depth;
+        ray.WalkLength = path;
+        ray.WalkDepth = probeDepth;
+        ray.WalkProfile = new[] { (path, probeDepth) };
+        ray.CapDistance = cap;
+        ray.ReachedDepth = probeDepth;
+    }
+
+    // The anchor path field over the whole build, its window's bottom moving in the ladder's own step at the probe
+    // depth - see AnchorPathField.
+    private static AnchorPathField CreateAnchorPathField(List<Paths64> clipperLayers, StabilityAnalysisSettings settings)
+    {
+        long minX = long.MaxValue, minY = long.MaxValue, maxX = long.MinValue, maxY = long.MinValue;
+        foreach (var layer in clipperLayers)
+            foreach (var path in layer)
+                foreach (var p in path)
+                {
+                    minX = Math.Min(minX, p.X); maxX = Math.Max(maxX, p.X);
+                    minY = Math.Min(minY, p.Y); maxY = Math.Max(maxY, p.Y);
+                }
+        double bottomStep = LadderResolution[^1].step;
+        foreach (var (depth, step) in LadderResolution)
+            if (settings.ProbeWindowMm <= depth)
+            {
+                bottomStep = step;
+                break;
+            }
+        return new AnchorPathField(minX * Accuracy, minY * Accuracy, maxX * Accuracy, maxY * Accuracy, settings.AnchorPathCellMm,
+            Accuracy, settings.ProbeWindowMm, bottomStep);
     }
 
 

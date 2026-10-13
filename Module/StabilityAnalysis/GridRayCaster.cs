@@ -672,6 +672,48 @@ public sealed class GridRayCaster
         return held;
     }
 
+    /// <summary>The deepest level of the ladder: the probe depth, or the part's bottom where it is shallower.</summary>
+    public double DeepestLevelDepth => _levelDepth.Length > 0 ? _levelDepth[0] : 0;
+
+    /// <summary>
+    /// Where along a ray, from its origin to its exit, its depth in the top layer peaks: every stretch where the
+    /// depth - the deepest ladder level the column under the ray reaches - stops rising and then falls or the
+    /// ray exits; at the start of that stretch, with its depth. Read every stepMm off the cells.
+    /// </summary>
+    internal List<(double distance, double depth)> DepthMaximaAlong(Point64 origin, double orientation, double exitMm, double stepMm)
+    {
+        var (dx, dy, _, _) = RayDirection(orientation);
+        var maxima = new List<(double, double)>();
+        double previous = -1, plateauStart = 0;
+        bool rising = false;
+        for (double t = 0; t <= exitMm; t += stepMm)
+        {
+            double run = RunNear(origin.X + dx * t / _mmPerUnit, origin.Y + dy * t / _mmPerUnit);
+            double depth = 0;
+            if (!double.IsNaN(run))
+                for (int l = 0; l < _levelRun.Length; l++)
+                    if (_levelRun[l] <= run + 1e-9)
+                    {
+                        depth = _levelDepth[l];
+                        break;
+                    }
+            if (depth > previous + 1e-9)
+            {
+                plateauStart = t;
+                rising = true;
+            }
+            else if (depth < previous - 1e-9 && rising)
+            {
+                maxima.Add((plateauStart, previous));
+                rising = false;
+            }
+            previous = depth;
+        }
+        if (rising)
+            maxima.Add((plateauStart, previous));
+        return maxima;
+    }
+
     /// <summary>Whether a region of this layer, by its LayerRegion.Index, is joined to the build plate - see DepthMap.RegionReachesPlate.</summary>
     public bool RegionReachesPlate(int regionIndex) => _map.RegionReachesPlate(regionIndex);
 
@@ -1263,7 +1305,7 @@ public sealed class GridRayCaster
         }
     }
 
-    private double ContourReachAlong(Path64 contour, Point64 origin, double orientation)
+    internal double ContourReachAlong(Path64 contour, Point64 origin, double orientation)
     {
         double cx = Math.Cos(orientation), cy = Math.Sin(orientation);
         double reach = 0;

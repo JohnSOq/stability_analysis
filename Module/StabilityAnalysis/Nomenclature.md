@@ -2,7 +2,7 @@
 
 > Maintained together with the model: a change to the model updates this file in the same change. Each concept has
 > one name here; the name it has in the code is given alongside. "Since" gives when a term entered the model;
-> *uncommitted* marks the working tree.
+> 2026-10-13 marks the working tree.
 
 Units are mm and rad. Values in *italics* are the ones the tests and `Program.cs` use.
 
@@ -232,7 +232,7 @@ firmly it holds the point among the other cantilevers. Without the cap node the 
 | Contour bound | `ContourReachAlong` | How far the point's own contour reaches in the ray's direction. Called the cap until 2026-10-12; until 86da25989 it stopped the walk. | 2026-09-25 |
 | Bend | `WalkTrace.Bend` | The first slice where the walked wall turns back towards the free edge: its material begins nearer than the pivot so far. A straight drop is no bend. | b50f51301 |
 | Stable depth | `StableDepth` | The deepest MaxDepth of all the point's rays. The cantilever's own depth profile ends no deeper. | 2026-07 |
-| Spider | `spider` | The point's cantilevers: those of its rays that reach the deepest reached depth of the point. | 2026-07, by reached depth 86da25989 |
+| Spider | `spider` | The point's cantilevers: those of its rays that reach the deepest reached depth of the point. With anchor path switching, every ray reaching probe depth - in the top layer, by its walk, or switched - and the deepest rule only where none does. | 2026-07, by reached depth 86da25989, switching 2026-10-13 |
 
 ### Cantilever and its loads
 
@@ -248,7 +248,14 @@ firmly it holds the point among the other cantilevers. Without the cap node the 
 | Curl | w0, `FreeCurlDeflection` | How far the sheet on the cantilever bends the cantilever's own tip up, integrated over its depth profile out to the cap node. | 2026-10-06 |
 | Cap node | `CapDistance`, `CurlingPart` | The node the model puts on a walked cantilever where its curling part ends: at the first bend, or where the walk exceeds the contour bound. The curl acts from the free edge to here only. | 86da25989 |
 | Curling part, non-curling part | | A walked cantilever's stretch from the free edge to the cap node, and the stretch beyond it. A cantilever whose walk neither bends nor leaves its contour bound curls all along. | 86da25989 |
-| Anchor path distance | `AnchorPathField` | The shortest horizontal length of a path through material from a cell of the top layer down to the probe depth - or the plate, on a part not yet that tall: sideways within a layer at the cost of the distance, down onto the same cell of the layer below for free, never up. 0 over a straight column of material, half the span in the middle of a bridge, about P / tan(angle) on a sloped wall. Kept for every cell of the newest analysed layer, layer by layer from the plate up, on a 0.5mm grid with the window's bottom moving in the ladder's 0.5mm steps; checked against a brute-force search. Not used by the analysis yet: meant for points whose classic anchor is far away, where a shorter path down exists. | 2026-10-13 |
+| Anchor path distance | `AnchorPathField` | The shortest horizontal length of a path through material from a cell of the top layer down to the probe depth - or the plate, on a part not yet that tall: sideways within a layer at the cost of the distance, down onto the same cell of the layer below for free, never up. 0 over a straight column of material, half the span in the middle of a bridge, about P / tan(angle) on a sloped wall. Kept for every cell of the newest analysed layer, layer by layer from the plate up, on a 0.5mm grid with the window's bottom moving in the ladder's 0.5mm steps; checked against a brute-force search. Used by anchor path switching. | 2026-10-13 |
+| Classic anchor | `ClassicOf` | Where a ray reaches probe depth without an anchor path: its cantilever's end, if its MaxDepth or its walk gets to probe depth; infinitely far otherwise. | 2026-10-13 |
+| Depth maximum | `GridRayCaster.DepthMaximaAlong` | A place along the ray, in the top layer, where the material under it stops getting deeper: the start of a plateau after a rise, or the exit. Only here may a ray switch. | 2026-10-13 |
+| Anchor path switching | `AnchorPathMode.SwitchRays` (default), `FindAnchorPathSwitches` | A ray leaves its classic anchor for an anchor path where, at a depth maximum before the classic anchor with at least *3* melt-pool lips under it (`AnchorPathMinDepthLips`), the length out to there plus the anchor path distance from there is at least *10%* shorter (`AnchorPathSwitchMargin`) than the classic anchor. `DryRun` only records the switches (`AnchorPathDryRun`); `Off` builds no field. | 2026-10-13 |
+| Switch point | `at` | Where along the ray it switches: its cantilever's own depth profile ends here. | 2026-10-13 |
+| Switched cantilever | `SwitchToAnchorPath` | A switched ray's cantilever: its own depth profile out to the switch point, then a part as long as the anchor path distance whose depth rises straight from the switch depth to the probe depth. It curls out to its cap node, between the switch point and its contour bound. It reaches probe depth and joins the spider. | 2026-10-13 |
+| Curl reach | `AnchorPathCurlReach` (*0.5*) | Where a switched cantilever's cap node lies between its switch point (0) and its contour bound (1). Made up, not fitted: the switch point alone curls too little; the contour bound, on an oblique ray the tip corner past where the ray leaves the part, too much. | 2026-10-13 |
+| Nearest-anchor rule | `AnchorPathMustBeatNearestAnchor` | Experimental, on for now - **to check** where results look off near supports reached at an angle: a ray switches only if its path also beats the nearest classic anchor of any ray of its point by the margin. Without it the oblique rays of narrow fingers switch: 2D 5.6% -> 8.0% (27.5% while their curl stopped at the switch point), FE 11.2% -> 9.3% (16mm and solid cones better, thin hollow cones and fingers worse). It also stops a path over a support under one overhang wherever another direction has a short classic anchor - untested. | 2026-10-13 |
 | Mid region | | The top layer behind the cantilever's end. Along the ray it runs from the end to the exit; as an area (factorization, 3.3) it is everything from the split to the contour. A walked cantilever has none. | |
 | Span | `span` | The mid region's length along the ray. | |
 | Anchor rotation | theta, `GetAnchorRotation` | How far the mid region turns the cantilever's end when the sheet on it shrinks (3.2). Larger for a thinner root, growing with span until the span is a few root depths. | 2026-06 |
