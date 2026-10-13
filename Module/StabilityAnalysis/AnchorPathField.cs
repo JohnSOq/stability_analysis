@@ -222,12 +222,93 @@ public sealed class AnchorPathField
         }
     }
 
-    // Shortest paths through the layer from the given cells, whose distances are set: Dijkstra, lowering only.
+    // Below this many cells to spread from, one thread's Dijkstra is quicker than parallel rounds.
+    private const int ParallelSpreadCells = 4096;
+
+    // Shortest paths through the layer from the given cells, whose distances are set, lowering only; returns every
+    // cell lowered, the given ones included.
     private List<int> Spread(Slice slice, IEnumerable<int> from)
+    {
+        var start = from as List<int> ?? from.ToList();
+        return start.Count < ParallelSpreadCells ? Dijkstra(slice, start) : Rounds(slice, start);
+    }
+
+    /// <summary>
+    /// The same shortest paths as Dijkstra, on all cores: every round, all cells whose distance has just dropped pass
+    /// the drop on to their neighbours at once, until nothing drops any more. A cell may be lowered more than once,
+    /// so it does more work, but the paths it ends with are the shortest - the same as Dijkstra's to rounding.
+    /// </summary>
+    private List<int> Rounds(Slice slice, List<int> start)
+    {
+        int n = slice.Cells.Count;
+        var lowered = new List<int>(start);
+        var inLowered = new int[n]; // 1 once a cell is in lowered
+        var inNext = new int[n];    // the round a cell was last put in the next frontier
+        foreach (int s in start)
+            inLowered[s] = 1;
+        var distance = slice.Distance;
+        var frontier = start;
+        int round = 0;
+        while (frontier.Count > 0)
+        {
+            round++;
+            var next = new System.Collections.Concurrent.ConcurrentBag<List<int>>();
+            var newlyLowered = new System.Collections.Concurrent.ConcurrentBag<List<int>>();
+            int thisRound = round;
+            Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, frontier.Count, Math.Max(256, frontier.Count / (4 * Environment.ProcessorCount))),
+                () => (next: new List<int>(), low: new List<int>(), around: new (int, float)[16]),
+                (range, _, local) =>
+                {
+                    for (int f = range.Item1; f < range.Item2; f++)
+                    {
+                        int c = frontier[f];
+                        float d = Volatile.Read(ref distance[c]);
+                        var (ix, iy) = slice.Cells.CellOf(c);
+                        int count = Neighbours(slice.Cells, ix, iy, local.around);
+                        for (int a = 0; a < count; a++)
+                        {
+                            var (m, cost) = local.around[a];
+                            if (LowerTo(ref distance[m], d + cost))
+                            {
+                                if (Interlocked.Exchange(ref inNext[m], thisRound) != thisRound)
+                                    local.next.Add(m);
+                                if (Interlocked.Exchange(ref inLowered[m], 1) == 0)
+                                    local.low.Add(m);
+                            }
+                        }
+                    }
+                    return local;
+                },
+                local => { next.Add(local.next); newlyLowered.Add(local.low); });
+            frontier = next.SelectMany(l => l).ToList();
+            foreach (var l in newlyLowered)
+                lowered.AddRange(l);
+        }
+        return lowered;
+    }
+
+    // Lowers a non-negative distance to value if that is lower, safely against other threads; whether it did.
+    // Non-negative floats order like their bits read as ints.
+    private static bool LowerTo(ref float target, float value)
+    {
+        ref int bits = ref System.Runtime.CompilerServices.Unsafe.As<float, int>(ref target);
+        int wanted = BitConverter.SingleToInt32Bits(value);
+        while (true)
+        {
+            int current = Volatile.Read(ref bits);
+            if (current <= wanted)
+                return false;
+            if (Interlocked.CompareExchange(ref bits, wanted, current) == current)
+                return true;
+        }
+    }
+
+    // Dijkstra from the given cells.
+    private List<int> Dijkstra(Slice slice, List<int> start)
     {
         var lowered = new List<int>();
         var queue = new PriorityQueue<int, float>();
-        foreach (int s in from)
+        foreach (int s in start)
         {
             queue.Enqueue(s, slice.Distance[s]);
             lowered.Add(s);
@@ -290,7 +371,8 @@ public sealed class AnchorPathField
 
     // Straight, diagonal and knight's moves to material, through material: into the buffer, how many.
     private readonly (int slot, float cost)[] _around = new (int, float)[16];
-    private int Neighbours(SliceCells cells, int ix, int iy)
+    private int Neighbours(SliceCells cells, int ix, int iy) => Neighbours(cells, ix, iy, _around);
+    private int Neighbours(SliceCells cells, int ix, int iy, (int slot, float cost)[] _around)
     {
         float straight = (float)_cell, diagonal = (float)(_cell * Math.Sqrt(2)), knight = (float)(_cell * Math.Sqrt(5));
         int count = 0, n;
