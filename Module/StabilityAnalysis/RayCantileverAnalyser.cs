@@ -35,7 +35,7 @@ public class RayCantileverAnalyser
     /// and rays within 60 degrees of lying along it are held at twice the offset, where a tangent says
     /// little about where the real contour is.
     /// </summary>
-    private static double EdgeBehind(double orientation, double nx, double ny, double contourOffset)
+    internal static double EdgeBehind(double orientation, double nx, double ny, double contourOffset)
     {
         double cos = Math.Cos(orientation) * nx + Math.Sin(orientation) * ny;
         return contourOffset / Math.Max(cos, MinEdgeCosine);
@@ -109,10 +109,16 @@ public class RayCantileverAnalyser
     // nothing physical - it only removes the singularity.
     private const double MinCantileverLengthMm = 0.001;
 
+    /// <summary>
+    /// A cantilever's section as the model builds it: its lever from the free edge, the depth of the prismatic beam
+    /// with the same tip deflection under a tip force, its section depths along the lever (the tip first), and where
+    /// it ends, measured from the analysis point.
+    /// </summary>
+    private readonly record struct Section(double Lever, double HBend, List<(double s, double h)> Nodes, double EndDistance);
+
     /// <param name="edgeBehind">Distance back along the ray from the analysis point to the free edge - see EdgeBehind.</param>
-    private void AddCantilever(FactorizedRay ray, StabilityAnalysisSettings settings, double stableDepth,ref double[] globalStiffness,ref double[] globalLoad,double contourOffset, double edgeBehind)
+    private static Section BuildSection(Ray ray, StabilityAnalysisSettings settings, double stableDepth, double contourOffset, double edgeBehind)
     {
-       
         //compute bending stiffness
         // The free length is where this ray actually reaches its anchor, but never longer than the
         // configured lever - see StabilityAnalysisSettings.AnchorDistanceCapMm for why an uncapped one
@@ -146,12 +152,9 @@ public class RayCantileverAnalyser
 
         // A ray whose depth profile was sampled between tip and anchor, or whose walk recorded one past it,
         // follows that profile rather than a straight taper - see PolygonRayCaster.SampleDepthProfiles,
-        // Ray.WalkProfile and AddProfiledCantilever.
+        // Ray.WalkProfile and ProfiledSection.
         if (ray.DepthProfile is { Length: > 0 } || ray.WalkProfile != null)
-        {
-            AddProfiledCantilever(ray, settings, endDistance, edgeBehind, anchorDistance, rampDepth, globalStiffness, globalLoad);
-            return;
-        }
+            return ProfiledSection(ray, settings, endDistance, edgeBehind, anchorDistance, rampDepth);
 
         // Everything above is measured from the analysis point, which sits contourOffset in from the edge.
         // The cantilever itself runs from the free edge, where only the melt pool is there, so its span is
@@ -165,27 +168,33 @@ public class RayCantileverAnalyser
         double lip = settings.ProcessParameters.PowderMeltPoolDepth;
         double rootDepth = settings.ProcessParameters.PowderMeltPoolDepth + depthAtEnd;
         double hBend = TaperedEquivalentDepth(rootDepth, lip);
-        var I_eff = hBend * hBend * hBend / 12;
-        var a = 12 * I_eff / (lever * lever * lever);
+        var taper = new List<(double s, double h)> { (0.0, lip), (lever, rootDepth) };
+        return new Section(lever, hBend, taper, endDistance);
+    }
+
+    /// <summary>
+    /// The bending stiffness of a cantilever against a vertical force at its tip, 12 I / L^3 with E = 1, as the
+    /// model builds it - the same section ComputeDeflection assembles.
+    /// </summary>
+    public static double TipStiffness(Ray ray, StabilityAnalysisSettings settings, double stableDepth, double contourOffset, double edgeBehind)
+    {
+        var section = BuildSection(ray, settings, stableDepth, contourOffset, edgeBehind);
+        double i = section.HBend * section.HBend * section.HBend / 12;
+        return 12 * i / (section.Lever * section.Lever * section.Lever);
+    }
+
+    /// <param name="edgeBehind">Distance back along the ray from the analysis point to the free edge - see EdgeBehind.</param>
+    private void AddCantilever(FactorizedRay ray, StabilityAnalysisSettings settings, double stableDepth,ref double[] globalStiffness,ref double[] globalLoad,double contourOffset, double edgeBehind)
+    {
+        var process = settings.ProcessParameters;
+        var (lever, hBend, nodes, endDistance) = BuildSection(ray, settings, stableDepth, contourOffset, edgeBehind);
+        double I_eff = hBend * hBend * hBend / 12;
+        double a = 12 * I_eff / (lever * lever * lever);
         double b = 6 * I_eff / (lever * lever);
         double d = 4 * I_eff / lever;
 
         //torsion stiffness
-        double nu = 0.3;  // add this if not already present
-        double J_eff = RectTorsionConstant(hBend, settings.ProcessParameters.PowderMeltPoolDepth);
-        double g = J_eff / (2.0 * (1.0 + nu) * lever);
-
-
-
-        //add local stiffness to global stiffness matrix
-        double c = Math.Cos(ray.Orientation);
-        double s = Math.Sin(ray.Orientation);
-        globalStiffness[0] += a;
-        globalStiffness[1] += -b*s;
-        globalStiffness[2] += b * c;
-        globalStiffness[3] += g * c * c + d * s * s;
-        globalStiffness[4] += s * c * (g - d);
-        globalStiffness[5] += g * s * s + d * c * c;
+        double g = RectTorsionConstant(hBend, process.PowderMeltPoolDepth) / (2.0 * (1.0 + PoissonRatio) * lever);
 
         // Shrinkage: the sheet that re-solidifies in this pass curls every section it lies on - see
         // ShrinkageTipMoment, which turns that curl, integrated over the cantilever's own depth profile, into
@@ -199,33 +208,41 @@ public class RayCantileverAnalyser
         // quarters of the 4mm one where the FE has them equal. Measured over all 89 FE reference points,
         // dropping it takes the error from 29.2% to 25.2% of reference RMS - the test's own 13 points from
         // 2.54% to 1.97% - and lifts the half-dome curve centres by 65-73%, the direction the FE wants.
-        var taper = new List<(double s, double h)> { (0.0, lip), (lever, rootDepth) };
-        double m_eff = ShrinkageTipMoment(CurlingPart(taper, ray, edgeBehind), settings.ProcessParameters, I_eff, lever) * OverhangFactorOf(ray, settings);
-        double localTipMoment = -m_eff;
-
+        double m_eff = ShrinkageTipMoment(CurlingPart(nodes, ray, edgeBehind), process, I_eff, lever) * OverhangFactorOf(ray, settings);
 
         //compute rotation at cantilever base
         // The mid region starts where the cantilever ends, not at the anchor. Measuring it from the anchor
         // left the stretch between the capped lever and the anchor in neither, and made the driving load
         // depend on where the anchor happened to land rather than on how much material lies beyond the span
         // being analysed.
-        var span = ray.ExitDistance - endDistance;
+        double span = ray.ExitDistance - endDistance;
         // The depth the cantilever attaches over, which is its own base section - not the stable depth read
         // at the tip. The 2D reference the anchor's motion is fitted to has the cantilever's root exactly that
         // deep, on a body taken as unbounded below, so the body's own thickness never enters. Using the
         // tip's stable depth made the rotation depend on how much part happened to lie under the point being
         // analysed: on a uniform bar, two points at different heights got 3.00 and 6.12 for a region that is
         // identical in both cases.
-        double anchorRotation = -GetAnchorRotation(settings.ProcessParameters, span, rootDepth)*ray.MidFactor*settings.MidDeformationScale; //negative rotation = tip goes up
-        double localTipForce = -6* I_eff * anchorRotation / (lever * lever) ;
-        double localTipMomentFromAnchor = -2 * I_eff * anchorRotation / lever;
-        localTipMoment += localTipMomentFromAnchor;
+        double rootDepth = nodes[^1].h;
+        double anchorRotation = -GetAnchorRotation(process, span, rootDepth) * ray.MidFactor * settings.MidDeformationScale; //negative rotation = tip goes up
+        double localTipForce = -6 * I_eff * anchorRotation / (lever * lever);
+        double localTipMoment = -m_eff - 2 * I_eff * anchorRotation / lever;
 
         //rotate local load to global system
+        double c = Math.Cos(ray.Orientation);
+        double s = Math.Sin(ray.Orientation);
+        globalStiffness[0] += a;
+        globalStiffness[1] += -b * s;
+        globalStiffness[2] += b * c;
+        globalStiffness[3] += g * c * c + d * s * s;
+        globalStiffness[4] += s * c * (g - d);
+        globalStiffness[5] += g * s * s + d * c * c;
         globalLoad[0] += localTipForce;
         globalLoad[1] += -s * localTipMoment;
         globalLoad[2] += c * localTipMoment;
     }
+
+    // Poisson's ratio, for the torsion stiffness.
+    private const double PoissonRatio = 0.3;
 
     /// <summary>
     /// A cantilever whose depth follows the ray's sampled profile - free edge, the samples, the ray's end
@@ -240,8 +257,8 @@ public class RayCantileverAnalyser
     /// takes K (-theta L, theta). The shrinkage moment comes from the same profile - see ShrinkageTipMoment.
     /// Torsion keeps the single-depth form, on the depth that gives the same tip deflection per tip force.
     /// </summary>
-    private void AddProfiledCantilever(FactorizedRay ray, StabilityAnalysisSettings settings, double endDistance,
-        double edgeBehind, double anchorDistance, double rampDepth, double[] globalStiffness, double[] globalLoad)
+    private static Section ProfiledSection(Ray ray, StabilityAnalysisSettings settings, double endDistance,
+        double edgeBehind, double anchorDistance, double rampDepth)
     {
         var process = settings.ProcessParameters;
         double lip = process.PowderMeltPoolDepth;
@@ -305,31 +322,7 @@ public class RayCantileverAnalyser
         // strongly tapered ray - knees and solid cone included - which the rest of the model is not built for.
         var flex = ProfileFlexibility(nodes);
         double hBend = Math.Cbrt(4.0 * lever * lever * lever / flex.Fss);
-        double I_eff = hBend * hBend * hBend / 12;
-        double a = 12 * I_eff / (lever * lever * lever);
-        double b = 6 * I_eff / (lever * lever);
-        double d = 4 * I_eff / lever;
-        double g = RectTorsionConstant(hBend, lip) / (2.0 * (1.0 + 0.3) * lever);
-
-        double rootDepth = nodes[^1].h;
-        double m_eff = ShrinkageTipMoment(CurlingPart(nodes, ray, edgeBehind), process, I_eff, lever) * OverhangFactorOf(ray, settings);
-
-        double span = ray.ExitDistance - endDistance;
-        double anchorRotation = -GetAnchorRotation(process, span, rootDepth) * ray.MidFactor * settings.MidDeformationScale;
-        double localTipForce = -6 * I_eff * anchorRotation / (lever * lever);
-        double localTipMoment = -m_eff - 2 * I_eff * anchorRotation / lever;
-
-        double c = Math.Cos(ray.Orientation);
-        double s = Math.Sin(ray.Orientation);
-        globalStiffness[0] += a;
-        globalStiffness[1] += -b * s;
-        globalStiffness[2] += b * c;
-        globalStiffness[3] += g * c * c + d * s * s;
-        globalStiffness[4] += s * c * (g - d);
-        globalStiffness[5] += g * s * s + d * c * c;
-        globalLoad[0] += localTipForce;
-        globalLoad[1] += -s * localTipMoment;
-        globalLoad[2] += c * localTipMoment;
+        return new Section(lever, hBend, nodes, endDistance);
     }
 
     // The share of its shrinkage moment a cantilever keeps where the top layer around its middle reaches further

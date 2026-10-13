@@ -20,7 +20,9 @@ namespace TestStabilityAnalysis
             return new StabilityAnalysisSettings(midDeformationScale: 1, process, anchorDistanceCapMm: 1000.0, 0.1, 30, 100, type)
             {
                 RayCount = 40,
-                SanitizeLayerGeometry = false
+                SanitizeLayerGeometry = false,
+                // the casting is compared here; anchor paths are the grid's alone
+                AnchorPath = AnchorPathMode.Off
             };
         }
 

@@ -38,8 +38,9 @@ public enum AnchorPathMode
     DryRun,
 
     /// <summary>
-    /// Rays switch to their anchor path where it is shorter - see ParallelStabilityAnalyser.FindAnchorPathSwitches
-    /// - and every ray reaching probe depth, by any of the three ways, joins the spider. Depth grid only.
+    /// A ray that does not reach probe depth itself switches to its anchor path - see
+    /// ParallelStabilityAnalyser.FindAnchorPathSwitches - and stays in the spider where its cantilever is at least as
+    /// stiff as the stiffest direct one; every ray reaching probe depth joins the spider. Depth grid only.
     /// </summary>
     SwitchRays
 }
@@ -159,28 +160,11 @@ public class StabilityAnalysisSettings
     public AnchorPathMode AnchorPath = AnchorPathMode.SwitchRays;
 
     /// <summary>
-    /// A ray switches to an anchor path only where that path - out to a depth maximum of the ray, then the anchor
-    /// path distance from there - is shorter than the ray's own classic anchor by at least this share of it.
-    /// </summary>
-    public double AnchorPathSwitchMargin = 0.1;
-
-    /// <summary>
     /// A ray's depth maximum only counts as a place to switch from with at least this many melt-pool lips
     /// (ProcessParameters.PowderMeltPoolDepth) of material under it: a ray pointing back out of the part has its
     /// maximum right at its start, over the melt pool alone.
     /// </summary>
     public double AnchorPathMinDepthLips = 3;
-
-    /// <summary>
-    /// Experimental, the nearest-anchor rule: a ray switches only if its path is also shorter, by AnchorPathSwitchMargin, than the nearest
-    /// classic anchor of any ray of its point. Keeps the oblique rays of a narrow finger, which leave it sideways,
-    /// from switching where the straight-on ray reaches probe depth classically; but it also stops a path over a
-    /// support under one overhang wherever another direction has a short classic anchor.
-    /// TO CHECK where results look off near supports reached at an angle: run with this off. Without it the 2D set
-    /// goes from 5.6% to 8.0%, from the oblique finger rays - their contour bound reaches the finger's tip corner,
-    /// past where they leave the finger sideways - while the 16mm and solid cones improve, FE 11.2% to 9.3%.
-    /// </summary>
-    public bool AnchorPathMustBeatNearestAnchor = true;
 
     /// <summary>
     /// Where a switched cantilever's curl ends - its cap node - between its switch point (0) and its contour bound

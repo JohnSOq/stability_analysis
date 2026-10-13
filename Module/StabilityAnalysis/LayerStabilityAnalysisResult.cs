@@ -27,12 +27,11 @@ public class SegmentStability
     public Point2D InwardNormal { get; init; }
 
     /// <summary>
-    /// AnchorPathMode.DryRun only: the rays that would switch to an anchor path - their angle in degrees, where
-    /// along the ray they would switch and how deep the material is there, the path's length - out to there plus
-    /// the anchor path distance from there - and the ray's classic anchor distance (infinity where it does not reach probe depth). Empty where none
-    /// would; null without a dry run.
+    /// The rays that switch to an anchor path, or with AnchorPathMode.DryRun would - their angle in degrees, where
+    /// along the ray they switch and how deep the material is there, and the path's length: out to there plus the
+    /// anchor path distance from there. Before the stiffness rule. Empty where none do; null without anchor paths.
     /// </summary>
-    public List<(double angle, double at, double depth, double path, double classic)>? AnchorPathDryRun { get; set; }
+    public List<(double angle, double at, double depth, double path)>? AnchorPathDryRun { get; set; }
 }
 
 public class StabilityValues
