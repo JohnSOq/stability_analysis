@@ -56,6 +56,11 @@ public sealed class AnchorPathField
         _probeDepthMm = probeDepthMm;
     }
 
+    /// <summary>Where Add spends its time, if set.</summary>
+    public PerformanceProfile? Profile { get; set; }
+
+    private IDisposable? Measure(string stage) => Profile?.Measure(stage);
+
     /// <summary>How many layers the window holds now.</summary>
     public int WindowLayers => _slices.Count;
 
@@ -65,7 +70,9 @@ public sealed class AnchorPathField
     /// </summary>
     public int Add(Paths64 layer, double heightMm)
     {
-        var slice = new Slice(Rasterize(layer), heightMm, _track);
+        Slice slice;
+        using (Measure("  field: rasterize"))
+            slice = new Slice(Rasterize(layer), heightMm, _track);
         _slices.Add(slice);
         _searchBest = null; // sized for the window as it was
         if (_slices.Count == 1 && _track)
@@ -88,13 +95,16 @@ public sealed class AnchorPathField
         {
             _slices.RemoveRange(0, bottom);
             if (_track)
-                changed = DropToZero(_slices[0]);
+                using (Measure("  field: bottom move"))
+                    changed = DropToZero(_slices[0]);
         }
         if (!_track || _slices.Count == 1)
             return changed;
 
-        Seed(slice, _slices[^2]);
-        Spread(slice, Enumerable.Range(0, slice.Cells.Count).Where(s => !float.IsPositiveInfinity(slice.Distance[s])));
+        using (Measure("  field: seed"))
+            Seed(slice, _slices[^2]);
+        using (Measure("  field: spread"))
+            Spread(slice, Enumerable.Range(0, slice.Cells.Count).Where(s => !float.IsPositiveInfinity(slice.Distance[s])));
         return changed;
     }
 
@@ -104,6 +114,38 @@ public sealed class AnchorPathField
         var slice = _slices[^1];
         int s = slice.Cells.Slot(CellX(xMm), CellY(yMm));
         return s < 0 ? float.PositiveInfinity : slice.Distance[s];
+    }
+
+    /// <summary>
+    /// The newest layer's distances as they are now, apart from the field: the bottom moves of the layers added later
+    /// still lower the field's own. Lets the field run ahead of whoever reads it.
+    /// </summary>
+    public LayerDistances NewestLayerDistances()
+    {
+        var slice = _slices[^1];
+        return new LayerDistances(this, slice.Cells, (float[])slice.Distance.Clone());
+    }
+
+    /// <summary>One layer's anchor path distances, as NewestLayerDistances took them.</summary>
+    public sealed class LayerDistances
+    {
+        private readonly AnchorPathField _field;
+        private readonly SliceCells _cells;
+        private readonly float[] _distance;
+
+        internal LayerDistances(AnchorPathField field, SliceCells cells, float[] distance)
+        {
+            _field = field;
+            _cells = cells;
+            _distance = distance;
+        }
+
+        /// <summary>The anchor path distance at a point, in mm; infinity off material or free floating.</summary>
+        public float DistanceAt(double xMm, double yMm)
+        {
+            int s = _cells.Slot(_field.CellX(xMm), _field.CellY(yMm));
+            return s < 0 ? float.PositiveInfinity : _distance[s];
+        }
     }
 
     /// <summary>Every cell of the newest layer: its centre in mm and its anchor path distance.</summary>
@@ -242,19 +284,27 @@ public sealed class AnchorPathField
     {
         int n = slice.Cells.Count;
         var lowered = new List<int>(start);
-        var inLowered = new int[n]; // 1 once a cell is in lowered
-        var inNext = new int[n];    // the round a cell was last put in the next frontier
+        // Marks kept from one call to the next, never cleared: a cell is in lowered when its mark is this call's, and in
+        // the next frontier when its mark is this round's. Fresh arrays for every call were most of what a bottom move
+        // allocated, one layer of the window after another.
+        if (_inLowered.Length < n)
+        {
+            _inLowered = new int[Math.Max(n, 2 * _inLowered.Length)];
+            _inNext = new int[_inLowered.Length];
+            _call = _round = 0;
+        }
+        var inLowered = _inLowered;
+        var inNext = _inNext;
+        int thisCall = ++_call;
         foreach (int s in start)
-            inLowered[s] = 1;
+            inLowered[s] = thisCall;
         var distance = slice.Distance;
         var frontier = start;
-        int round = 0;
         while (frontier.Count > 0)
         {
-            round++;
+            int round = ++_round;
             var next = new System.Collections.Concurrent.ConcurrentBag<List<int>>();
             var newlyLowered = new System.Collections.Concurrent.ConcurrentBag<List<int>>();
-            int thisRound = round;
             Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, frontier.Count, Math.Max(256, frontier.Count / (4 * Environment.ProcessorCount))),
                 () => (next: new List<int>(), low: new List<int>(), around: new (int, float)[16]),
                 (range, _, local) =>
@@ -270,9 +320,9 @@ public sealed class AnchorPathField
                             var (m, cost) = local.around[a];
                             if (LowerTo(ref distance[m], d + cost))
                             {
-                                if (Interlocked.Exchange(ref inNext[m], thisRound) != thisRound)
+                                if (Interlocked.Exchange(ref inNext[m], round) != round)
                                     local.next.Add(m);
-                                if (Interlocked.Exchange(ref inLowered[m], 1) == 0)
+                                if (Interlocked.Exchange(ref inLowered[m], thisCall) != thisCall)
                                     local.low.Add(m);
                             }
                         }
@@ -286,6 +336,10 @@ public sealed class AnchorPathField
         }
         return lowered;
     }
+
+    // Rounds' marks, by slot, and the last call and round that marked them.
+    private int[] _inLowered = Array.Empty<int>(), _inNext = Array.Empty<int>();
+    private int _call, _round;
 
     // Lowers a non-negative distance to value if that is lower, safely against other threads; whether it did.
     // Non-negative floats order like their bits read as ints.
@@ -352,18 +406,28 @@ public sealed class AnchorPathField
         {
             var below = _slices[k - 1];
             var slice = _slices[k];
-            var from = new List<int>();
-            foreach (int b in lowered)
-            {
-                var (ix, iy) = below.Cells.CellOf(b);
-                int s = slice.Cells.Slot(ix, iy);
-                if (s >= 0 && below.Distance[b] < slice.Distance[s])
+            var lowering = lowered;
+            // each cell below lowers at most the one cell above it, so the threads never meet
+            var from = new System.Collections.Concurrent.ConcurrentBag<List<int>>();
+            Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, lowering.Count, Math.Max(1024, lowering.Count / (4 * Environment.ProcessorCount) + 1)),
+                () => new List<int>(),
+                (range, _, local) =>
                 {
-                    slice.Distance[s] = below.Distance[b];
-                    from.Add(s);
-                }
-            }
-            lowered = Spread(slice, from);
+                    for (int f = range.Item1; f < range.Item2; f++)
+                    {
+                        int b = lowering[f];
+                        var (ix, iy) = below.Cells.CellOf(b);
+                        int s = slice.Cells.Slot(ix, iy);
+                        if (s >= 0 && below.Distance[b] < slice.Distance[s])
+                        {
+                            slice.Distance[s] = below.Distance[b];
+                            local.Add(s);
+                        }
+                    }
+                    return local;
+                },
+                local => from.Add(local));
+            lowered = Spread(slice, from.SelectMany(l => l).ToList());
             changed += lowered.Count;
         }
         return changed;
@@ -467,7 +531,7 @@ public sealed class AnchorPathField
     /// One layer's material cells as stretches per row, each cell numbered: which cell a slot is, and which slot a
     /// cell is, by a binary search in its row.
     /// </summary>
-    private sealed class SliceCells
+    internal sealed class SliceCells
     {
         private readonly int[] _rowFirst; // per row, its first stretch
         private readonly int[] _x0, _x1, _firstSlot;

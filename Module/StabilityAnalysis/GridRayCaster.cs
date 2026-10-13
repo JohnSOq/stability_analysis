@@ -121,6 +121,108 @@ public sealed class DepthMap
         return k < 0 || _regionReachesPlate[k];
     }
 
+    /// <summary>Where Add spends its time, if set.</summary>
+    public PerformanceProfile? Profile { get; set; }
+
+    // The layers added since the cells were last written, oldest first, each with its stretches per row.
+    private readonly List<(int layer, List<(int c0, int c1, int region)>?[] spans)> _pendingCells = new();
+
+    /// <summary>
+    /// Writes the cells of every layer added with deferCells since, as if one layer after another: every cell extends
+    /// or restarts its run. A cell inside all of them - most are, the layers lying a few micrometres apart - takes
+    /// them all in one write; the others one layer at a time, in order.
+    /// </summary>
+    public void ApplyDeferredCells()
+    {
+        if (_pendingCells.Count == 0)
+            return;
+        using var timer = Profile?.Measure("  map: cells");
+        int count = _pendingCells.Count;
+        int firstLayer = _pendingCells[0].layer, lastLayer = _pendingCells[^1].layer;
+        bool consecutive = lastLayer - firstLayer == count - 1;
+        Parallel.For(0, Ny, () => (common: new List<(int c0, int c1)>(), next: new List<(int c0, int c1)>()), (iy, _, local) =>
+        {
+            // the stretches of the row inside every layer
+            var common = local.common;
+            common.Clear();
+            for (int k = 0; k < count && consecutive; k++)
+            {
+                var row = _pendingCells[k].spans[iy];
+                if (row == null)
+                {
+                    common.Clear();
+                    break;
+                }
+                if (k == 0)
+                    foreach (var (c0, c1, _) in row)
+                        common.Add((c0, c1));
+                else
+                {
+                    IntersectSpans(common, row, local.next);
+                    (common, local.next) = (local.next, common);
+                }
+                if (common.Count == 0)
+                    break;
+            }
+
+            foreach (var (c0, c1) in common)
+                for (int ix = c0; ix <= c1; ix++)
+                {
+                    int c = Index(ix, iy);
+                    int held = Cells[c];
+                    bool continues = LastOf(held) == firstLayer - 1;
+                    Cells[c] = Pack(lastLayer, continues ? RunOf(held) + count : count, continues ? HadEarlier(held) : held != 0);
+                }
+
+            foreach (var (layerIndex, spans) in _pendingCells)
+            {
+                var row = spans[iy];
+                if (row == null)
+                    continue;
+                int m = 0; // the first common stretch that may still overlap
+                foreach (var (c0, c1, _) in row)
+                {
+                    int ix = c0;
+                    while (ix <= c1)
+                    {
+                        while (m < common.Count && common[m].c1 < ix)
+                            m++;
+                        if (m < common.Count && common[m].c0 <= ix)
+                        {
+                            ix = common[m].c1 + 1; // written above
+                            continue;
+                        }
+                        int end = m < common.Count ? Math.Min(c1, common[m].c0 - 1) : c1;
+                        for (; ix <= end; ix++)
+                        {
+                            int c = Index(ix, iy);
+                            int held = Cells[c];
+                            bool continues = LastOf(held) == layerIndex - 1;
+                            Cells[c] = Pack(layerIndex, continues ? RunOf(held) + 1 : 1, continues ? HadEarlier(held) : held != 0);
+                        }
+                    }
+                }
+            }
+            local.common = common;
+            return local;
+        }, _ => { });
+        _pendingCells.Clear();
+    }
+
+    // The stretches in both, sorted and apart as they are, into result.
+    private static void IntersectSpans(List<(int c0, int c1)> spans, List<(int c0, int c1, int region)> row, List<(int c0, int c1)> result)
+    {
+        result.Clear();
+        int a = 0, b = 0;
+        while (a < spans.Count && b < row.Count)
+        {
+            int lo = Math.Max(spans[a].c0, row[b].c0), hi = Math.Min(spans[a].c1, row[b].c1);
+            if (lo <= hi)
+                result.Add((lo, hi));
+            if (spans[a].c1 < row[b].c1) a++; else b++;
+        }
+    }
+
     /// <summary>The packed value of a cell whose last layer is this one, the rest aside: for testing Cells[i] >> LastShift.</summary>
     internal static int LastKey(int layer) => layer + 1;
 
@@ -153,9 +255,17 @@ public sealed class DepthMap
     /// taken within a cell where a stretch of the region stands on nothing directly, so a joint thinner than a
     /// cell still holds.
     /// </summary>
-    public void Add(int layerIndex, Paths64 layer, bool onPlate)
+    /// <param name="deferCells">
+    /// Leave the cells as they are until ApplyDeferredCells: the regions and what they reach are up to date, but the
+    /// cells are not. Writing every layer's cells over a large part was most of the time Add took, every layer
+    /// streaming the whole map through memory, while only the analysed layers read them.
+    /// </param>
+    public void Add(int layerIndex, Paths64 layer, bool onPlate, bool deferCells = false)
     {
+        var regionsTimer = Profile?.Measure("  map: regions");
         var regions = LayerRegion.CreateConnectionRegions(layer);
+        regionsTimer?.Dispose();
+        var edgesTimer = Profile?.Measure("  map: edges");
         int firstNode = _parent.Count;
         for (int r = 0; r < regions.Count; r++)
             _parent.Add(firstNode + r);
@@ -184,6 +294,8 @@ public sealed class DepthMap
                 (blockEdges[bIndex] ??= new List<int>()).Add(e);
         }
 
+        edgesTimer?.Dispose();
+        var spansTimer = Profile?.Measure("  map: spans");
         // 1: the stretches of cells the layer covers in every row, each with its region - that of the contour it
         //    starts at - and, per region, the pieces of the layer below it stands on anywhere: the stretches of the
         //    layer below it overlaps in its row, or, where it overlaps none, within a cell in the rows beside it
@@ -248,6 +360,8 @@ public sealed class DepthMap
                         (standsOn[r] ??= new HashSet<int>()).UnionWith(local.below[r]!);
         });
 
+        spansTimer?.Dispose();
+        var unionTimer = Profile?.Measure("  map: union");
         // 2: join each region to what it stands on - one cell of it on connected material connects all of it -
         //    and regions that overlap one another in this layer (outers left unmerged) to each other
         for (int r = 0; r < regions.Count; r++)
@@ -268,22 +382,12 @@ public sealed class DepthMap
                     Union(firstNode + row[k - 1].region, firstNode + row[k].region);
         }
 
-        // 3: the cells themselves
-        Parallel.For(0, Ny, iy =>
-        {
-            var row = spans[iy];
-            if (row == null)
-                return;
-            foreach (var (c0, c1, region) in row)
-                for (int ix = c0; ix <= c1; ix++)
-                {
-                    int c = Index(ix, iy);
-                    int held = Cells[c];
-                    bool continues = LastOf(held) == layerIndex - 1;
-                    Cells[c] = Pack(layerIndex, continues ? RunOf(held) + 1 : 1, continues ? HadEarlier(held) : held != 0);
-                }
-        });
-
+        unionTimer?.Dispose();
+        // 3: the cells themselves - now, or with deferCells once ApplyDeferredCells is called
+        _pendingCells.Add((layerIndex, spans));
+        if (!deferCells)
+            ApplyDeferredCells();
+        using var plateTimer = Profile?.Measure("  map: plate");
         _previousSpans = spans;
         _previousFirstNode = firstNode;
 
@@ -569,6 +673,14 @@ public sealed class GridRayCaster
     // off where a boundary at a shallow angle to the ray crosses it; on the boundaries themselves the polygon
     // caster's SliceContactToleranceMm applies.
     private double ContactTolerance => Math.Max(PolygonRayCaster.SliceContactToleranceMm, 3 * _map.Cell * _mmPerUnit);
+
+    /// <summary>Edge grids of the top layer's regions built beforehand, by region index - see EdgeGridOf.</summary>
+    internal void UseRegionEdgeGrids(IReadOnlyDictionary<int, EdgeGrid> grids)
+    {
+        lock (_edgeGridLock)
+            foreach (var (index, grid) in grids)
+                _edgeGrids[index] = grid;
+    }
 
     private EdgeGrid EdgeGridOf(LayerRegion region)
     {

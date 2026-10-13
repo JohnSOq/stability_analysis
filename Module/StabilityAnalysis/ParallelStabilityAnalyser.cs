@@ -44,6 +44,10 @@ public class ParallelStabilityAnalyser
     private const double MinContourSegmentLengthMm = 0.005;
 
     PolygonRayCaster _rayCaster = new PolygonRayCaster(Accuracy);
+
+    /// <summary>Where the run spends its time, stage by stage - see PerformanceProfile.</summary>
+    public PerformanceProfile Profile { get; } = new();
+
     public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings, string folder)
     {
 
@@ -79,9 +83,12 @@ public class ParallelStabilityAnalyser
         {
             AnalyseOnDepthGrid(layers, ClipperLayers, ladderBuilder, analysedLayers, settings, stabilityResults);
             Console.WriteLine($"writing {allLayersFile} ...");
-            ParaViewExporter gridExporter = new ParaViewExporter();
-            foreach (int i in analysedLayers)
-                gridExporter.ExportToCSV(stabilityResults[i], allLayersFile, layers[i].Height, i, true);
+            using (Profile.Measure("point cloud export"))
+            {
+                ParaViewExporter gridExporter = new ParaViewExporter();
+                foreach (int i in analysedLayers)
+                    gridExporter.ExportToCSV(stabilityResults[i], allLayersFile, layers[i].Height, i, true);
+            }
             return stabilityResults.ToList();
         }
 
@@ -144,60 +151,177 @@ public class ParallelStabilityAnalyser
     private void AnalyseOnDepthGrid(IReadOnlyList<PolylineLayer> layers, List<Paths64> clipperLayers, DepthLadderBuilder ladderBuilder,
         List<int> analysedLayers, StabilityAnalysisSettings settings, LayerStabilityAnalysisResult[] stabilityResults)
     {
-        var map = DepthMap.Create(clipperLayers, settings.DepthGridCellMm / Accuracy);
-        var analysed = new HashSet<int>(analysedLayers);
+        DepthMap map;
+        using (Profile.Measure("depth map create"))
+            map = DepthMap.Create(clipperLayers, settings.DepthGridCellMm / Accuracy);
+        map.Profile = Profile;
 
         // Each raw layer's boundary on an edge grid, for the exact tests the grid caster makes - built when first
-        // asked for, and kept only while in use: one not asked for over a whole analysed layer is dropped. The
-        // ladder's layers change slowly, so most are reused from one analysed layer to the next.
+        // asked for, and kept until the layer drops out of the bottom of the window, which only ever moves up. Kept
+        // only while asked for, from one analysed layer to the next, they were built again and again: 200 builds per
+        // analysed layer on GMPPU, with the threads needing one waiting on it.
         var layerGrids = new System.Collections.Concurrent.ConcurrentDictionary<int, Lazy<EdgeGrid>>();
-        var previousGrids = new System.Collections.Concurrent.ConcurrentDictionary<int, Lazy<EdgeGrid>>();
-        Func<int, Lazy<EdgeGrid>> keepOrBuild = k =>
-            previousGrids.TryGetValue(k, out var kept) ? kept : new Lazy<EdgeGrid>(() => new EdgeGrid(clipperLayers[k]));
-        EdgeGrid LayerGrid(int j) => (layerGrids.TryGetValue(j, out var held) ? held : layerGrids.GetOrAdd(j, keepOrBuild)).Value;
+        Func<int, Lazy<EdgeGrid>> build = k => new Lazy<EdgeGrid>(() =>
+        {
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var edgeGrid = new EdgeGrid(clipperLayers[k]);
+            Profile.AddThreadTime("  edge grid build", started);
+            return edgeGrid;
+        });
+        EdgeGrid LayerGrid(int j) => (layerGrids.TryGetValue(j, out var held) ? held : layerGrids.GetOrAdd(j, build)).Value;
         int done = 0, reportEvery = Math.Max(1, analysedLayers.Count / 40);
         var watch = System.Diagnostics.Stopwatch.StartNew();
         Console.WriteLine($"analysing {analysedLayers.Count} of {layers.Count} layers on a {map.Nx} x {map.Ny} depth grid " +
                           $"({map.Cell * Accuracy:F3} mm cells), one layer at a time with its points in parallel");
-        var anchorPaths = settings.AnchorPath == AnchorPathMode.Off ? null : CreateAnchorPathField(clipperLayers, settings);
-
-        for (int i = 0; i < layers.Count; i++)
+        // The anchor path field reads only the slices: it runs ahead of the analysis on its own, handing over each
+        // analysed layer's distances. Its bottom moves were a third of the run while it kept step.
+        var fieldLayers = new System.Collections.Concurrent.BlockingCollection<AnchorPathField.LayerDistances>(AnchorPathLayersAhead);
+        Task? fieldAhead = null;
+        using var stopField = new CancellationTokenSource();
+        if (settings.AnchorPath != AnchorPathMode.Off)
         {
-            map.Add(i, clipperLayers[i], onPlate: i == 0);
-            if (!analysed.Contains(i))
-                continue;
-
-            anchorPaths?.Add(clipperLayers[i], layers[i].Height);
-            var probeLevels = ladderBuilder.BuildProbeLevels(i, FullyStableProbeDepthMm);
-            var levels = ladderBuilder.LadderLevels(i);
-            var grid = new GridRayCaster(map, i, levels, ladderBuilder.SliceLevels(i), Accuracy, LayerGrid);
-            stabilityResults[i] = ComputeSegmentedSpiderCantileverStabilityForLayer(probeLevels, null, settings, i, true, grid, anchorPaths);
-            (previousGrids, layerGrids) = (layerGrids, previousGrids);
-            layerGrids.Clear();
-
-            done++;
-            if (done % reportEvery == 0 || done == analysedLayers.Count)
+            var field = CreateAnchorPathField(clipperLayers, settings);
+            field.Profile = Profile;
+            fieldAhead = Task.Run(() =>
             {
-                double elapsed = watch.Elapsed.TotalSeconds;
-                Console.WriteLine($"  {done,6}/{analysedLayers.Count} layers  {100.0 * done / analysedLayers.Count,5:F1}%" +
-                                  $"   z {layers[i].Height,8:F2} mm   elapsed {FormatDuration(elapsed)}   remaining ~{FormatDuration(elapsed / done * (analysedLayers.Count - done))}");
+                try
+                {
+                    foreach (int i in analysedLayers)
+                    {
+                        using (Profile.Measure("anchor path field add (ahead)"))
+                            field.Add(clipperLayers[i], layers[i].Height);
+                        fieldLayers.Add(field.NewestLayerDistances(), stopField.Token);
+                    }
+                }
+                catch (OperationCanceledException) when (stopField.IsCancellationRequested)
+                {
+                }
+                finally
+                {
+                    fieldLayers.CompleteAdding();
+                }
+            });
+        }
+
+        // Each layer's own part of the analysis reads only the slices, not the map: its probe levels, its contour
+        // points with the fully stable check, and its regions' edge grids. Prepared ahead, a batch of layers at a time
+        // in parallel while the batch before is analysed. The probe levels alone - two intersections of whole slices
+        // - were a quarter of the run on a large part, one layer after another.
+        int batchSize = Environment.ProcessorCount;
+        Task<PreparedLayer[]> PrepareBatch(int start) => Task.Run(() =>
+        {
+            var prepared = new PreparedLayer[Math.Clamp(analysedLayers.Count - start, 0, batchSize)];
+            Parallel.For(0, prepared.Length, b =>
+            {
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                prepared[b] = PrepareLayer(ladderBuilder.BuildProbeLevels(analysedLayers[start + b], FullyStableProbeDepthMm), true);
+                Profile.AddThreadTime("prepare layer (ahead)", started);
+            });
+            return prepared;
+        });
+        var preparedBatch = PrepareBatch(0);
+        var nextPreparedBatch = PrepareBatch(batchSize);
+
+        // The map takes the layers up to the next analysed one - their regions, what they stand on, their stretches -
+        // while this one's points are analysed, which read only its cells: the cells are written once they are done.
+        int mapped = 0;
+        void MapUpTo(int layer)
+        {
+            using (Profile.Measure("depth map add"))
+                for (; mapped <= layer; mapped++)
+                    map.Add(mapped, clipperLayers[mapped], onPlate: mapped == 0, deferCells: true);
+        }
+        var mappedAhead = Task.CompletedTask;
+        try
+        {
+            foreach (int i in analysedLayers)
+            {
+                using (Profile.Measure("depth map wait"))
+                    mappedAhead.Wait();
+                MapUpTo(i);
+                using (Profile.Measure("depth map cells"))
+                    map.ApplyDeferredCells();
+
+                PreparedLayer prepared;
+                GridRayCaster grid;
+                using (Profile.Measure("prepared layer wait + grid caster"))
+                {
+                    if (done > 0 && done % batchSize == 0)
+                    {
+                        preparedBatch = nextPreparedBatch;
+                        nextPreparedBatch = PrepareBatch(done + batchSize);
+                    }
+                    prepared = preparedBatch.Result[done % batchSize];
+                    var levels = ladderBuilder.LadderLevels(i);
+                    grid = new GridRayCaster(map, i, levels, ladderBuilder.SliceLevels(i), Accuracy, LayerGrid);
+                    grid.UseRegionEdgeGrids(prepared.RegionGrids);
+                }
+                AnchorPathField.LayerDistances? anchorPaths = null;
+                if (fieldAhead != null)
+                    using (Profile.Measure("anchor path field wait"))
+                        if (!fieldLayers.TryTake(out anchorPaths, Timeout.Infinite))
+                        {
+                            fieldAhead.Wait(); // throws what stopped it
+                            throw new InvalidOperationException("The anchor path field stopped short of the analysed layers.");
+                        }
+                int nextAnalysed = done + 1 < analysedLayers.Count ? analysedLayers[done + 1] : i;
+                stabilityResults[i] = AnalysePreparedLayer(prepared, null, settings, i, true, grid, anchorPaths,
+                    beforePoints: () => mappedAhead = Task.Run(() => MapUpTo(nextAnalysed)));
+                int windowBottom = Math.Min(ladderBuilder.SliceLevels(i).Min(level => level.layer), ladderBuilder.LadderLevels(i).Min(level => level.birthLayer));
+                foreach (int k in layerGrids.Keys)
+                    if (k < windowBottom)
+                        layerGrids.TryRemove(k, out _);
+
+                done++;
+                if (done % reportEvery == 0 || done == analysedLayers.Count)
+                {
+                    double elapsed = watch.Elapsed.TotalSeconds;
+                    Console.WriteLine($"  {done,6}/{analysedLayers.Count} layers  {100.0 * done / analysedLayers.Count,5:F1}%" +
+                                      $"   z {layers[i].Height,8:F2} mm   elapsed {FormatDuration(elapsed)}   remaining ~{FormatDuration(elapsed / done * (analysedLayers.Count - done))}");
+                }
             }
+        }
+        finally
+        {
+            stopField.Cancel(); // a field still running ahead is not waited for
         }
         Console.WriteLine($"done: {analysedLayers.Count} layers in {FormatDuration(watch.Elapsed.TotalSeconds)}");
     }
 
-    private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double, Paths64)> depthLadder, List<(double depth, Paths64 slice)>? rawSlices, StabilityAnalysisSettings settings, int layerIndex, bool parallelWithinLayer, GridRayCaster? grid = null, AnchorPathField? anchorPaths = null)
+    private LayerStabilityAnalysisResult ComputeSegmentedSpiderCantileverStabilityForLayer(List<(double, Paths64)> depthLadder, List<(double depth, Paths64 slice)>? rawSlices, StabilityAnalysisSettings settings, int layerIndex, bool parallelWithinLayer, GridRayCaster? grid = null, AnchorPathField.LayerDistances? anchorPaths = null)
     {
+        PreparedLayer prepared;
+        using (Profile.Measure("phase 1: contour, fully stable"))
+            prepared = PrepareLayer(depthLadder, false);
+        return AnalysePreparedLayer(prepared, rawSlices, settings, layerIndex, parallelWithinLayer, grid, anchorPaths);
+    }
 
+    /// <summary>
+    /// What a layer's analysis needs from the layer alone, before the map is read: per region its contour points,
+    /// which of them are fully stable, and the analysis points of the rest; with buildRegionGrids also the edge grid
+    /// of every region with points to analyse, for the grid caster.
+    /// </summary>
+    private sealed class PreparedLayer
+    {
+        public readonly List<(double, Paths64)> DepthLadder;
+        public readonly List<(LayerRegion region,
+                              List<(Point64 contourPoint, Point64 inwardNormal)> contourPoints,
+                              SegmentStability[] values,
+                              List<(Point64 analysisPoint, int contourPointIndex)> analysisPoints)> PerRegion = new();
+        public readonly Dictionary<int, EdgeGrid> RegionGrids = new();
+
+        public PreparedLayer(List<(double, Paths64)> depthLadder) => DepthLadder = depthLadder;
+    }
+
+    // Phase 1 of a layer's analysis: everything that reads only the layer's own depth ladder.
+    private PreparedLayer PrepareLayer(List<(double, Paths64)> depthLadder, bool buildRegionGrids)
+    {
         var topLayerRegions = LayerRegion.CreateConnectionRegions(depthLadder.Last().Item2);
-        RayCantileverAnalyser analyser = new RayCantileverAnalyser();
 
         // ---- Phase 1 (per region, sequential): contour analysis points + the cheap "already fully stable"
         //      check. This is pointwise and cheap relative to the ray casting below. ----
-        var perRegion = new List<(LayerRegion region,
-                                  List<(Point64 contourPoint, Point64 inwardNormal)> contourPoints,
-                                  SegmentStability[] values,
-                                  List<(Point64 analysisPoint, int contourPointIndex)> analysisPoints)>(topLayerRegions.Count);
+        var prepared = new PreparedLayer(depthLadder);
+        var perRegion = prepared.PerRegion;
         foreach (LayerRegion topLayerRegion in topLayerRegions)
         {
             //Compute contour points and inner normal at those points
@@ -234,17 +358,33 @@ public class ParallelStabilityAnalyser
                 }
             }
 
-            // Nothing joins this region to the build plate yet - an island printed in mid-air - so a deflection
-            // means nothing for it. Known only on the depth grid, which follows every layer up from the plate.
-            if (grid != null && !grid.RegionReachesPlate(topLayerRegion.Index))
-            {
-                for (int i = 0; i < contourPoints.Count; i++)
-                    stabilityRegionValues[i] = CreateUnsupported(contourPoints[i].contourPoint, contourPoints[i].inwardNormal, topLayerRegion.Index, i);
-                analysisPoints.Clear();
-            }
-
+            if (buildRegionGrids && analysisPoints.Count > 0)
+                prepared.RegionGrids[topLayerRegion.Index] = new EdgeGrid(topLayerRegion.ContourAndHoles);
             perRegion.Add((topLayerRegion, contourPoints, stabilityRegionValues, analysisPoints));
         }
+        return prepared;
+    }
+
+    // Phases 2 and 3 of a layer's analysis, once the map has reached the layer.
+    private LayerStabilityAnalysisResult AnalysePreparedLayer(PreparedLayer prepared, List<(double depth, Paths64 slice)>? rawSlices,
+        StabilityAnalysisSettings settings, int layerIndex, bool parallelWithinLayer, GridRayCaster? grid, AnchorPathField.LayerDistances? anchorPaths,
+        Action? beforePoints = null)
+    {
+        var phase1 = Profile.Measure("phase 1: plate check, partitions");
+        var depthLadder = prepared.DepthLadder;
+        var perRegion = prepared.PerRegion;
+        RayCantileverAnalyser analyser = new RayCantileverAnalyser();
+
+        // Nothing joins a region to the build plate yet - an island printed in mid-air - so a deflection means
+        // nothing for it. Known only on the depth grid, which follows every layer up from the plate.
+        if (grid != null)
+            foreach (var (topLayerRegion, contourPoints, stabilityRegionValues, analysisPoints) in perRegion)
+                if (!grid.RegionReachesPlate(topLayerRegion.Index))
+                {
+                    for (int i = 0; i < contourPoints.Count; i++)
+                        stabilityRegionValues[i] = CreateUnsupported(contourPoints[i].contourPoint, contourPoints[i].inwardNormal, topLayerRegion.Index, i);
+                    analysisPoints.Clear();
+                }
 
         // ---- Phase 2: the expensive batched ray casting (steps 2-5), for every region of this layer, run as
         //      ONE flat parallel loop.
@@ -287,6 +427,7 @@ public class ParallelStabilityAnalyser
         // Longest-first so big partitions start early and short ones fill the tail, rather than a long
         // partition being picked up last and leaving every other core idle while it finishes.
         workItems.Sort((a, b) => b.points.Count.CompareTo(a.points.Count));
+        phase1.Dispose();
 
         void RunWorkItem((int regionIndex, List<(Point64 analysisPoint, int contourPointIndex)> points) item)
         {
@@ -294,11 +435,15 @@ public class ParallelStabilityAnalyser
             ProcessAnalysisPoints(item.points, entry.contourPoints, depthLadder, rawSlices, entry.region, settings, analyser, entry.values,layerIndex, grid, anchorPaths);
         }
 
-        if (parallelWithinLayer)
-            Parallel.ForEach(workItems, RunWorkItem);
-        else
-            foreach (var item in workItems)
-                RunWorkItem(item);
+        // what reads the map other than its cells is done
+        beforePoints?.Invoke();
+
+        using (Profile.Measure("phase 2: points"))
+            if (parallelWithinLayer)
+                Parallel.ForEach(workItems, RunWorkItem);
+            else
+                foreach (var item in workItems)
+                    RunWorkItem(item);
 
         // ---- Phase 3: concatenate in region order (matches the original sequential region iteration). ----
         List<SegmentStability> stabilityValues = new List<SegmentStability>();
@@ -308,8 +453,13 @@ public class ParallelStabilityAnalyser
         return new LayerStabilityAnalysisResult(stabilityValues.ToList());
     }
 
+    // How many analysed layers the anchor path field may run ahead of the analysis: each one held is a copy of a
+    // layer's distances.
+    private const int AnchorPathLayersAhead = 64;
+
     // Analysis points per parallel work item; see the Phase 2 comment for the batching/parallelism tradeoff.
-    // Tuned by sweeping the full 208-layer benchmark.
+    // Tuned by sweeping the full 208-layer benchmark; on GMPPU smaller partitions gained 1% for a quarter more
+    // work, more calls each paying the batch's own costs.
     private const int PointsPerPartition = 4;
 
     // Steps 2-5 of ComputeSegmentedSpiderCantileverStabilityForLayer for one group of analysis points:
@@ -318,7 +468,7 @@ public class ParallelStabilityAnalyser
     // call concurrently for disjoint point groups, since each point's contourPointIndex is unique within a region).
     private void ProcessAnalysisPoints(List<(Point64 analysisPoint, int contourPointIndex)> points, List<(Point64 contourPoint, Point64 inwardNormal)> contourPoints,
         List<(double, Paths64)> depthLadder, List<(double depth, Paths64 slice)>? rawSlices, LayerRegion topLayerRegion, StabilityAnalysisSettings settings, RayCantileverAnalyser analyser,
-        SegmentStability[] stabilityRegionValues, int layerIndex, GridRayCaster? grid = null, AnchorPathField? anchorPaths = null)
+        SegmentStability[] stabilityRegionValues, int layerIndex, GridRayCaster? grid = null, AnchorPathField.LayerDistances? anchorPaths = null)
     {
         if (points.Count == 0)
             return;
@@ -328,6 +478,12 @@ public class ParallelStabilityAnalyser
             bool thisOne = true;
         }
 
+        long time = System.Diagnostics.Stopwatch.GetTimestamp();
+        void Lap(string stage)
+        {
+            Profile.AddThreadTime(stage, time);
+            time = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
         var analysisPointList = points.Select(t => t.analysisPoint).ToList();
         var pointRays = grid != null
             ? grid.CastRays(analysisPointList, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount)
@@ -338,6 +494,7 @@ public class ParallelStabilityAnalyser
             foreach (var ray in result.Rays)
                 ray.CappedAnchorDistance = Math.Min(ray.AnchorDistance, settings.AnchorDistanceCapMm);
 
+        Lap("  cast rays");
         if (grid != null)
             grid.ResolveRampEndDepths(pointRays, RampFlatToleranceMm, KneeMinLevelsBelowOwnDepth);
         else
@@ -346,6 +503,7 @@ public class ParallelStabilityAnalyser
         // Rays on a thin tilted wall pivot where the wall reaches its base, not at the wall's inner face. The
         // walk also tells how deep each ray really reaches, which picks the spider below; and where it runs on
         // past the point's own contour in the ray's direction, the cantilever only curls out to there.
+        Lap("  ramp ends");
         var contourPaths = new List<Path64>(points.Count);
         for (int k = 0; k < points.Count; k++)
             contourPaths.Add(PolygonRayCaster.PathContaining(contourPoints[points[k].contourPointIndex].contourPoint,
@@ -359,6 +517,7 @@ public class ParallelStabilityAnalyser
         // Which rays switch to an anchor path, with the walks done: only recorded in a dry run; otherwise each such
         // ray becomes a cantilever out to where it switches and on along its path, curling out to between the two -
         // see AnchorPathCurlReach.
+        Lap("  walk");
         var switches = anchorPaths != null && grid != null ? FindAnchorPathSwitches(pointRays, grid, anchorPaths, settings) : null;
         var dryRun = switches?.Select(list => list.Select(w => (w.ray.Orientation * 180 / Math.PI, w.at, w.depth, w.path, w.classic)).ToList()).ToArray();
         if (switches != null && settings.AnchorPath == AnchorPathMode.SwitchRays)
@@ -373,6 +532,7 @@ public class ParallelStabilityAnalyser
 
         // The spider: the rays reaching the deepest any ray of the point reaches, in the top layer or down a
         // wall.
+        Lap("  anchor path switches");
         var spider = new List<PointRays>(pointRays.Count);
         foreach (var result in pointRays)
         {
@@ -407,11 +567,13 @@ public class ParallelStabilityAnalyser
                 Console.WriteLine($"PROF L{layerIndex} ori=270 : " + string.Join("  ", prof.Where(t => seen.Add(t.d)).OrderBy(t => t.d).Select(t => $"{t.d:F2}@{t.x:F3}")));
             }
 
+        Lap("  spider + depth profiles");
         var edgePoints = points.Select(p => contourPoints[p.contourPointIndex].contourPoint).ToList();
         var factorizedPointRays = grid != null
             ? grid.Factorize(spider, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0, edgePoints)
             : _rayCaster.Factorize(spider, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0, edgePoints);
 
+        Lap("  factorize");
         for (int k = 0; k < points.Count; k++)
         {
             var (analysisPoint, i) = points[k];
@@ -449,6 +611,7 @@ public class ParallelStabilityAnalyser
             if (dryRun != null)
                 stabilityRegionValues[i].AnchorPathDryRun = dryRun[k];
         }
+        Lap("  deflection");
     }
 
     /// <summary>
@@ -460,7 +623,7 @@ public class ParallelStabilityAnalyser
     /// anchor of the point's rays as well.
     /// </summary>
     private static List<(Ray ray, double at, double depth, double path, double classic)>[] FindAnchorPathSwitches(
-        List<PointRays> pointRays, GridRayCaster grid, AnchorPathField anchorPaths, StabilityAnalysisSettings settings)
+        List<PointRays> pointRays, GridRayCaster grid, AnchorPathField.LayerDistances anchorPaths, StabilityAnalysisSettings settings)
     {
         double deepest = grid.DeepestLevelDepth;
         double minDepth = settings.AnchorPathMinDepthLips * settings.ProcessParameters.PowderMeltPoolDepth;
