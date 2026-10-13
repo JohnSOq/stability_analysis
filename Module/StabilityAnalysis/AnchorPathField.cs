@@ -1,0 +1,449 @@
+using Clipper2ZLib;
+
+namespace StabilityAnalysis;
+
+/// <summary>
+/// The anchor path distance of every cell of the newest analysed layer: the shortest horizontal length of a path
+/// through material from the cell down to the probe depth below it - or, while the part is not yet that tall, down
+/// to the first layer on the plate. The path moves sideways within a layer, at the cost of the distance, and down
+/// from a cell onto the same cell of the layer below, for free; never up. A cell with no such path - free floating -
+/// has none (infinity). Where a straight column of material reaches the probe depth the distance is 0; on a 45
+/// degree wall it is about the wall's own sideways shift; in the middle of a bridge it is half the span.
+///
+/// Fed one analysed layer after another, from the plate up. It keeps the layers of the probe window on its own
+/// grid, and for each of them the distance to the current bottom of the window. Adding a layer moves that bottom up
+/// with it, which can only shorten the paths: the new bottom's cells drop to 0 and the decrease is carried up layer
+/// by layer, only where it changes something. The new layer then takes its distances from the one below it.
+///
+/// Sideways moves go to the 16 cells around a cell - straight, diagonal and knight's moves - and only through
+/// material: a diagonal or knight's move needs the cells it passes over to be material too. The path is then within
+/// a few percent of the straight-line length through the layer's material.
+/// </summary>
+public sealed class AnchorPathField
+{
+    private readonly double _x0, _y0, _cell, _mmPerUnit, _probeDepthMm;
+    private readonly int _nx, _ny;
+
+    // The layers from the bottom of the window up, the newest last.
+    private readonly List<Slice> _slices = new();
+    private readonly bool _track;
+    private readonly double _bottomStepMm;
+
+    /// <param name="minXmm">The grid's corner and extent, in mm: everything the layers will cover.</param>
+    /// <param name="cellMm">The grid's cell size in mm.</param>
+    /// <param name="mmPerUnit">The layers' coordinate unit in mm (Clipper units).</param>
+    /// <param name="bottomStepMm">
+    /// How far the window's bottom has to fall behind before it moves up: the depth ladder's resolution at the probe
+    /// depth, which cannot tell the probe depth any finer. Carrying the bottom's move up through the window is the
+    /// costly part - on GMPPU every move changed 5 to 15 million cells - so it is done that much less often, and the
+    /// probe depth is at most one step deeper. 0 moves it with every layer.
+    /// </param>
+    /// <param name="trackDistances">
+    /// Whether to keep every layer's distances up to date; without, it only keeps the window's layers, for
+    /// SearchAt.
+    /// </param>
+    public AnchorPathField(double minXmm, double minYmm, double maxXmm, double maxYmm, double cellMm, double mmPerUnit, double probeDepthMm,
+        double bottomStepMm = 0, bool trackDistances = true)
+    {
+        _bottomStepMm = bottomStepMm;
+        _track = trackDistances;
+        _cell = cellMm;
+        _x0 = minXmm - cellMm;
+        _y0 = minYmm - cellMm;
+        _nx = (int)Math.Ceiling((maxXmm - minXmm) / cellMm) + 2;
+        _ny = (int)Math.Ceiling((maxYmm - minYmm) / cellMm) + 2;
+        _mmPerUnit = mmPerUnit;
+        _probeDepthMm = probeDepthMm;
+    }
+
+    /// <summary>How many layers the window holds now.</summary>
+    public int WindowLayers => _slices.Count;
+
+    /// <summary>
+    /// Adds the next analysed layer at its height in mm, moves the window's bottom up with it, and computes the new
+    /// layer's anchor path distances. Returns how many cells' distances the bottom's move changed.
+    /// </summary>
+    public int Add(Paths64 layer, double heightMm)
+    {
+        var slice = new Slice(Rasterize(layer), heightMm, _track);
+        _slices.Add(slice);
+        _searchBest = null; // sized for the window as it was
+        if (_slices.Count == 1 && _track)
+        {
+            Array.Fill(slice.Distance, 0f); // on the plate
+            return 0;
+        }
+
+        // The bottom of the window: the newest layer at least the probe depth below the new one, or the first
+        // layer while the part is shorter than that - moved up only once it is a bottom step behind.
+        int bottom = 0;
+        for (int k = _slices.Count - 1; k >= 0; k--)
+            if (_slices[k].Height <= heightMm - _probeDepthMm + 1e-9)
+            {
+                bottom = k;
+                break;
+            }
+        int changed = 0;
+        if (bottom > 0 && _slices[bottom].Height >= _slices[0].Height + _bottomStepMm - 1e-9)
+        {
+            _slices.RemoveRange(0, bottom);
+            if (_track)
+                changed = DropToZero(_slices[0]);
+        }
+        if (!_track || _slices.Count == 1)
+            return changed;
+
+        Seed(slice, _slices[^2]);
+        Spread(slice, Enumerable.Range(0, slice.Cells.Count).Where(s => !float.IsPositiveInfinity(slice.Distance[s])));
+        return changed;
+    }
+
+    /// <summary>The newest layer's anchor path distance at a point, in mm; infinity off material or free floating.</summary>
+    public float DistanceAt(double xMm, double yMm)
+    {
+        var slice = _slices[^1];
+        int s = slice.Cells.Slot(CellX(xMm), CellY(yMm));
+        return s < 0 ? float.PositiveInfinity : slice.Distance[s];
+    }
+
+    /// <summary>Every cell of the newest layer: its centre in mm and its anchor path distance.</summary>
+    public IEnumerable<(double x, double y, float distance)> NewestLayer()
+    {
+        var slice = _slices[^1];
+        for (int s = 0; s < slice.Cells.Count; s++)
+        {
+            var (ix, iy) = slice.Cells.CellOf(s);
+            yield return (_x0 + (ix + 0.5) * _cell, _y0 + (iy + 0.5) * _cell, slice.Distance[s]);
+        }
+    }
+
+    /// <summary>
+    /// The anchor path distance at a point of the newest layer the slow way, for checking: a shortest path search
+    /// over every cell of every layer in the window at once, the same moves, nothing kept from earlier layers.
+    /// </summary>
+    public float BruteForceAt(double xMm, double yMm) => SearchAt(xMm, yMm, float.PositiveInfinity, out _);
+
+    /// <summary>
+    /// The anchor path distance at a point of the newest layer by searching from it: the shortest path search of
+    /// BruteForceAt, but given up once every path left is longer than the cutoff - the point's own classic anchor
+    /// distance, say, which only a shorter path would matter against. Infinity then. Exact below the cutoff.
+    /// </summary>
+    /// <param name="visited">How many cells the search looked at.</param>
+    public float SearchAt(double xMm, double yMm, float cutoff, out int visited)
+    {
+        visited = 0;
+        int top = _slices.Count - 1;
+        int start = _slices[top].Cells.Slot(CellX(xMm), CellY(yMm));
+        if (start < 0)
+            return float.PositiveInfinity;
+        if (top == 0)
+            return 0;
+        if (_searchBest == null)
+        {
+            _searchBest = new float[_slices.Count][];
+            for (int k = 0; k < _searchBest.Length; k++)
+            {
+                _searchBest[k] = new float[_slices[k].Cells.Count];
+                Array.Fill(_searchBest[k], float.PositiveInfinity);
+            }
+        }
+        var best = _searchBest;
+        var touched = new List<(int k, int s)>();
+        var queue = new PriorityQueue<(int k, int s), float>();
+        void Reach(int k, int s, float d)
+        {
+            if (float.IsPositiveInfinity(best[k][s]))
+                touched.Add((k, s));
+            best[k][s] = d;
+            queue.Enqueue((k, s), d);
+        }
+        float result = float.PositiveInfinity;
+        Reach(top, start, 0);
+        while (queue.TryDequeue(out var node, out float d))
+        {
+            var (k, s) = node;
+            if (best[k][s] < d)
+                continue;
+            if (d > cutoff)
+                break;
+            visited++;
+            if (k == 0)
+            {
+                result = d;
+                break;
+            }
+            var cells = _slices[k].Cells;
+            var (ix, iy) = cells.CellOf(s);
+            int below = _slices[k - 1].Cells.Slot(ix, iy);
+            if (below >= 0 && d < best[k - 1][below])
+                Reach(k - 1, below, d);
+            int around = Neighbours(cells, ix, iy);
+            for (int a = 0; a < around; a++)
+            {
+                var (n, cost) = _around[a];
+                if (d + cost < best[k][n])
+                    Reach(k, n, d + cost);
+            }
+        }
+        foreach (var (k, s) in touched)
+            best[k][s] = float.PositiveInfinity;
+        return result;
+    }
+
+    // SearchAt's distances over the whole window, kept between searches and reset to infinity where it went.
+    private float[][]? _searchBest;
+
+    // ---------------------------------------------------------------------------------------------------------
+
+    private sealed class Slice
+    {
+        public readonly SliceCells Cells;
+        public readonly double Height;
+        public readonly float[] Distance;
+
+        public Slice(SliceCells cells, double height, bool track)
+        {
+            Cells = cells;
+            Height = height;
+            Distance = new float[track ? cells.Count : 0];
+            Array.Fill(Distance, float.PositiveInfinity);
+        }
+    }
+
+    // The new layer starts from the layer below wherever it stands on it: the same distance, the step down being free.
+    private static void Seed(Slice slice, Slice below)
+    {
+        for (int s = 0; s < slice.Cells.Count; s++)
+        {
+            var (ix, iy) = slice.Cells.CellOf(s);
+            int b = below.Cells.Slot(ix, iy);
+            if (b >= 0)
+                slice.Distance[s] = below.Distance[b];
+        }
+    }
+
+    // Shortest paths through the layer from the given cells, whose distances are set: Dijkstra, lowering only.
+    private List<int> Spread(Slice slice, IEnumerable<int> from)
+    {
+        var lowered = new List<int>();
+        var queue = new PriorityQueue<int, float>();
+        foreach (int s in from)
+        {
+            queue.Enqueue(s, slice.Distance[s]);
+            lowered.Add(s);
+        }
+        var seen = new HashSet<int>(lowered);
+        while (queue.TryDequeue(out int s, out float d))
+        {
+            if (slice.Distance[s] < d)
+                continue;
+            var (ix, iy) = slice.Cells.CellOf(s);
+            int around = Neighbours(slice.Cells, ix, iy);
+            for (int a = 0; a < around; a++)
+            {
+                var (n, cost) = _around[a];
+                float nd = d + cost;
+                if (nd >= slice.Distance[n])
+                    continue;
+                slice.Distance[n] = nd;
+                queue.Enqueue(n, nd);
+                if (seen.Add(n))
+                    lowered.Add(n);
+            }
+        }
+        return lowered;
+    }
+
+    // The window's bottom moved up to this layer: all of it is now the bottom, and every path that reaches it is
+    // done. Carries the decrease up through the window; returns how many cells it changed.
+    private int DropToZero(Slice bottom)
+    {
+        var lowered = new List<int>();
+        for (int s = 0; s < bottom.Cells.Count; s++)
+            if (bottom.Distance[s] > 0)
+            {
+                bottom.Distance[s] = 0;
+                lowered.Add(s);
+            }
+        int changed = lowered.Count;
+        // up to the layer below the newest, which takes its distances from that one afterwards
+        for (int k = 1; k < _slices.Count - 1 && lowered.Count > 0; k++)
+        {
+            var below = _slices[k - 1];
+            var slice = _slices[k];
+            var from = new List<int>();
+            foreach (int b in lowered)
+            {
+                var (ix, iy) = below.Cells.CellOf(b);
+                int s = slice.Cells.Slot(ix, iy);
+                if (s >= 0 && below.Distance[b] < slice.Distance[s])
+                {
+                    slice.Distance[s] = below.Distance[b];
+                    from.Add(s);
+                }
+            }
+            lowered = Spread(slice, from);
+            changed += lowered.Count;
+        }
+        return changed;
+    }
+
+    // Straight, diagonal and knight's moves to material, through material: into the buffer, how many.
+    private readonly (int slot, float cost)[] _around = new (int, float)[16];
+    private int Neighbours(SliceCells cells, int ix, int iy)
+    {
+        float straight = (float)_cell, diagonal = (float)(_cell * Math.Sqrt(2)), knight = (float)(_cell * Math.Sqrt(5));
+        int count = 0, n;
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            if ((n = cells.Slot(ix + sx, iy)) >= 0) _around[count++] = (n, straight);
+            if ((n = cells.Slot(ix, iy + sx)) >= 0) _around[count++] = (n, straight);
+        }
+        for (int sx = -1; sx <= 1; sx += 2)
+        {
+            bool side = cells.Slot(ix + sx, iy) >= 0;
+            for (int sy = -1; sy <= 1; sy += 2)
+            {
+                bool up = cells.Slot(ix, iy + sy) >= 0;
+                int corner = cells.Slot(ix + sx, iy + sy);
+                if (corner < 0)
+                    continue; // every diagonal and knight's move towards this corner passes it
+                if (side && up)
+                    _around[count++] = (corner, diagonal);
+                if (side && (n = cells.Slot(ix + 2 * sx, iy + sy)) >= 0)
+                    _around[count++] = (n, knight);
+                if (up && (n = cells.Slot(ix + sx, iy + 2 * sy)) >= 0)
+                    _around[count++] = (n, knight);
+            }
+        }
+        return count;
+    }
+
+    private int CellX(double xMm) => (int)Math.Floor((xMm - _x0) / _cell);
+    private int CellY(double yMm) => (int)Math.Floor((yMm - _y0) / _cell);
+
+    // The cells whose centres lie inside the layer (non-zero winding), row by row.
+    private SliceCells Rasterize(Paths64 layer)
+    {
+        var edges = new List<(double x1, double y1, double x2, double y2)>();
+        foreach (var path in layer)
+            for (int k = 0; k < path.Count; k++)
+            {
+                var a = path[k];
+                var b = path[(k + 1) % path.Count];
+                if (a.Y != b.Y)
+                    edges.Add((a.X * _mmPerUnit, a.Y * _mmPerUnit, b.X * _mmPerUnit, b.Y * _mmPerUnit));
+            }
+        // each edge listed at the rows whose centre line it crosses
+        var atRow = new List<int>?[_ny];
+        for (int e = 0; e < edges.Count; e++)
+        {
+            var (_, y1, _, y2) = edges[e];
+            int r0 = Math.Max(0, (int)Math.Ceiling((Math.Min(y1, y2) - _y0) / _cell - 0.5));
+            int r1 = Math.Min(_ny - 1, (int)Math.Floor((Math.Max(y1, y2) - _y0) / _cell - 0.5));
+            for (int r = r0; r <= r1; r++)
+                (atRow[r] ??= new List<int>()).Add(e);
+        }
+        var rows = new List<(int x0, int x1)>[_ny];
+        var crossings = new List<(double x, int w)>();
+        for (int iy = 0; iy < _ny; iy++)
+        {
+            if (atRow[iy] == null)
+                continue;
+            double y = _y0 + (iy + 0.5) * _cell;
+            crossings.Clear();
+            foreach (int e in atRow[iy]!)
+            {
+                var (x1, y1, x2, y2) = edges[e];
+                if ((y1 <= y) != (y2 <= y))
+                    crossings.Add((x1 + (y - y1) * (x2 - x1) / (y2 - y1), y2 > y1 ? 1 : -1));
+            }
+            if (crossings.Count < 2)
+                continue;
+            crossings.Sort((p, q) => p.x.CompareTo(q.x));
+            int winding = 0;
+            for (int k = 0; k < crossings.Count - 1; k++)
+            {
+                winding += crossings[k].w;
+                if (winding == 0)
+                    continue;
+                int c0 = Math.Max(0, (int)Math.Ceiling((crossings[k].x - _x0) / _cell - 0.5));
+                int c1 = Math.Min(_nx - 1, (int)Math.Ceiling((crossings[k + 1].x - _x0) / _cell - 0.5) - 1);
+                if (c1 < c0)
+                    continue;
+                var row = rows[iy] ??= new List<(int, int)>();
+                if (row.Count > 0 && row[^1].x1 >= c0 - 1)
+                    row[^1] = (row[^1].x0, Math.Max(row[^1].x1, c1));
+                else
+                    row.Add((c0, c1));
+            }
+        }
+        return new SliceCells(rows);
+    }
+
+    /// <summary>
+    /// One layer's material cells as stretches per row, each cell numbered: which cell a slot is, and which slot a
+    /// cell is, by a binary search in its row.
+    /// </summary>
+    private sealed class SliceCells
+    {
+        private readonly int[] _rowFirst; // per row, its first stretch
+        private readonly int[] _x0, _x1, _firstSlot;
+        private readonly int[] _cellX, _cellY;
+
+        public int Count => _cellX.Length;
+
+        public SliceCells(List<(int x0, int x1)>[] rows)
+        {
+            _rowFirst = new int[rows.Length + 1];
+            var x0 = new List<int>();
+            var x1 = new List<int>();
+            var first = new List<int>();
+            var cx = new List<int>();
+            var cy = new List<int>();
+            for (int iy = 0; iy < rows.Length; iy++)
+            {
+                _rowFirst[iy] = x0.Count;
+                if (rows[iy] == null)
+                    continue;
+                foreach (var (a, b) in rows[iy])
+                {
+                    x0.Add(a);
+                    x1.Add(b);
+                    first.Add(cx.Count);
+                    for (int ix = a; ix <= b; ix++)
+                    {
+                        cx.Add(ix);
+                        cy.Add(iy);
+                    }
+                }
+            }
+            _rowFirst[rows.Length] = x0.Count;
+            _x0 = x0.ToArray();
+            _x1 = x1.ToArray();
+            _firstSlot = first.ToArray();
+            _cellX = cx.ToArray();
+            _cellY = cy.ToArray();
+        }
+
+        public (int ix, int iy) CellOf(int slot) => (_cellX[slot], _cellY[slot]);
+
+        public int Slot(int ix, int iy)
+        {
+            if (iy < 0 || iy >= _rowFirst.Length - 1)
+                return -1;
+            int lo = _rowFirst[iy], hi = _rowFirst[iy + 1] - 1;
+            while (lo <= hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (ix < _x0[mid])
+                    hi = mid - 1;
+                else if (ix > _x1[mid])
+                    lo = mid + 1;
+                else
+                    return _firstSlot[mid] + ix - _x0[mid];
+            }
+            return -1;
+        }
+    }
+}

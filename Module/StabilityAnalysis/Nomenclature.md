@@ -226,13 +226,13 @@ firmly it holds the point among the other cantilevers. Without the cap node the 
 | MaxDepth | `MaxDepth` | The deepest level the ray reaches before its exit. | |
 | Anchor | `AnchorDistance` | Where the ray first reaches its MaxDepth. | |
 | Ramp end, knee | `RampEndDepth`, `RampNextDepth` | Where the depth profile ends in a cliff into a deeper body, the knee: ramp end is the last level before it, next level the first after. The depth at the anchor lies between the two. | 2026-09-18, 2026-10-09 |
-| Walk | `WalkLength`, `WalkDepth` | Following the connected material down past the exit (3.5): walked length and walked depth, where the walk carried the ray's end further out. Every ray whose MaxDepth reaches its exit walks. | 2026-09-25, every ray *uncommitted* |
-| Reached depth | `ReachedDepth` | How deep the ray reaches: its MaxDepth, or how deep its walk got where that is deeper, read on the depth ladder. | *uncommitted* |
-| Walk profile | `WalkProfile` | Where along the ray the walk reached each depth, past the anchor: the cantilever's depth there. | *uncommitted* |
-| Contour bound | `ContourReachAlong` | How far the point's own contour reaches in the ray's direction. Called the cap until 2026-10-12; until *uncommitted* it stopped the walk. | 2026-09-25 |
-| Bend | `WalkTrace.Bend` | The first slice where the walked wall turns back towards the free edge: its material begins nearer than the pivot so far. A straight drop is no bend. | *uncommitted* |
+| Walk | `WalkLength`, `WalkDepth` | Following the connected material down past the exit (3.5): walked length and walked depth, where the walk carried the ray's end further out. Every ray whose MaxDepth reaches its exit walks. | 2026-09-25, every ray 86da25989 |
+| Reached depth | `ReachedDepth` | How deep the ray reaches: its MaxDepth, or how deep its walk got where that is deeper, read on the depth ladder. | 86da25989 |
+| Walk profile | `WalkProfile` | Where along the ray the walk reached each depth, past the anchor: the cantilever's depth there. | 86da25989 |
+| Contour bound | `ContourReachAlong` | How far the point's own contour reaches in the ray's direction. Called the cap until 2026-10-12; until 86da25989 it stopped the walk. | 2026-09-25 |
+| Bend | `WalkTrace.Bend` | The first slice where the walked wall turns back towards the free edge: its material begins nearer than the pivot so far. A straight drop is no bend. | b50f51301 |
 | Stable depth | `StableDepth` | The deepest MaxDepth of all the point's rays. The cantilever's own depth profile ends no deeper. | 2026-07 |
-| Spider | `spider` | The point's cantilevers: those of its rays that reach the deepest reached depth of the point. | 2026-07, by reached depth *uncommitted* |
+| Spider | `spider` | The point's cantilevers: those of its rays that reach the deepest reached depth of the point. | 2026-07, by reached depth 86da25989 |
 
 ### Cantilever and its loads
 
@@ -246,8 +246,9 @@ firmly it holds the point among the other cantilevers. Without the cap node the 
 | Sheet | ts, `SolidMeltPoolDepths` (*0.1*) | The top of the top layer, re-melted and shrinking in this pass. | |
 | Shrinkage | eps, `totalShrinkage` (*0.013*) | The sheet's strain. | |
 | Curl | w0, `FreeCurlDeflection` | How far the sheet on the cantilever bends the cantilever's own tip up, integrated over its depth profile out to the cap node. | 2026-10-06 |
-| Cap node | `CapDistance`, `CurlingPart` | The node the model puts on a walked cantilever where its curling part ends: at the first bend, or where the walk exceeds the contour bound. The curl acts from the free edge to here only. | *uncommitted* |
-| Curling part, non-curling part | | A walked cantilever's stretch from the free edge to the cap node, and the stretch beyond it. A cantilever whose walk neither bends nor leaves its contour bound curls all along. | *uncommitted* |
+| Cap node | `CapDistance`, `CurlingPart` | The node the model puts on a walked cantilever where its curling part ends: at the first bend, or where the walk exceeds the contour bound. The curl acts from the free edge to here only. | 86da25989 |
+| Curling part, non-curling part | | A walked cantilever's stretch from the free edge to the cap node, and the stretch beyond it. A cantilever whose walk neither bends nor leaves its contour bound curls all along. | 86da25989 |
+| Anchor path distance | `AnchorPathField` | The shortest horizontal length of a path through material from a cell of the top layer down to the probe depth - or the plate, on a part not yet that tall: sideways within a layer at the cost of the distance, down onto the same cell of the layer below for free, never up. 0 over a straight column of material, half the span in the middle of a bridge, about P / tan(angle) on a sloped wall. Kept for every cell of the newest analysed layer, layer by layer from the plate up, on a 0.5mm grid with the window's bottom moving in the ladder's 0.5mm steps; checked against a brute-force search. Not used by the analysis yet: meant for points whose classic anchor is far away, where a shorter path down exists. | 2026-10-13 |
 | Mid region | | The top layer behind the cantilever's end. Along the ray it runs from the end to the exit; as an area (factorization, 3.3) it is everything from the split to the contour. A walked cantilever has none. | |
 | Span | `span` | The mid region's length along the ray. | |
 | Anchor rotation | theta, `GetAnchorRotation` | How far the mid region turns the cantilever's end when the sheet on it shrinks (3.2). Larger for a thinner root, growing with span until the span is a few root depths. | 2026-06 |
@@ -316,8 +317,8 @@ Terms you may meet in older commits or notes, no longer in the model.
 | Block depth D | How deep the body under the mid region reaches before the plate holds it, which capped the lift's span at 2.125 D and cut the rotation where D < 2h. Tried 2026-10-12, never committed. | never committed |
 | Share along the normal | Each cantilever's curl counted times cos²a and its anchor rotation times cos a, a its angle to the inward normal: the part as a cylinder bent about its free edge. Every straight extrusion then deflected as its 2D section at any width, which removed the real width effect and gave corners no extra. Tried 2026-10-12, never committed. | never committed |
 | Shared anchor rotation | Every cantilever taking the anchor rotation found along the ray nearest the normal. Went with the share along the normal. | never committed |
-| Anchored by descent (`AnchoredByDescent`, `ResolveAnchoringByDescent`) | A ray whose MaxDepth reaches its exit but stays above the stable depth joined the spider when the material below it, followed down layer by layer through overlapping slices, reached the stable depth. The walk now follows every such ray and the spider takes it by its reached depth: dropping the rule changed no value in either reference set. It also measured against the stable depth rather than the deepest reached depth, and could have added a ray shallower than the others. | *uncommitted* |
-| Cap as the walk's stop | Only the spider's rays walked, the spider being the rays at the stable depth, and the walk stopped at the cap - now the contour bound - with the depth interpolated there (`MinWalkExtensionMm`: a ray whose cap did not pass its anchor by 0.1mm did not walk). Fingers were never walked; a dome's radial rays stopped at the outer edge of the top layer. | *uncommitted* |
+| Anchored by descent (`AnchoredByDescent`, `ResolveAnchoringByDescent`) | A ray whose MaxDepth reaches its exit but stays above the stable depth joined the spider when the material below it, followed down layer by layer through overlapping slices, reached the stable depth. The walk now follows every such ray and the spider takes it by its reached depth: dropping the rule changed no value in either reference set. It also measured against the stable depth rather than the deepest reached depth, and could have added a ray shallower than the others. | 86da25989 |
+| Cap as the walk's stop | Only the spider's rays walked, the spider being the rays at the stable depth, and the walk stopped at the cap - now the contour bound - with the depth interpolated there (`MinWalkExtensionMm`: a ray whose cap did not pass its anchor by 0.1mm did not walk). Fingers were never walked; a dome's radial rays stopped at the outer edge of the top layer. | 86da25989 |
 
 ---
 
