@@ -462,7 +462,9 @@ public class ParallelStabilityAnalyser
             spider.Add(new PointRays(cantileverRays.ToList(), result.AnalysisPoint, result.StableDepth));
         }
 
-        // The cantilever's depth profile between tip and anchor, where the underside is curved rather than flat.
+        // Where the depth under a cantilever falls back before its anchor - over a support or a rib under it - and
+        // then its depth profile between tip and anchor, where the underside is curved rather than flat.
+        grid.FindDepthFalls(spider, switched, RampFlatToleranceMm, KneeMinLevelsBelowOwnDepth);
         var profileFractions = settings.DepthProfile == DepthProfileResolution.TwoSamples ? ProfileSampleFractions : null;
         grid.SampleDepthProfiles(spider, profileFractions);
 
@@ -670,12 +672,12 @@ public class ParallelStabilityAnalyser
     // How far below a ray's own maximum depth a detected knee has to sit, in ladder levels, before it counts
     // as a body rather than the ray's own taper resuming. One level is what every ray produces; a real knee
     // is several.
-    private const double KneeMinLevelsBelowOwnDepth = 1.5;
+    internal const double KneeMinLevelsBelowOwnDepth = 1.5;
 
 
     // A cut-off counts as having moved a ray's anchor, or as having dropped below its own depth, only beyond
     // this. Coordinates are quantised to 1um, so anything at that scale is noise rather than a real shift.
-    private const double RampFlatToleranceMm = 0.02;
+    internal const double RampFlatToleranceMm = 0.02;
 
     /// <summary>
     /// Where a contour point is analysed from - a little inside the contour, along its inward normal - or, where the

@@ -83,19 +83,21 @@ namespace TestStabilityAnalysis
             var ray = CastStraightBack(layers, top, 20 - 0.3, WidthMm / 2);
             var levels = Ladder(layers).LadderLevels(top);
             double DepthOf(int level) => level < levels.Count ? levels[level].depth : 0;
+            // the deepest level material that deep holds: a level d deep needs every layer from d below the top one up
+            double Held(double depth) => levels.Where(l => l.depth <= depth - LayerMm + 1e-9).Max(l => l.depth);
 
             Assert.That(ray.AnchorDistance, Is.EqualTo(15.7).Within(0.01), "the stem");
             Assert.That(ray.DepthSteps, Is.Not.Null, "the depth falls back behind the tooth");
             var steps = ray.DepthSteps!;
             var atTooth = steps.Single(s => Math.Abs(s.Distance - 4.7) < 0.01);
-            Assert.That(DepthOf(atTooth.Level), Is.InRange(3.5 - 0.3, 3.5 + 0.03), "as deep as the tooth over it");
+            Assert.That(DepthOf(atTooth.Level), Is.EqualTo(Held(3.5)).Within(1e-9), "as deep as the tooth over it");
             var behind = steps.Single(s => Math.Abs(s.Distance - 5.7) < 0.01);
-            Assert.That(DepthOf(behind.Level), Is.InRange(2.0 - 0.2, 2.0 + 0.03), "the finger's own depth behind it");
+            Assert.That(DepthOf(behind.Level), Is.EqualTo(Held(2.0)).Within(1e-9), "the finger's own depth behind it");
             Assert.That(steps.Where(s => s.Distance > 5.71 && s.Distance < 15.69), Is.Empty, "no change along the finger");
 
             // Every level the tooth reaches past the finger's depth holds on to the anchor only from the stem on.
             for (int k = 0; k < levels.Count; k++)
-                if (levels[k].depth > 2.03 && levels[k].depth <= DepthOf(atTooth.Level))
+                if (levels[k].depth > Held(2.0) && levels[k].depth <= DepthOf(atTooth.Level))
                 {
                     Assert.That(ray.LevelEntry![k], Is.EqualTo(4.7).Within(0.01), $"first entered at the tooth, level {levels[k].depth:F2}");
                     Assert.That(ray.LevelFinalEntry![k], Is.EqualTo(15.7).Within(0.01), $"last entered at the stem, level {levels[k].depth:F2}");
@@ -156,7 +158,8 @@ namespace TestStabilityAnalysis
         private static DepthLadderBuilder Ladder(IReadOnlyList<PolylineLayer> layers) =>
             new(ClipperLayers(layers), layers.Select(_ => LayerMm).ToList(), 30, ParallelStabilityAnalyser.LadderResolution.ToList());
 
-        // The ray from (x, y) straight back along -x, cast on the depth map with top as the top layer.
+        // The ray from (x, y) straight back along -x, cast on the depth map with top as the top layer, its ramp end and
+        // where its depth falls back resolved as for a cantilever of the spider.
         private static Ray CastStraightBack(IReadOnlyList<PolylineLayer> layers, int top, double x, double y)
         {
             var paths = ClipperLayers(layers);
@@ -169,8 +172,10 @@ namespace TestStabilityAnalysis
                 j => grids.TryGetValue(j, out var g) ? g : grids[j] = new EdgeGrid(paths[j]));
             var region = LayerRegion.CreateConnectionRegions(paths[top]).Single();
             var origin = new Point64((long)Math.Round(x / MmPerUnit), (long)Math.Round(y / MmPerUnit));
-            var rays = caster.CastRays(new List<Point64> { origin }, region, 100, 40)[0].Rays;
-            return rays.Single(r => Math.Abs(r.Orientation - Math.PI) < 1e-9);
+            var cast = caster.CastRays(new List<Point64> { origin }, region, 100, 40);
+            caster.ResolveRampEndDepths(cast, ParallelStabilityAnalyser.RampFlatToleranceMm, ParallelStabilityAnalyser.KneeMinLevelsBelowOwnDepth);
+            caster.FindDepthFalls(cast, new HashSet<Ray>(), ParallelStabilityAnalyser.RampFlatToleranceMm, ParallelStabilityAnalyser.KneeMinLevelsBelowOwnDepth);
+            return cast[0].Rays.Single(r => Math.Abs(r.Orientation - Math.PI) < 1e-9);
         }
 
         private static IEnumerable<(double z, List<SegmentStability> points)> Analysed(List<LayerStabilityAnalysisResult> results)

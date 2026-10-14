@@ -69,8 +69,11 @@ public class RayCantileverAnalyser
             return double.NaN;
         }
 
-        const double eps = 1e-14;
-        if (Math.Abs(det) < eps)
+        // Singular only against the matrix's own scale. A fixed 1e-14 took the stiffness of a very soft spider for none:
+        // a 48mm cantilever a few tenths deep on GMPPU, whose determinant is that small, came back with no deflection
+        // at all - the worst points reported as perfectly stable.
+        const double eps = 1e-12;
+        if (Math.Abs(det) <= eps * Math.Abs(k00 * k11 * k22))
         {
             return 0;
         }

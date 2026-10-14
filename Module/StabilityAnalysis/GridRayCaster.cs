@@ -767,20 +767,69 @@ public sealed class GridRayCaster
     private const double SliverMm = 1e-3;
 
     /// <summary>
-    /// The number of consecutive layers down from the top one that hold the point, counted exactly on the
-    /// layers' boundaries: the cells only say roughly where to start counting.
+    /// The number of consecutive layers down from the top one that hold the point, found exactly on the layers'
+    /// boundaries; up to cap at most, where only whether the point holds that many matters - under a deep body the run
+    /// goes on for hundreds of layers - and never past the deepest level's run, deeper than which a run decides
+    /// nothing.
+    ///
+    /// The runs of the cells around the point - and the caller's estimate, where it has one - are guesses: each one
+    /// the layers either confirm, the point held down to it and not one layer further, or that narrows where the run
+    /// can lie; what is left is bisected. As the cells are trusted for a point's column, so are the layers above a
+    /// boundary found. Counted one layer at a time from a single estimate instead, a start on the wrong side of a cliff
+    /// beside a stem or a column - the cells either side differ by hundreds of layers - cost a layer each, about 50 per
+    /// point on GMPPU.
     /// </summary>
-    internal int ExactRunAt(double x, double y)
+    internal int ExactRunAt(double x, double y, double estimate = double.NaN, int cap = int.MaxValue)
     {
-        double estimate = RunNear(x, y);
+        if (_levelRun.Length > 0)
+            cap = Math.Min(cap, _levelRun[0]);
+        cap = Math.Max(cap, 1);
         if (_layerGrid == null)
-            return double.IsNaN(estimate) ? 0 : (int)Math.Floor(estimate + 1e-9);
-        int held = double.IsNaN(estimate) ? 1 : Math.Max(1, (int)Math.Floor(estimate) - 1);
-        while (held > 1 && !_layerGrid(_layer - held + 1).Inside(x, y))
-            held--;
-        while (_layer - held >= 0 && _layerGrid(_layer - held).Inside(x, y))
-            held++;
-        return held;
+        {
+            if (double.IsNaN(estimate))
+                estimate = RunNear(x, y);
+            return double.IsNaN(estimate) ? 0 : Math.Min(cap, (int)Math.Floor(estimate + 1e-9));
+        }
+        // whether the layer depth layers down from the top one holds the point
+        bool Holds(int depth) => _layer - depth >= 0 && _layerGrid(_layer - depth).Inside(x, y);
+
+        // the run lies in lo..hi
+        int lo = 1, hi = cap;
+        Span<(double distance, int run)> guesses = stackalloc (double, int)[5];
+        int count = 0;
+        double gx = (x - _map.OriginX) / _map.Cell - 0.5, gy = (y - _map.OriginY) / _map.Cell - 0.5;
+        int i0 = (int)Math.Floor(gx), j0 = (int)Math.Floor(gy);
+        for (int dj = 0; dj <= 1; dj++)
+            for (int di = 0; di <= 1; di++)
+            {
+                int i = i0 + di, j = j0 + dj;
+                if (i < 0 || j < 0 || i >= _map.Nx || j >= _map.Ny)
+                    continue;
+                int cell = _map.Cells[_map.Index(i, j)];
+                if (DepthMap.LastOf(cell) == _layer)
+                    guesses[count++] = ((gx - i) * (gx - i) + (gy - j) * (gy - j), DepthMap.RunOf(cell));
+            }
+        if (!double.IsNaN(estimate))
+            guesses[count++] = (-1, (int)Math.Floor(estimate + 1e-9));
+        guesses[..count].Sort((p, q) => p.distance.CompareTo(q.distance));
+        for (int g = 0; g < count && lo < hi; g++)
+        {
+            int run = Math.Clamp(guesses[g].run, 1, cap);
+            if (run < lo || run > hi)
+                continue;
+            if (!Holds(run - 1))
+                hi = run - 1;
+            else if (run >= cap || !Holds(run))
+                return run;
+            else
+                lo = run + 1;
+        }
+        while (lo < hi)
+        {
+            int mid = (lo + hi + 1) / 2;
+            if (Holds(mid - 1)) lo = mid; else hi = mid - 1;
+        }
+        return lo;
     }
 
     /// <summary>The deepest level of the ladder: the probe depth, or the part's bottom where it is shallower.</summary>
@@ -1077,8 +1126,6 @@ public sealed class GridRayCaster
                 if (rep.MaxDepth <= 0)
                     rep.MaxDepthReachesExit = false;
                 rep.LevelEntry = entry;
-                if (_layerGrid != null && deepest < levels)
-                    FindDepthFalls(rep, origin.X, origin.Y, dx, dy, entry, deepest);
                 rays.Add(rep);
             }
 
@@ -1089,118 +1136,228 @@ public sealed class GridRayCaster
         return results;
     }
 
-    // How finely a level's fall or return along a ray is placed, by bisection on the layers' own boundaries.
-    private const double DepthStepMm = 1e-4;
+    // How finely a level's fall or return along a ray is placed, by bisection on the layers' own boundaries: one
+    // unit of the coordinates.
+    private const double DepthStepMm = 1e-3;
+
+    [ThreadStatic] private static List<double>? t_ft, t_fr;
 
     /// <summary>
-    /// Where the depth under a ray falls back before its anchor - over a support or a rib under a cantilever, the
-    /// material deepens and thins again behind it - and where each level so left is entered again: Ray.DepthSteps
-    /// and Ray.LevelFinalEntry. The first entries alone say a level holds from where it is first entered on, which
-    /// carried a bump's depth all the way to the anchor and put the knee into it.
+    /// Where the depth under the given rays - the spider's - falls back before their anchors: over a support or a
+    /// rib under a cantilever, the material deepens and thins again behind it. Fills Ray.DepthSteps and
+    /// Ray.LevelFinalEntry for every ray it does so on and resolves its ramp end again on the final entries - see
+    /// ResolveRampEndDepths. The first entries alone say a level holds from where it is first entered on, which
+    /// carried a bump's depth all the way to the anchor and put the knee into it. A ray that only deepens - nearly
+    /// all of them - is left as it was. The rays in skip are left alone: switched rays, whose anchor the switch set.
     ///
-    /// The march's cells say how deep the ray is all along it. Where one is clearly shallower than the first
-    /// entries say - BracketRuns below the level's run, more than a cell's centre off the ray can make it - and the
-    /// layers themselves agree, the depth falls; and then for every level, where it is left and entered again is
-    /// found on the layers, by bisection to DepthStepMm. A ray that only deepens - nearly all of them - is left as
-    /// it was.
+    /// The cells along the ray say how deep it is. Where one is clearly shallower than the first entries say -
+    /// BracketRuns below the level's run, more than a cell's centre off the ray can make it - and the layers
+    /// themselves agree, the depth falls. From there on the ray is followed cell by cell, the layers asked only where
+    /// a cell disagrees with the level found so far, and every change of level placed on the layers by bisection,
+    /// to DepthStepMm - a cliff's levels all at once where they change together. Only the spider's rays: on GMPPU,
+    /// done for every ray cast, it made the whole analysis 13 times slower.
     /// </summary>
-    private void FindDepthFalls(Ray ray, double px, double py, double dx, double dy, double[] entry, int deepest)
+    public void FindDepthFalls(List<PointRays> results, ISet<Ray> skip, double rampFlatToleranceMm, double kneeMinLevelsBelowOwnDepth)
     {
-        var kt = t_kt!;
-        var kr = t_kr!;
+        if (_layerGrid == null)
+            return;
+        foreach (var result in results)
+            foreach (var ray in result.Rays)
+            {
+                if (ray.LevelEntry == null || ray.MaxDepth <= 0 || skip.Contains(ray))
+                    continue;
+                int deepest = Array.FindIndex(ray.LevelEntry, e => !double.IsPositiveInfinity(e));
+                if (deepest < 0 || !FindDepthFalls(ray, result.AnalysisPoint, deepest))
+                    continue;
+                ray.RampEndDepth = ray.MaxDepth;
+                ray.RampNextDepth = double.PositiveInfinity;
+                ResolveRampEnd(ray, rampFlatToleranceMm, kneeMinLevelsBelowOwnDepth);
+            }
+    }
+
+    // One ray: whether its depth falls back before its anchor, and if so its steps and final entries.
+    private bool FindDepthFalls(Ray ray, Point64 origin, int deepest)
+    {
+        var entry = ray.LevelEntry!;
         int levels = _levelRun.Length;
         double anchor = entry[deepest];
-        bool Held(double t, int k) => ExactRunAt(px + dx * t / _mmPerUnit, py + dy * t / _mmPerUnit) >= _levelRun[k];
-        // Between a point the level holds and one it does not, in either order: where it changes.
-        double Bisect(double a, double b, int k, bool heldAtA)
-        {
-            while (b - a > DepthStepMm)
-            {
-                double m = 0.5 * (a + b);
-                if (Held(m, k) == heldAtA) a = m; else b = m;
-            }
-            return b;
-        }
-        // The middle of the cell sample i covers, short of the anchor.
-        double Middle(int i) => 0.5 * (kt[i] + Math.Min(kt[i + 1], anchor));
+        var (dx, dy, _, _) = RayDirection(ray.Orientation);
+        double px = origin.X, py = origin.Y;
 
-        bool falls = false;
-        for (int i = 1, expected = levels; i < kt.Count - 1 && kt[i] < anchor && !falls; i++)
-        {
-            while (expected > deepest && entry[expected - 1] <= kt[i])
-                expected--;
-            falls = expected < levels && kr[i] < _levelRun[expected] - BracketRuns && !Held(Middle(i), expected);
-        }
-        if (!falls)
-            return;
+        // the cells' runs along the ray out to the anchor, the anchor itself last
+        var kt = t_ft ??= new List<double>(256);
+        var kr = t_fr ??= new List<double>(256);
+        SampleRuns(px, py, dx, dy, anchor, kt, kr);
+        if (kt.Count < 2)
+            return false;
 
-        // Every level entered before the anchor, as the stretches of the ray it holds; the deepest only at the anchor.
-        var stretches = new List<(double from, double to)>?[levels];
-        for (int k = levels - 1; k > deepest; k--)
+        int LevelOf(double run)
         {
-            var held = new List<(double, double)>();
-            double from = entry[k], lastIn = entry[k], lastOut = double.NaN;
-            bool inside = true;
-            for (int i = 1; i < kt.Count - 1 && kt[i] < anchor; i++)
+            int k = levels;
+            while (k > 0 && _levelRun[k - 1] <= run + 1e-9)
+                k--;
+            return k;
+        }
+        int ExactLevel(double t, double estimate = double.NaN) =>
+            LevelOf(ExactRunAt(px + dx * t / _mmPerUnit, py + dy * t / _mmPerUnit, estimate));
+        // the level the first entries put at t: the deepest entered by then
+        int Expected(double t)
+        {
+            int k = levels;
+            while (k > deepest && entry[k - 1] <= t)
+                k--;
+            return k;
+        }
+        double Middle(int i) => 0.5 * (kt[i] + kt[i + 1]);
+
+        int first = -1;
+        for (int i = 0; i < kt.Count - 1 && first < 0; i++)
+        {
+            int expected = Expected(kt[i]);
+            if (expected < levels && kr[i] < _levelRun[expected] - BracketRuns && ExactLevel(Middle(i), kr[i]) > expected)
+                first = i;
+        }
+        if (first < 0)
+            return false;
+
+        // Where the level under the ray changes from one to another between a and b - the level at a, the level at
+        // b: for every level crossed, where it is crossed; at one distance where they all change together.
+        var steps = new List<(double Distance, int Level)>();
+        void Cross(double a, int from, double b, int to)
+        {
+            bool rises = to < from;
+            // whether t is past level k: holds it, for a rise; no longer holds it, for a fall
+            bool Past(double t, int k) =>
+                ExactRunAt(px + dx * t / _mmPerUnit, py + dy * t / _mmPerUnit, double.NaN, _levelRun[k]) >= _levelRun[k] == rises;
+            // where the level reaches k - for a rise - or leaves it - for a fall: the first point past k. Usually where
+            // the ray enters or leaves the level's deepest layer - as for a first entry, one crossing found on that
+            // layer and checked just beyond it; where a layer in between decides, by bisection. Bisecting every level
+            // made GMPPU, its long rays over slowly changing depths, 20 times slower.
+            double At(int k)
             {
-                double mid = Middle(i);
-                if (mid <= entry[k])
-                    continue;
-                if (inside)
+                // a level the ray has not held before is entered where it is first entered, exactly
+                if (rises && entry[k] >= a && entry[k] <= b)
+                    return entry[k];
+                var edges = _layerGrid!(_levelBirth[k]);
+                double t = a;
+                for (int n = 0; n < 4; n++)
                 {
-                    if (kr[i] < _levelRun[k] - BracketRuns && !Held(mid, k))
+                    double next = edges.NextCrossing(px + dx * t / _mmPerUnit, py + dy * t / _mmPerUnit, dx, dy, (b - t) / _mmPerUnit, out bool entering);
+                    if (double.IsPositiveInfinity(next))
+                        break;
+                    t += next * _mmPerUnit;
+                    if (entering == rises)
                     {
-                        held.Add((from, Bisect(lastIn, mid, k, true)));
-                        inside = false;
-                        lastOut = mid;
+                        if (Past(Math.Min(t + DepthStepMm, b), k))
+                            return t;
+                        break;
                     }
-                    else if (kr[i] >= _levelRun[k])
-                        lastIn = mid;
                 }
-                else if (kr[i] >= _levelRun[k] && Held(mid, k))
+                double lo = a, hi = b;
+                while (hi - lo > DepthStepMm)
                 {
-                    from = Bisect(lastOut, mid, k, false);
-                    inside = true;
-                    lastIn = mid;
+                    double m = 0.5 * (lo + hi);
+                    if (Past(m, k)) hi = m; else lo = m;
                 }
-                else
-                    lastOut = mid;
+                return hi;
             }
-            // the levels are nested: every one holds at the anchor
-            if (!inside)
-                from = Bisect(lastOut, anchor, k, false);
-            held.Add((from, anchor));
-            stretches[k] = held;
+            int firstCrossed = rises ? from - 1 : from, lastCrossed = rises ? to : to - 1;
+            double start = At(firstCrossed), end = firstCrossed == lastCrossed ? start : At(lastCrossed);
+            if (end - start <= DepthStepMm)
+            {
+                steps.Add((end, to));
+                return;
+            }
+            int step = rises ? -1 : 1;
+            for (int k = firstCrossed; k != lastCrossed + step; k += step)
+                steps.Add((k == firstCrossed ? start : k == lastCrossed ? end : At(k), rises ? k : k + 1));
         }
+
+        // Up to the cell before the first fall the first entries hold, exactly.
+        double known = first > 0 ? Middle(first - 1) : 0;
+        for (int k = levels - 1; k >= deepest; k--)
+            if (entry[k] > 0 && entry[k] <= known && (steps.Count == 0 || entry[k] > steps[^1].Distance))
+                steps.Add((entry[k], k));
+            else if (entry[k] > 0 && entry[k] <= known)
+                steps[^1] = (steps[^1].Distance, k);
+        int current = Expected(known);
+
+        // From there on cell by cell, the layers asked where a cell disagrees - two cells in a row: one alone is the cells'
+        // own noise. Rising into levels the ray has not held before, their first entries say where, exactly.
+        for (int i = first; i < kt.Count - 1; i++)
+        {
+            int cellLevel = LevelOf(kr[i]);
+            if (cellLevel == current || (i > first && i + 1 < kt.Count - 1 && LevelOf(kr[i + 1]) == current))
+                continue;
+            double t = Middle(i);
+            if (cellLevel < current && entry[current - 1] >= known && entry[current - 1] <= t)
+            {
+                while (current > deepest && entry[current - 1] >= known && entry[current - 1] <= t)
+                {
+                    current--;
+                    if (steps.Count > 0 && entry[current] - steps[^1].Distance <= DepthStepMm)
+                        steps[^1] = (steps[^1].Distance, current);
+                    else
+                        steps.Add((entry[current], current));
+                }
+                known = t;
+                continue;
+            }
+            int level = ExactLevel(t, kr[i]);
+            if (level != current)
+            {
+                Cross(known, current, t, level);
+                current = level;
+            }
+            known = t;
+        }
+        // the levels are nested: every one holds at the anchor
+        if (current != deepest)
+            Cross(known, current, anchor, deepest);
 
         var final = (double[])entry.Clone();
-        var cuts = new SortedSet<double>();
-        for (int k = levels - 1; k > deepest; k--)
-        {
-            final[k] = stretches[k]![^1].from;
-            foreach (var (from, to) in stretches[k]!)
-            {
-                cuts.Add(from);
-                cuts.Add(to);
-            }
-        }
-        var steps = new List<(double, int)>();
-        int previous = -1;
-        foreach (double s in cuts)
-        {
-            if (s >= anchor)
-                break;
-            int level = levels;
-            for (int k = levels - 1; k > deepest; k--)
-                if (stretches[k]!.Any(h => h.from <= s && s < h.to))
-                    level = k;
-            if (level != previous)
-                steps.Add((s, level));
-            previous = level;
-        }
-        steps.Add((anchor, deepest));
+        for (int j = 0; j < steps.Count; j++)
+            for (int k = steps[j].Level; k < (j > 0 ? steps[j - 1].Level : levels); k++)
+                final[k] = steps[j].Distance;
         ray.LevelFinalEntry = final;
         ray.DepthSteps = steps.ToArray();
+        return true;
+    }
+
+    // The runs of the top layer's cells along a ray from its origin, each from where the ray enters the cell, out to
+    // untilMm - which closes the list. The origin's own cell is left out, as the level march leaves it out.
+    private void SampleRuns(double px, double py, double dx, double dy, double untilMm, List<double> kt, List<double> kr)
+    {
+        kt.Clear();
+        kr.Clear();
+        double cell = _map.Cell, until = untilMm / _mmPerUnit;
+        double fx = (px - _map.OriginX) / cell, fy = (py - _map.OriginY) / cell;
+        int ix = (int)Math.Floor(fx), iy = (int)Math.Floor(fy);
+        int stepX = dx > 0 ? 1 : -1, stepY = dy > 0 ? 1 : -1;
+        double tMaxX = dx != 0 ? ((ix + (dx > 0 ? 1 : 0)) - fx) * cell / dx : double.PositiveInfinity;
+        double tMaxY = dy != 0 ? ((iy + (dy > 0 ? 1 : 0)) - fy) * cell / dy : double.PositiveInfinity;
+        double tDeltaX = dx != 0 ? cell / Math.Abs(dx) : double.PositiveInfinity;
+        double tDeltaY = dy != 0 ? cell / Math.Abs(dy) : double.PositiveInfinity;
+        int key = DepthMap.LastKey(_layer);
+        double tEnter;
+        if (tMaxX < tMaxY) { ix += stepX; tEnter = tMaxX; tMaxX += tDeltaX; }
+        else { iy += stepY; tEnter = tMaxY; tMaxY += tDeltaY; }
+        while (tEnter < until)
+        {
+            if (ix >= 0 && iy >= 0 && ix < _map.Nx && iy < _map.Ny)
+            {
+                int held = _map.Cells[_map.Index(ix, iy)];
+                if (held >> DepthMap.LastShift == key)
+                {
+                    kt.Add(tEnter * _mmPerUnit);
+                    kr.Add(held & DepthMap.RunMask);
+                }
+            }
+            if (tMaxX < tMaxY) { ix += stepX; tEnter = tMaxX; tMaxX += tDeltaX; }
+            else { iy += stepY; tEnter = tMaxY; tMaxY += tDeltaY; }
+        }
+        kt.Add(untilMm);
+        kr.Add(double.NaN);
     }
 
     // ------------------------------------------------------------------------------------------------------
@@ -1608,58 +1765,61 @@ public sealed class GridRayCaster
     /// </summary>
     public void ResolveRampEndDepths(List<PointRays> results, double rampFlatToleranceMm, double kneeMinLevelsBelowOwnDepth)
     {
-        int levels = _levelDepth.Length;
-        if (results.Count == 0 || levels < 3 || _levelDepth[0] <= 0)
-            return;
-        int lastCut = levels - 2;
-
         foreach (var result in results)
             foreach (var ray in result.Rays)
-            {
-                if (ray.MaxDepth <= 0 || ray.LevelEntry == null)
-                    continue;
-                // where each level holds on to the anchor: a bump in front of the body is not its knee
-                var entry = ray.LevelFinalEntry ?? ray.LevelEntry;
-                double own = ray.AnchorDistance;
-                int reached = Array.FindIndex(entry, e => !double.IsPositiveInfinity(e));
-                if (reached < 0)
-                    continue;
+                ResolveRampEnd(ray, rampFlatToleranceMm, kneeMinLevelsBelowOwnDepth);
+    }
 
-                bool Moved(int cut)
-                {
-                    if (cut <= 0)
-                        return false;
-                    int level = Math.Max(reached, cut);
-                    return _levelDepth[level] > 0 && entry[level] < ray.ExitDistance
-                           && entry[level] < own - rampFlatToleranceMm;
-                }
+    // One ray's ramp end - see ResolveRampEndDepths - on where each level holds on to the anchor: a bump in front of
+    // the body is not its knee.
+    private void ResolveRampEnd(Ray ray, double rampFlatToleranceMm, double kneeMinLevelsBelowOwnDepth)
+    {
+        int levels = _levelDepth.Length;
+        if (levels < 3 || _levelDepth[0] <= 0)
+            return;
+        int lastCut = levels - 2;
+        if (ray.MaxDepth <= 0 || ray.LevelEntry == null)
+            return;
+        var entry = ray.LevelFinalEntry ?? ray.LevelEntry;
+        double own = ray.AnchorDistance;
+        int reached = Array.FindIndex(entry, e => !double.IsPositiveInfinity(e));
+        if (reached < 0)
+            return;
 
-                int maxLevel = 0;
-                while (maxLevel < levels - 1 && _levelDepth[maxLevel] > ray.MaxDepth + rampFlatToleranceMm)
-                    maxLevel++;
-                int probe = maxLevel + 1;
-                if (probe > levels - 2 || Moved(probe))
-                    continue;   // still on its own taper
-                if (!Moved(lastCut))
-                    continue;
+        bool Moved(int cut)
+        {
+            if (cut <= 0)
+                return false;
+            int level = Math.Max(reached, cut);
+            return _levelDepth[level] > 0 && entry[level] < ray.ExitDistance
+                   && entry[level] < own - rampFlatToleranceMm;
+        }
 
-                int lo = 0, hi = lastCut;
-                while (hi - lo > 1)
-                {
-                    int mid = (lo + hi) / 2;
-                    if (Moved(mid)) hi = mid; else lo = mid;
-                }
+        int maxLevel = 0;
+        while (maxLevel < levels - 1 && _levelDepth[maxLevel] > ray.MaxDepth + rampFlatToleranceMm)
+            maxLevel++;
+        int probe = maxLevel + 1;
+        if (probe > levels - 2 || Moved(probe))
+            return;   // still on its own taper
+        if (!Moved(lastCut))
+            return;
 
-                if (hi < 1)
-                    continue;
-                double kneeDepth = _levelDepth[hi];
-                double levelHere = _levelDepth[hi - 1] - kneeDepth;
-                if (kneeDepth < ray.MaxDepth - kneeMinLevelsBelowOwnDepth * levelHere)
-                {
-                    ray.RampEndDepth = kneeDepth;
-                    ray.RampNextDepth = _levelDepth[hi - 1];
-                }
-            }
+        int lo = 0, hi = lastCut;
+        while (hi - lo > 1)
+        {
+            int mid = (lo + hi) / 2;
+            if (Moved(mid)) hi = mid; else lo = mid;
+        }
+
+        if (hi < 1)
+            return;
+        double kneeDepth = _levelDepth[hi];
+        double levelHere = _levelDepth[hi - 1] - kneeDepth;
+        if (kneeDepth < ray.MaxDepth - kneeMinLevelsBelowOwnDepth * levelHere)
+        {
+            ray.RampEndDepth = kneeDepth;
+            ray.RampNextDepth = _levelDepth[hi - 1];
+        }
     }
 
     /// <summary>
