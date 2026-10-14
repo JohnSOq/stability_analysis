@@ -52,7 +52,7 @@ public class Ray
 
     /// <summary>
     /// Free length and base depth of this ray's cantilever when it sits on a thin tilted wall that carries on
-    /// down past the top contour - see PolygonRayCaster.WalkDownTiltedWalls. Zero when not extended,
+    /// down past the top contour - see GridRayCaster.WalkDownTiltedWalls. Zero when not extended,
     /// which is every ray except those. Seen from the side such a wall is a solid lever of the full height it
     /// runs down, not a sheet as deep as the wall is thick, so the cantilever takes both its span and its root
     /// depth from where the walk down the wall ended.
@@ -97,14 +97,14 @@ public class Ray
 
     /// <summary>
     /// Where along the ray a few intermediate depths are first reached, shallowest first - see
-    /// PolygonRayCaster.SampleDepthProfiles. With the tip and the ray's own end point they give the
+    /// GridRayCaster.SampleDepthProfiles. With the tip and the ray's own end point they give the
     /// cantilever's real depth profile instead of a straight taper between the two. Null when not sampled.
     /// </summary>
     public (double Distance, double Depth)[]? DepthProfile;
 
     /// <summary>
-    /// Grid ray caster only: for every level of the depth ladder, deepest first, where along the ray it is
-    /// first entered, or +infinity. What the polygon caster recasts the ray for, recorded in one march.
+    /// For every level of the depth ladder, deepest first, where along the ray it is first entered, or +infinity,
+    /// recorded in the ray's one march.
     /// </summary>
     internal double[]? LevelEntry;
 
@@ -119,7 +119,7 @@ public class Ray
 
     /// <summary>
     /// The part of the lever beyond the top contour, which only the walk down a tilted wall can reach - see
-    /// PolygonRayCaster.WalkDownTiltedWalls. Zero for every ray that was not walked.
+    /// GridRayCaster.WalkDownTiltedWalls. Zero for every ray that was not walked.
     /// </summary>
     public double LengthPastExit => EndDistance - LengthBeforeExit;
 
@@ -140,7 +140,7 @@ public class FactorizedRay : Ray
 {
     /// <summary>
     /// How much of the anchor's motion the cantilever keeps, from the mid region of the top layer around its middle -
-    /// see PolygonRayCaster.FactorizeTipSide. 1 unless more of it lies on the tip's side of that point than on the
+    /// see RayGeometry.FactorizeTipSide. 1 unless more of it lies on the tip's side of that point than on the
     /// anchor's, and 1 where the ray has no mid region.
     /// </summary>
     public double MidFactor;
@@ -148,7 +148,7 @@ public class FactorizedRay : Ray
 
     /// <summary>
     /// How much of the shrinkage moment the cantilever keeps, from the overhang of the top layer around its middle -
-    /// see PolygonRayCaster.FactorizeTipSide. 1 unless more of it lies on the tip's side of that point than on the
+    /// see RayGeometry.FactorizeTipSide. 1 unless more of it lies on the tip's side of that point than on the
     /// anchor's, as around the cantilevers of a dome, where the ring wraps round the tip side.
     /// </summary>
     public double OverhangFactor = 1.0;

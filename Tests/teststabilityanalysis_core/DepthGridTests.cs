@@ -1,12 +1,12 @@
-﻿using System.Reflection;
+﻿using Clipper2ZLib;
 using NUnit.Framework;
 using StabilityAnalysis;
 
 namespace TestStabilityAnalysis
 {
     /// <summary>
-    /// StabilityAnalysisType.DepthGrid: it reproduces the polygon caster, and it marks the points of a region that
-    /// nothing joins to the build plate yet as unsupported, with -1 in place of a deflection.
+    /// The depth grid: a ray finds the depth under it where the geometry puts it, and the points of a region that
+    /// nothing joins to the build plate yet are unsupported, with -1 in place of a deflection.
     /// </summary>
     [TestFixture]
     public class DepthGridTests
@@ -14,25 +14,26 @@ namespace TestStabilityAnalysis
         private const double LayerMm = 0.03;
         private const double WidthMm = 2.0;
 
-        private static StabilityAnalysisSettings Settings(StabilityAnalysisType type)
+        private const double MmPerUnit = 0.001;
+
+        private static StabilityAnalysisSettings Settings()
         {
             var process = new ProcessParameters { PowderMeltPoolDepth = 0.3, SolidMeltPoolDepths = 0.1, totalShrinkage = 0.013 };
-            return new StabilityAnalysisSettings(midDeformationScale: 1, process, anchorDistanceCapMm: 1000.0, 0.1, 30, 100, type)
+            return new StabilityAnalysisSettings(midDeformationScale: 1, process, anchorDistanceCapMm: 1000.0, 0.1, 30, 100)
             {
                 RayCount = 40,
                 SanitizeLayerGeometry = false,
-                // the casting is compared here; anchor paths are the grid's alone
                 AnchorPath = AnchorPathMode.Off
             };
         }
 
-        private static List<LayerStabilityAnalysisResult> Run(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisType type)
+        private static List<LayerStabilityAnalysisResult> Run(IReadOnlyList<PolylineLayer> layers)
         {
             string exportFolder = Path.Combine(Path.GetTempPath(), "StabilityAnalysisTest", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(exportFolder);
             try
             {
-                return new ParallelStabilityAnalyser().ComputeStability(layers, Settings(type), exportFolder);
+                return new ParallelStabilityAnalyser().ComputeStability(layers, Settings(), exportFolder);
             }
             finally
             {
@@ -40,32 +41,33 @@ namespace TestStabilityAnalysis
             }
         }
 
-        [TestCase("knee_30deg_mid2mm_y2mm")]
-        [TestCase("knee_20deg_mid4mm_y2mm")]
-        [TestCase("A_finger_20deg_y2mm")]   // a finger growing out of a stem: every stem layer shares the stem's edge
-        public void TheGridReproducesThePolygonCaster(string component)
+        [Test]
+        public void ARayEntersEveryLevelWhereTheUndersideReachesIt()
         {
-            string job = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)!,
-                "TestData", "Components", component + ".cli");
-            var layers = CliImporter.Import(job).Layers;
+            // Finger A at 20 degrees: a stem 4 x 3mm, the finger 2mm thick vertically and 15mm long. Its top layer at
+            // z 6 lies on the finger alone, and the ray from the tip straight back has its underside under it: depth
+            // d is reached d / tan 20 in from the edge, the analysis point lying 0.3mm in from it.
+            double ta = Math.Tan(20 * Math.PI / 180);
+            var profile = new[] { (0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (19.0, 3.0 + 15 * ta), (19.0, 5.0 + 15 * ta), (4.0, 5.0), (0.0, 5.0) };
+            var layers = Extrude(profile);
+            int top = (int)Math.Round(6.0 / LayerMm) - 1;
+            double cut = (top + 0.5) * LayerMm, edge = 4 + (cut - 3) / ta;
 
-            var polygon = Deformations(Run(layers, StabilityAnalysisType.Polygon));
-            var grid = Deformations(Run(layers, StabilityAnalysisType.DepthGrid));
+            var ray = CastStraightBack(layers, top, edge - 0.3, WidthMm / 2);
 
-            Assert.That(grid.Keys, Is.EquivalentTo(polygon.Keys), "the same analysis points");
-
-            // Not identical: the polygon caster rounds its clipped regions to whole units, the grid takes every
-            // deciding boundary from the layers' own contours. A handful of points differ by a few per cent. Below
-            // a hundred-thousandth both are as good as zero, and a relative difference means nothing there. The
-            // part's last layer is left out: on the 20 degree finger it is a 0.01mm sliver at the tip's end, where
-            // the polygon caster finds no cantilever and the grid a vanishing one - whose root still lifts with the
-            // mid region's edge, a few microns.
-            const double negligible = 1e-5;
-            var compared = polygon.Where(p => p.Key.layer < layers.Count - 1 && (p.Value != 0 || grid[p.Key] != 0)).ToList();
-            int close = compared.Count(p => Math.Abs(grid[p.Key] - p.Value) <= Math.Max(negligible, 0.01 * Math.Max(Math.Abs(p.Value), Math.Abs(grid[p.Key]))));
-            Assert.That(close, Is.GreaterThanOrEqualTo(0.99 * compared.Count), "points within 1%");
-            Assert.That(compared.Sum(p => Math.Abs(grid[p.Key])), Is.EqualTo(compared.Sum(p => Math.Abs(p.Value))).Within(0.5).Percent,
-                "summed deformation");
+            Assert.That(ray.ExitDistance, Is.EqualTo(2 / ta - 0.3).Within(0.005), "out through the finger's top face");
+            var levels = Ladder(layers).LadderLevels(top);
+            int checkedLevels = 0;
+            for (int k = 0; k < levels.Count; k++)
+            {
+                double depth = levels[k].depth;
+                if (depth <= 0 || depth / ta - 0.3 >= ray.ExitDistance - 0.01)
+                    continue;
+                Assert.That(ray.LevelEntry![k], Is.EqualTo(depth / ta - 0.3).Within(0.005), $"level {depth:F2}mm");
+                checkedLevels++;
+            }
+            Assert.That(checkedLevels, Is.GreaterThan(10));
+            Assert.That(ray.MaxDepth, Is.LessThan(2.0), "the finger's own depth, the stem out of reach");
         }
 
         [Test]
@@ -74,7 +76,7 @@ namespace TestStabilityAnalysis
             // A stem, and beside it a block that starts at z = 5 with nothing below it; a bridge at z = 9..10 joins
             // the two.
             var profile = new[] { (0.0, 0.0), (4.0, 0.0), (4.0, 9.0), (8.0, 9.0), (8.0, 5.0), (12.0, 5.0), (12.0, 10.0), (0.0, 10.0) };
-            var results = Run(Extrude(profile), StabilityAnalysisType.DepthGrid);
+            var results = Run(Extrude(profile));
 
             int floatingLayers = 0;
             foreach (var (z, points) in Analysed(results))
@@ -101,7 +103,7 @@ namespace TestStabilityAnalysis
             // and down again.
             var profile = new[] { (0.0, 0.0), (4.0, 0.0), (4.0, 9.0), (8.0, 9.0), (8.0, 5.0), (12.0, 5.0), (12.0, 10.0),
                                   (11.0, 10.0), (11.0, 9.0), (10.0, 9.0), (10.0, 10.0), (0.0, 10.0) };
-            var results = Run(Extrude(profile), StabilityAnalysisType.DepthGrid);
+            var results = Run(Extrude(profile));
 
             int bridged = 0;
             foreach (var (z, points) in Analysed(results))
@@ -115,17 +117,28 @@ namespace TestStabilityAnalysis
             Assert.That(bridged, Is.GreaterThan(5), "analysed layers above the bridge's underside");
         }
 
-        private static Dictionary<(int layer, long x, long y), double> Deformations(List<LayerStabilityAnalysisResult> results)
+        private static List<Paths64> ClipperLayers(IReadOnlyList<PolylineLayer> layers) =>
+            layers.Select(l => new Paths64(l.Polylines.Select(p => new Path64(p.Points.Select(q =>
+                new Point64((long)Math.Round(q.X / MmPerUnit), (long)Math.Round(q.Y / MmPerUnit))))))).ToList();
+
+        private static DepthLadderBuilder Ladder(IReadOnlyList<PolylineLayer> layers) =>
+            new(ClipperLayers(layers), layers.Select(_ => LayerMm).ToList(), 30, ParallelStabilityAnalyser.LadderResolution.ToList());
+
+        // The ray from (x, y) straight back along -x, cast on the depth map with top as the top layer.
+        private static Ray CastStraightBack(IReadOnlyList<PolylineLayer> layers, int top, double x, double y)
         {
-            var map = new Dictionary<(int, long, long), double>();
-            for (int i = 0; i < results.Count; i++)
-            {
-                if (results[i] == null)
-                    continue;
-                foreach (var s in results[i].Stabilies)
-                    map[(i, (long)Math.Round(s.Center.X * 1000), (long)Math.Round(s.Center.Y * 1000))] = s.Stability.ZDeformation;
-            }
-            return map;
+            var paths = ClipperLayers(layers);
+            var map = DepthMap.Create(paths, 0.05 / MmPerUnit);
+            for (int j = 0; j <= top; j++)
+                map.Add(j, paths[j], onPlate: j == 0);
+            var ladder = Ladder(layers);
+            var grids = new Dictionary<int, EdgeGrid>();
+            var caster = new GridRayCaster(map, top, ladder.LadderLevels(top), ladder.SliceLevels(top), MmPerUnit,
+                j => grids.TryGetValue(j, out var g) ? g : grids[j] = new EdgeGrid(paths[j]));
+            var region = LayerRegion.CreateConnectionRegions(paths[top]).Single();
+            var origin = new Point64((long)Math.Round(x / MmPerUnit), (long)Math.Round(y / MmPerUnit));
+            var rays = caster.CastRays(new List<Point64> { origin }, region, 100, 40)[0].Rays;
+            return rays.Single(r => Math.Abs(r.Orientation - Math.PI) < 1e-9);
         }
 
         private static IEnumerable<(double z, List<SegmentStability> points)> Analysed(List<LayerStabilityAnalysisResult> results)

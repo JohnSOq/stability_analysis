@@ -3,19 +3,16 @@
 namespace StabilityAnalysis;
 
 /// <summary>
-/// Builds the depth ladder for one top layer at a time, without carrying any state between layers.
+/// The depth ladder of every top layer: its levels, and the raw slices under it.
 ///
-/// The ladder entry at depth d is the intersection of every layer from d below up to and including the top
-/// layer - a sliding window of slices that all end at the same place. Tracking it incrementally, as a running
-/// state advanced layer by layer, forces the whole analysis through one sequential scan and pays for every
-/// layer even when only every nth is analysed. Since all the entries are nested windows sharing the same end,
-/// a single downward sweep from the top layer reproduces the entire ladder instead: intersect one layer at a
-/// time and snapshot wherever the ladder has an entry. Each layer is then independent and they can be
-/// analysed in parallel.
+/// The ladder level at depth d is the intersection of every layer from d below up to and including the top
+/// layer - a sliding window of slices that all end at the same place. Which depths the ladder has depends only on
+/// the layer thicknesses, so it is planned for every layer up front; GridRayCaster holds each level as its depth
+/// and the layer its window starts at, and finds its region on the depth map. Only the fully stable check
+/// intersects the slices - for the one level it reads, see BuildProbeLevels.
 ///
-/// Note the sweep intersects EVERY layer on the way down and only the snapshots are sparse - the depth
-/// resolution decides which depths are reported, never which layers are multiplied in, so a single thin layer
-/// still constrains every window that spans it.
+/// A level's window takes in EVERY layer it spans - the depth resolution decides which depths are levels, never
+/// which layers are multiplied in, so a single thin layer still constrains every window that spans it.
 /// </summary>
 public sealed class DepthLadderBuilder
 {
@@ -91,76 +88,16 @@ public sealed class DepthLadderBuilder
     }
 
     /// <summary>
-    /// The depth ladder for this top layer, deepest first, the last entry being the layer itself at depth 0.
-    /// Pure: safe to call for different layers concurrently.
-    /// </summary>
-    public List<(double, Paths64)> BuildDepthLadder(int layerIndex)
-    {
-        var plan = _ladderPlan[layerIndex];
-        var result = new (double, Paths64)[plan.Length];
-
-        // Walk the ladder from the shallowest entry down, so the running intersection only ever has to be
-        // extended - the entries are nested, so nothing has to be recomputed from the top.
-        Paths64 running = _layers[layerIndex];
-        int coveredDownTo = layerIndex;
-        for (int i = plan.Length - 1; i >= 0; i--)
-        {
-            while (coveredDownTo > plan[i].birthLayer && running.Count > 0)
-            {
-                coveredDownTo--;
-                running = Intersect(running, _layers[coveredDownTo]);
-            }
-
-            // Once the window is empty every deeper one is too, so stop clipping and hand out the same
-            // empty result. Callers only read it.
-            // The ladder is seeded at construction with entries reaching maxDepth, so until the build is that
-            // tall an entry claims more depth than lies beneath it - and all of those hold the same window,
-            // the whole part so far. Reporting the claimed depth invents material: a point 2.64mm above the
-            // plate came back anchored at 5.91mm. Worse, identical geometry across those entries means a ray
-            // reaches them all at one distance, which is indistinguishable from a vertical wall and
-            // fabricates a knee. Report what the window actually spans.
-            double spanned = _height[layerIndex] - _height[plan[i].birthLayer];
-            result[i] = (Math.Min(plan[i].depth, spanned), running);
-        }
-
-        // Clamping collapses the invented entries onto a single depth; keep the deepest of the run so the
-        // ladder stays strictly decreasing. The duplicates carry identical geometry and contribute nothing
-        // but the false plateau.
-        var trimmed = new List<(double, Paths64)>(result.Length);
-        foreach (var entry in result)
-            if (trimmed.Count == 0 || entry.Item1 < trimmed[^1].Item1 - 1e-9)
-                trimmed.Add(entry);
-
-        return trimmed;
-    }
-
-    /// <summary>
-    /// The layers as they were sliced, un-intersected, deepest first - what the connectivity walk needs.
-    /// No clipping involved, this is a window of the input.
-    /// </summary>
-    public List<(double depth, Paths64 slice)> BuildRawSlices(int layerIndex)
-    {
-        var plan = _slicePlan[layerIndex];
-        var result = new List<(double, Paths64)>(plan.Length);
-        foreach (var (depth, birthLayer) in plan)
-        {
-            // Same invented depth as the ladder has until the build is maxDepth tall: the seeded entries are
-            // all layer 0 claiming ever greater depths below it. Walking down them finds the first layer
-            // again and again, so a wall seemed to carry on 30mm deep under a part only 9.5mm tall. Report
-            // the depth the slice really lies at, and hand the bottom layer out once.
-            double actual = Math.Min(depth, _height[layerIndex] - _height[birthLayer]);
-            if (result.Count > 0 && actual >= result[^1].Item1 - 1e-9)
-                continue;
-            result.Add((actual, _layers[birthLayer]));
-        }
-        return result;
-    }
-
-    /// <summary>
-    /// The depth ladder's levels without their geometry: the depth of every entry BuildDepthLadder returns,
-    /// in the same order and after the same clamping and trimming, with the layer its window starts at. The
-    /// entry's region is exactly the set of points inside every layer from that birth layer up to this one,
-    /// which is all a grid needs to reproduce it - see GridRayCaster.
+    /// The depth ladder's levels for this top layer, deepest first, the last being the layer itself at depth 0: each
+    /// level's depth and the layer its window starts at. Its region is exactly the set of points inside every layer
+    /// from that birth layer up to this one - see GridRayCaster.
+    ///
+    /// The ladder is seeded with levels reaching maxDepth, so until the build is that tall a level claims more depth
+    /// than lies beneath it - and all of those hold the same window, the whole part so far. Reporting the claimed
+    /// depth invents material: a point 2.64mm above the plate came back anchored at 5.91mm. Worse, identical windows
+    /// at several depths mean a ray reaches them all at one distance, which is indistinguishable from a vertical wall
+    /// and fabricates a knee. So each level reports the depth its window really spans, and of a run of levels clamped
+    /// onto one depth only the deepest is kept, the ladder strictly decreasing.
     /// </summary>
     public List<(double depth, int birthLayer)> LadderLevels(int layerIndex)
     {
@@ -175,7 +112,13 @@ public sealed class DepthLadderBuilder
         return result;
     }
 
-    /// <summary>The raw slices of BuildRawSlices without their geometry: depth and the layer each one is.</summary>
+    /// <summary>
+    /// The raw slices under this top layer, un-intersected, deepest first - what the walk down a tilted wall steps
+    /// through: the depth of each and the layer it is. The same clamping as LadderLevels: the seeded slices are all
+    /// layer 0 claiming ever greater depths below it, and walking down them found the first layer again and again,
+    /// so a wall seemed to carry on 30mm deep under a part only 9.5mm tall. Each slice reports the depth it really
+    /// lies at, and the bottom layer is handed out once.
+    /// </summary>
     public List<(double depth, int layer)> SliceLevels(int layerIndex)
     {
         var plan = _slicePlan[layerIndex];
@@ -191,9 +134,8 @@ public sealed class DepthLadderBuilder
     }
 
     /// <summary>
-    /// Only the two entries of the depth ladder the fully stable check reads: the one nearest probeDepth -
-    /// chosen exactly as PolygonRayCaster.CheckRankOfPointAndComputeOfsettedAnalysisPoint chooses it from
-    /// the full ladder - and the top layer. A handful of intersections instead of the whole ladder.
+    /// Only the two levels of the depth ladder the fully stable check reads, as polygons: the one nearest
+    /// probeDepth - see ParallelStabilityAnalyser.PlaceAnalysisPoint - and the top layer.
     /// </summary>
     public List<(double, Paths64)> BuildProbeLevels(int layerIndex, double probeDepth)
     {

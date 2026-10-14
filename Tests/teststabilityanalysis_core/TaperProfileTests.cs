@@ -48,7 +48,7 @@ namespace TestStabilityAnalysis
         public void TheWalkStopsAtTheFirstBendAndCurlsToTheContourBoundButNotShortOfTheExit()
         {
             // A wall leaning out from 2mm, dropping straight down at 4mm, then turning back towards the free edge.
-            var trace = new PolygonRayCaster.WalkTrace(2, 1);
+            var trace = new WalkTrace(2, 1);
             Assert.That(trace.Step(3, 1.5), Is.True);
             Assert.That(trace.Step(4, 2), Is.True);
             Assert.That(trace.Step(4, 3), Is.True, "a straight drop is no bend");

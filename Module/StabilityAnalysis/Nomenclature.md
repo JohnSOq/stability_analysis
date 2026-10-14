@@ -210,7 +210,7 @@ firmly it holds the point among the other cantilevers. Without the cap node the 
 | Depth | | Distance below the top of the top layer. | |
 | Depth ladder, level | `DepthLadderBuilder`, `depthLadder`, `LadderLevels` | Regions solid from a given depth up to the top layer. Spacing *0.1mm to 1mm deep, 0.2 to 2, 0.3 to 6, 0.5 beyond*, down to the probe window. | |
 | Probe window | `ProbeWindowMm` (*30*) | How deep below the top layer the model looks. | |
-| Raw slices | `BuildRawSlices`, `_sliceDepth` | The layers below, one by one. The walk uses them. | |
+| Raw slices | `SliceLevels`, `_sliceDepth` | The layers below, one by one. The walk uses them. | |
 
 ### Points and rays
 
@@ -229,7 +229,7 @@ firmly it holds the point among the other cantilevers. Without the cap node the 
 | Walk, unidirectional walk | `WalkLength`, `WalkDepth` | Following the connected material down past the exit (3.5): walked length and walked depth, where the walk carried the ray's end further out. Every ray whose MaxDepth reaches its exit walks. Only material touching the stretch the walk stands on carries it on - a separate piece further back along the ray, another plate under the point with powder between, is not where the wall goes. Where the slice holds the walk's position the wall drops straight down there, whatever joins it from the side (a lower finger growing out of the stem); where it does not, the wall leans out to where the slice's material begins further along. The walk is unidirectional: it ends where neither holds - the bend. | 2026-09-25, every ray 86da25989, connected material and unidirectional 2026-10-13 |
 | Reached depth | `ReachedDepth` | How deep the ray reaches: its MaxDepth, or how deep its walk got where that is deeper, read on the depth ladder. | 86da25989 |
 | Walk profile | `WalkProfile` | Where along the ray the walk reached each depth, past the anchor: the cantilever's depth there. A walk ending in a straight drop keeps the drop as a step at the cantilever's end; until 2026-10-13 the last point before the end was joined straight to the deepest, which made such cantilevers stiffer (2D set 5.56% -> 5.54%, at most 5% on 81 points, FE unchanged). | 86da25989, step at the end 2026-10-13 |
-| Contour bound | `PolygonRayCaster.HullExitAlong`, `ConvexHull` | Where the ray, from the analysis point, leaves the convex hull of the point's own contour; 0 where it never enters it. Until 2026-10-14 how far the contour reached in the ray's direction anywhere across it - the largest projection of a contour vertex onto the ray: on a long straight wall that was the wall's far end, so a slanted ray curled along its whole walk however wide the wall, and a tilted wall's middle kept deflecting more the wider it was (60mm: 2.2 times the 2mm wall at z 4, the FE 1.3 from 8-15mm wide on). With the hull: 1.45, 2D set unchanged, FE set 11.2%, Finger24 0.0 to -8.4%, Finger48 +9.6 to -1.6%. A ring's radial ray still leaves the hull at the far side of the ring. Called the cap until 2026-10-12; until 86da25989 it stopped the walk. | 2026-09-25, hull exit 2026-10-14 |
+| Contour bound | `RayGeometry.HullExitAlong`, `ConvexHull` | Where the ray, from the analysis point, leaves the convex hull of the point's own contour; 0 where it never enters it. Until 2026-10-14 how far the contour reached in the ray's direction anywhere across it - the largest projection of a contour vertex onto the ray: on a long straight wall that was the wall's far end, so a slanted ray curled along its whole walk however wide the wall, and a tilted wall's middle kept deflecting more the wider it was (60mm: 2.2 times the 2mm wall at z 4, the FE 1.3 from 8-15mm wide on). With the hull: 1.45, 2D set unchanged, FE set 11.2%, Finger24 0.0 to -8.4%, Finger48 +9.6 to -1.6%. A ring's radial ray still leaves the hull at the far side of the ring. Called the cap until 2026-10-12; until 86da25989 it stopped the walk. | 2026-09-25, hull exit 2026-10-14 |
 | Bend | `WalkTrace.Bent` | Where the walked wall turns back towards the free edge: the slice no longer holds the walk's position and has nothing further along it. The unidirectional walk ends there. A straight drop is no bend. Until 2026-10-13 the walk went on past it, and any slice whose material began nearer than the pivot counted as one - also a separate plate under the point, or a finger joining the stem from the side. | b50f51301, the walk's end 2026-10-13 |
 | Stable depth | `StableDepth` | The deepest MaxDepth of all the point's rays. The cantilever's own depth profile ends no deeper. | 2026-07 |
 | Spider | `spider` | The point's cantilevers: those of its rays that reach the deepest reached depth of the point. With anchor path switching, every ray reaching probe depth - in the top layer, by its walk, or switched and kept by the stiffness rule - and the deepest rule only where none does. | 2026-07, by reached depth 86da25989, switching 2026-10-13 |
@@ -304,12 +304,12 @@ The code measures most lengths from the analysis point, the lever L from the fre
 | `edgeBehind` | How far behind the analysis point the free edge lies along the ray: contourOffset / cos a, with a the ray's angle to the inward normal (cos at least 0.5). |
 | `LengthBeforeExit`, `LengthPastExit` | The part of the cantilever before the exit, and the walked part after it. |
 | `MaxDepthReachesExit` | The ray stays at its MaxDepth out to its exit. A ray needs it to walk. |
-| `WalkTrace` | One ray's walk as both casters record it: the end so far, and the walk profile, kept to within one probed step (`ConnectivityLayerDistanceMm`, *0.1*) of the straight line between the points it keeps. |
+| `WalkTrace` | One ray's walk: the end so far, and the walk profile, kept to within one probed step (`ConnectivityLayerDistanceMm`, *0.1*) of the straight line between the points it keeps. |
 | `CenterFactor` | Computed from the analysis point's own fan; not used. |
 | `MidDeformationScale` | Scales the anchor rotation (*1*). |
 | `ShrinkageTipMoment` | The tip moment that bends a cantilever as far as its curl. |
 | `a, b, d, g` | The cantilever's tip stiffness: bending 12I/L³, 6I/L², 4I/L, and torsion. |
-| `GridRayCaster`, `PolygonRayCaster` | The production depth-grid caster and the polygon caster it reproduces. |
+| `GridRayCaster`, `RayGeometry` | The depth-grid caster, and the geometry it shares between the casting, the walk and the factorization. The polygon caster it was checked against was removed on 2026-10-14; the depth grid tests check its values against the geometry instead. |
 | `PointRays`, `FactorizedPointRays` | A point's rays with its analysis point and stable depth, before and after factorization. |
 | `RayFan` | A fan of reaches from one point, for the factors' A and T. |
 | `origin` | In the casters, where a ray starts: the analysis point, or a region's middle. |
@@ -342,8 +342,9 @@ Renamed 2026-10-12 to the terms above, behaviour unchanged; older commits and no
 | `MidRayRep`, `FactorizedMidRayRep` | `Ray`, `FactorizedRay` |
 | `RankedRayCastResult`, `FactorizedRankedRayCastResult`, `rayCastOrigin` | `PointRays`, `FactorizedPointRays`, `AnalysisPoint` |
 | `SingleLayerRayCastResult`, `Orientation2ClosesContourIntersection` | `RayFan`, `Reaches` |
-| `LayerBucketBuilder`, `BuildDepthLayerBucket`, `BucketLevels`, `BuildProbeBucket`, `depthLayers` | `DepthLadderBuilder`, `BuildDepthLadder`, `LadderLevels`, `BuildProbeLevels`, `depthLadder` |
-| `SimplifiedRayCaster`, `ComputeRankedRaysInAllDirections`, `ComputeRankedRays`, `FactorizeRankedRayCastResut` | `PolygonRayCaster`, `CastRays`, `CastRays`, `Factorize` |
+| `LayerBucketBuilder`, `BuildDepthLayerBucket`, `BucketLevels`, `BuildProbeBucket`, `depthLayers` | `DepthLadderBuilder`, `BuildDepthLadder` (removed 2026-10-14), `LadderLevels`, `BuildProbeLevels`, `depthLadder` |
+| `SimplifiedRayCaster`, `ComputeRankedRaysInAllDirections`, `ComputeRankedRays`, `FactorizeRankedRayCastResut` | `PolygonRayCaster`, `CastRays`, `CastRays`, `Factorize` - removed 2026-10-14, `GridRayCaster` alone casts |
+| `CheckRankOfPointAndComputeOfsettedAnalysisPoint` | `PlaceAnalysisPoint` |
 | `ClosestContourIntersection`, `ClosestMaxDepthIntersection` | `ExitDistance`, `AnchorDistance` |
 | `MaxDepthReachesContour`, `AnchoredToGlobalMaxDepth` | `MaxDepthReachesExit`, `AnchoredByDescent` (removed, section 6) |
 | `LeverLength`, `CantileverLeverLength`, `lDown`, `measuredAnchor` | `CappedAnchorDistance`, `EndDistance`, `endDistance`, `anchorDistance` |

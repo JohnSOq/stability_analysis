@@ -67,7 +67,7 @@ namespace TestStabilityAnalysis
                 totalShrinkage = 0.013
             };
 
-            return new StabilityAnalysisSettings(midDeformationScale: 1, process, anchorDistanceCapMm: 1000.0,0.1,30,100, StabilityAnalysisType.DepthGrid)
+            return new StabilityAnalysisSettings(midDeformationScale: 1, process, anchorDistanceCapMm: 1000.0,0.1,30,100)
             {
                 RayCount = 40,
                 SanitizeLayerGeometry = false

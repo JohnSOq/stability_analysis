@@ -627,17 +627,13 @@ public sealed class EdgeGrid
 }
 
 /// <summary>
-/// The ray casts of PolygonRayCaster for one analysed layer, on a DepthMap instead of polygon clipping.
+/// The ray casts for one analysed layer, on a DepthMap: every analysis point's fan of rays, where each ray's taper
+/// ends, the walk down tilted walls slice by slice, and the long fans of the shrinkage factorization. One march
+/// along a ray gives it everything about depth at once - for every level of the depth ladder, where the ray first
+/// enters it - and the ray's depth and anchor, the ramp end and the depth profile samples are read off that.
 ///
-/// PolygonRayCaster intersects every ray with every depth level of the ladder, recasts it against cut
-/// down ladders to find where a ray's own taper ends, walks tilted walls down slice by slice, and fans out
-/// long rays for the shrinkage factorization. Here one march along a ray gives it everything about depth at
-/// once - for every level of the ladder, where the ray first enters it - and the ray's depth and anchor, the
-/// ramp end and the depth profile samples are read off that.
-///
-/// The ladder is the polygon caster's own, so the results are the same quantities, quantised the same way. The cells
-/// only say roughly where things happen: every boundary that decides a result - a ray's exit, where it enters
-/// a level, where a slice walked down begins and ends - is taken from the layers' own edges, so the grid's
+/// The cells only say roughly where things happen: every boundary that decides a result - a ray's exit, where it
+/// enters a level, where a slice walked down begins and ends - is taken from the layers' own edges, so the grid's
 /// resolution does not show in the results.
 /// </summary>
 public sealed class GridRayCaster
@@ -672,7 +668,7 @@ public sealed class GridRayCaster
     // no layer boundaries to hand, or to find roughly where a slice begins. A cell's centre can be a few cells
     // off where a boundary at a shallow angle to the ray crosses it; on the boundaries themselves the polygon
     // caster's SliceContactToleranceMm applies.
-    private double ContactTolerance => Math.Max(PolygonRayCaster.SliceContactToleranceMm, 3 * _map.Cell * _mmPerUnit);
+    private double ContactTolerance => Math.Max(RayGeometry.SliceContactToleranceMm, 3 * _map.Cell * _mmPerUnit);
 
     /// <summary>Edge grids of the top layer's regions built beforehand, by region index - see EdgeGridOf.</summary>
     internal void UseRegionEdgeGrids(IReadOnlyDictionary<int, EdgeGrid> grids)
@@ -743,10 +739,10 @@ public sealed class GridRayCaster
     private const double BracketRuns = 1.5;
 
     /// <summary>
-    /// The direction PolygonRayCaster casts a ray at this angle along: a millimetre-long vector rotated and
-    /// rounded to whole units, as a Point64 is - a few hundredths of a degree off the angle, enough to move
-    /// where a long ray grazing an edge leaves it by a tenth of a millimetre. Also unnormalised, as the
-    /// integer vector itself, for points the polygon caster places by scaling it.
+    /// The direction a ray at this angle is cast along: a millimetre-long vector rotated and rounded to whole
+    /// units, as a Point64 is - a few hundredths of a degree off the angle, enough to move where a long ray
+    /// grazing an edge leaves it by a tenth of a millimetre; the reference values were made with it. Also
+    /// unnormalised, as the integer vector itself.
     /// </summary>
     private (double dx, double dy, double ux, double uy) RayDirection(double angle)
     {
@@ -760,7 +756,10 @@ public sealed class GridRayCaster
     // Boundaries closer together along a ray than this are one and the same.
     private const double CoincidentMm = 1e-5;
 
-    // PolygonRayCaster.DepthRegionReachesContourToleranceMm.
+    // How close the deepest level's stretch of a ray has to come to the ray's exit to count as running out to the
+    // contour. On a tilted wall the level recedes slightly with depth, so the two run together but miss by microns -
+    // measured over a layer, the gaps cluster below about 5um or above about 100um with almost nothing in between,
+    // and this sits in that empty band.
     private const double ReachesContourToleranceMm = 0.01;
 
     // How far before the exit a level found only at the exit point is entered - it touches the ray there, and
@@ -991,7 +990,7 @@ public sealed class GridRayCaster
                     e = latest;                     // only where the layers in between hold the ray as well
             }
             // A level that only begins at the exit, where its boundary meets the top layer's, is never entered -
-            // one that begins a micron before it is, as the polygon caster sees it.
+            // one that begins a micron before it is.
             if (double.IsPositiveInfinity(e) || e >= exitMm - CoincidentMm)
                 break;
             entry[k] = deepest < levels ? Math.Max(e, entry[deepest]) : e;
@@ -1003,8 +1002,8 @@ public sealed class GridRayCaster
         if (_layerGrid == null)
             return (deepest, runAtExit >= _levelRun[deepest]);
 
-        // Whether the deepest level runs out to the contour: PolygonRayCaster lets its stretch of the ray end
-        // up to DepthRegionReachesContourToleranceMm short of the exit, so look just inside that - on the
+        // Whether the deepest level runs out to the contour: its stretch of the ray may end up to
+        // ReachesContourToleranceMm short of the exit, so look just inside that - on the
         // level's birth layer, the cells vouching for the layers above it. Counting the layers held there exactly
         // settles a few more borderline rays, where a level's boundary passes within hundredths of a millimetre
         // of the exit - but it asks for whatever layers the run there happens to end at, edge grids built for
@@ -1038,7 +1037,7 @@ public sealed class GridRayCaster
     }
 
     /// <summary>
-    /// PolygonRayCaster.CastRays: every ray's top-layer exit, the deepest ladder level
+    /// Casts every analysis point's fan of rays: every ray's top-layer exit, the deepest ladder level
     /// it enters before it, where it enters that level, and whether that level reaches the exit - plus, kept on
     /// the ray for what follows, where it enters every other level.
     /// </summary>
@@ -1282,7 +1281,8 @@ public sealed class GridRayCaster
         return best;
     }
 
-    // PolygonRayCaster.SliceVisitOrder over the slice depths: shallowest first, spaced, deepest always.
+    // Indices of the slices to probe, shallowest first, spaced at least the given distance apart; the deepest
+    // slice whatever the spacing, every slice for a non-positive distance.
     private int[] SliceVisitOrder(double minSpacingMm)
     {
         var order = new List<int>();
@@ -1306,7 +1306,7 @@ public sealed class GridRayCaster
     // to the ray - a ray walking down a tilted wall almost along it - that puts its crossing several cells off.
     // Whether the next slice down still touches the stretch reached so far, and how far it carries on, decides
     // where the walk stops, and one slice more or less there moves the lever's end by millimetres. So each step
-    // is taken on the slice's boundary itself, with PolygonRayCaster's contact tolerance; the cells only
+    // is taken on the slice's boundary itself, within RayGeometry.SliceContactToleranceMm; the cells only
     // point to where the slice first begins along the ray.
 
     /// <summary>
@@ -1362,24 +1362,55 @@ public sealed class GridRayCaster
         if (!double.IsPositiveInfinity(ahead) && q + ahead * _mmPerUnit <= limitMm)
             return q + ahead * _mmPerUnit;
         double back = slice.NextCrossing(qx, qy, -dx, -dy, qu, out _);
-        return !double.IsPositiveInfinity(back) && q - back * _mmPerUnit >= positionMm - PolygonRayCaster.SliceContactToleranceMm
+        return !double.IsPositiveInfinity(back) && q - back * _mmPerUnit >= positionMm - RayGeometry.SliceContactToleranceMm
             ? positionMm : double.NaN;
     }
 
     // How far past the walk's position the slice is looked at: well inside the contact tolerance.
-    private const double WalkProbeMm = PolygonRayCaster.SliceContactToleranceMm / 2;
+    private const double WalkProbeMm = RayGeometry.SliceContactToleranceMm / 2;
 
-    /// <summary>PolygonRayCaster.WalkDownTiltedWalls on the depth map.</summary>
+    /// <summary>
+    /// Lengthens the cantilever of rays that sit on a thin tilted wall carrying on down past the top contour,
+    /// by walking that wall down. Fills Ray.WalkLength and WalkDepth; nothing else.
+    ///
+    /// Such a ray crosses the wall, leaves the top contour after as far as the wall is thick, and has reached
+    /// only as deep as that crossing lets it - on a 2mm wall at 30 degrees, 1.15mm at 2mm. Its cantilever then
+    /// pivots at the inner face of the wall. The part does not: the wall runs on down and inwards to its base,
+    /// and seen from the side it is one solid lever of that whole height. The FE says so too - a 30 degree
+    /// hollow cone deflects the same from 2mm to 8mm of wall, while the model, pivoting at the wall, gave the
+    /// 2mm one a fifth of the 8mm.
+    ///
+    /// Candidates are all rays whose reached depth region runs out to the top contour and that stopped above
+    /// the deepest level of the depth ladder - as deep as the part goes within the probe window. From the
+    /// stretch of the ray inside the slice at its own depth, step one slice deeper at a time through
+    /// overlapping material, and note where along the ray the material at each depth begins. That entry
+    /// distance is the lever to a pivot at that depth. How deep the walk got is the ray's ReachedDepth, which
+    /// picks the spider; where along the ray it reached each depth is its WalkProfile.
+    ///
+    /// Only material touching the stretch the walk stands on carries it on: a separate piece further back along the
+    /// ray - another plate under the point, with powder between - is not where the wall goes. Where the slice holds
+    /// the walk's position the wall drops straight down there, whatever joins it from the side - a lower finger
+    /// growing out of the stem the walk is going down; where it does not, the wall leans out to where the slice's
+    /// material begins further along. The walk is unidirectional: it ends where neither holds, the wall having turned
+    /// back towards the free edge - a bend; an anchor path completes it from there. The contour bound does not stop
+    /// the walk: where the ray, from the analysis point, leaves the convex hull of the point's contour - see
+    /// RayGeometry.HullExitAlong. A ring's hull is its whole disc, so the ray crossing its wall walks down inside its
+    /// contour bound; a finger's hull goes no further in that direction than the finger's own inner face, so a
+    /// finger's walk runs on under powder past it. Only the top layer shrinks, so the cantilever's curling part ends
+    /// where the walk exceeds the contour bound, but not before the ray's exit - see WalkTrace.Finish. The cap node
+    /// marks that end, Ray.CapDistance.
+    /// </summary>
+    /// <param name="contourPaths">Per result, the contour path its analysis point was sampled from.</param>
     public void WalkDownTiltedWalls(List<PointRays> results, List<Path64> contourPaths, double maxRayLengthMm,
         double connectivityLayerDistanceMm)
     {
         if (_sliceDepth.Length == 0 || _levelDepth.Length == 0)
             return;
         bool exact = _layerGrid != null;
-        double tol = exact ? PolygonRayCaster.SliceContactToleranceMm : ContactTolerance;
+        double tol = exact ? RayGeometry.SliceContactToleranceMm : ContactTolerance;
         double deepestLevel = _levelDepth[0];
         var visitOrder = SliceVisitOrder(connectivityLayerDistanceMm);
-        var contourBounds = PolygonRayCaster.ContourBounds(results, contourPaths, _mmPerUnit);
+        var contourBounds = RayGeometry.ContourBounds(results, contourPaths, _mmPerUnit);
 
         for (int i = 0; i < results.Count; i++)
         {
@@ -1388,7 +1419,7 @@ public sealed class GridRayCaster
             var origin = results[i].AnalysisPoint;
             foreach (var ray in results[i].Rays)
             {
-                if (!ray.MaxDepthReachesExit || ray.MaxDepth <= 0 || ray.MaxDepth >= deepestLevel - PolygonRayCaster.SliceContactToleranceMm)
+                if (!ray.MaxDepthReachesExit || ray.MaxDepth <= 0 || ray.MaxDepth >= deepestLevel - RayGeometry.SliceContactToleranceMm)
                     continue;
                 double contourBound = Math.Min(contourBounds(i, ray.Orientation), maxRayLengthMm);
 
@@ -1401,7 +1432,7 @@ public sealed class GridRayCaster
                     : column.Span(_sliceLayer[seedSlice], ray.AnchorDistance + tol, false, out _, out reach);
                 if (!seeded)
                     continue;
-                var trace = new PolygonRayCaster.WalkTrace(ray.AnchorDistance, ray.MaxDepth);
+                var trace = new WalkTrace(ray.AnchorDistance, ray.MaxDepth);
 
                 foreach (int s in visitOrder)
                 {
@@ -1410,7 +1441,7 @@ public sealed class GridRayCaster
                         continue;
 
                     // Only material touching the stretch the walk stands on carries it on - see
-                    // PolygonRayCaster.WalkDownTiltedWalls: straight down where the slice holds the walk's position,
+                    // WalkDownTiltedWalls: straight down where the slice holds the walk's position,
                     // out to where its material begins further along where it does not, and the walk ends where
                     // neither - the wall turning back.
                     double nextEntry, nextReach;
@@ -1447,9 +1478,17 @@ public sealed class GridRayCaster
     // ------------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// ParallelStabilityAnalyser.ResolveRampEndDepths without recasting. Cutting the ladder at level c and
-    /// recasting leaves the ray at the deepest level it reached among those at or above c - which, the levels
-    /// being nested, is its own deepest level or c itself - entered where the march already recorded.
+    /// Fills Ray.RampEndDepth. A ray's depth profile rises while it is still inside the feature it started on and
+    /// then goes flat as soon as it meets something deep, because the ladder levels are nested and a deep body lies
+    /// inside every level above it. That plateau is the body, not the feature, and taking MaxDepth as the far end of
+    /// the taper would smear the body's depth back along it.
+    ///
+    /// The ladder cut at level c leaves the ray at the deepest level it reached among those at or above c - which,
+    /// the levels being nested, is its own deepest level or c itself - entered where the march already recorded; the
+    /// knee is the deepest cut that still moves the ray's anchor. Each ray is judged against its own maximum depth,
+    /// not the ladder's deepest level: a cut above a ray's maximum tells nothing, and gating on the ladder's floor
+    /// instead skipped every ray that stopped even one level short of it, which at a coarse deep resolution is a
+    /// tenth of a millimetre and cost whole regions their knee.
     /// </summary>
     public void ResolveRampEndDepths(List<PointRays> results, double rampFlatToleranceMm, double kneeMinLevelsBelowOwnDepth)
     {
@@ -1506,7 +1545,19 @@ public sealed class GridRayCaster
             }
     }
 
-    /// <summary>PolygonRayCaster.SampleDepthProfiles, read off the per-level entries.</summary>
+    /// <summary>
+    /// Samples the real depth profile of every ray it is given - the spider's - and stores it in Ray.DepthProfile.
+    /// The cantilever model otherwise joins the tip to the ray's end point with a straight taper. That is exact on a
+    /// flat wall at one angle, but a curved underside steepens as it goes down - under a half dome the radial ray
+    /// gains depth slowly near the tip and fast further out - and the straight taper then makes the tip far too
+    /// thick: 5 to 6 times too stiff for a tip moment at every dome height measured.
+    ///
+    /// Every ladder level strictly between the surface and the ray's ramp depth gives a sample, where the ray enters
+    /// it - or, given fractions, only the level nearest each fraction of the ramp depth. Walked rays are sampled the
+    /// same way: the samples describe the part of their lever under the top contour, and the walk continues the
+    /// profile from there - under a half dome every cantilever ray of a curve-centre point is walked, so skipping
+    /// them would miss the domes entirely.
+    /// </summary>
     public void SampleDepthProfiles(List<PointRays> results, IReadOnlyList<double>? fractions)
     {
         foreach (var result in results)
@@ -1569,9 +1620,13 @@ public sealed class GridRayCaster
     // Shrinkage factorization
     // ------------------------------------------------------------------------------------------------------
 
-    /// <summary>PolygonRayCaster.Factorize, with the fans cast on the region's edges.</summary>
+    /// <summary>
+    /// Every spider ray's shrinkage factors, from fans of rays cast on the region's edges: the balance of the top layer
+    /// around the point (factorizeShrinkage) and around the middles of the ray's overhang and mid region - see
+    /// RayGeometry.FactorizeTipSide.
+    /// </summary>
     /// <param name="contourPoints">Each result's contour point, the free edge its analysis point sits in from - see
-    /// PolygonRayCaster.FactorizeTipSide.</param>
+    /// RayGeometry.FactorizeTipSide.</param>
     public List<FactorizedPointRays> Factorize(List<PointRays> originalResults, LayerRegion region,
         int rayCount, double maxRayLengthMm, double contourOffset, IReadOnlyList<Point64>? contourPoints = null)
     {
@@ -1604,15 +1659,15 @@ public sealed class GridRayCaster
             {
                 int opposite = ((int)Math.Round(ray.Orientation / angleStep) + rayCount / 2) % rayCount;
                 double edgeBehind = Math.Min(center.Reaches[opposite].Item2, 2 * nearestEdge);
-                var (normal, offset) = PolygonRayCaster.InwardNormal(origin, contourPoints?[k], ray.Orientation, _mmPerUnit);
-                var (overhang, mid, midSide) = PolygonRayCaster.RegionMiddles(ray, normal, offset, edgeBehind);
-                // the middles where they are, not rounded to whole units as the polygon caster places them
+                var (normal, offset) = RayGeometry.InwardNormal(origin, contourPoints?[k], ray.Orientation, _mmPerUnit);
+                var (overhang, mid, midSide) = RayGeometry.RegionMiddles(ray, normal, offset, edgeBehind);
+                // the middles where they are, not rounded to whole units
                 double rx = Math.Cos(ray.Orientation) / _mmPerUnit, ry = Math.Sin(ray.Orientation) / _mmPerUnit;
                 RayFan FanAlongRay(double distance) => Fan(origin.X + rx * distance, origin.Y + ry * distance);
-                double overhangFactor = PolygonRayCaster.FactorizeTipSide(FanAlongRay(overhang).Reaches, normal);
+                double overhangFactor = RayGeometry.FactorizeTipSide(FanAlongRay(overhang).Reaches, normal);
                 double midFactor = double.IsNaN(mid) ? 1.0
-                    : PolygonRayCaster.FactorizeTipSide(FanAlongRay(mid).Reaches, normal, midSide);
-                factorized.Add(new FactorizedRay(ray, midFactor, PolygonRayCaster.factorizeShrinkage(ray.Orientation, center), overhangFactor));
+                    : RayGeometry.FactorizeTipSide(FanAlongRay(mid).Reaches, normal, midSide);
+                factorized.Add(new FactorizedRay(ray, midFactor, RayGeometry.factorizeShrinkage(ray.Orientation, center), overhangFactor));
             }
             results.Add(new FactorizedPointRays(factorized, origin, original.StableDepth));
         }

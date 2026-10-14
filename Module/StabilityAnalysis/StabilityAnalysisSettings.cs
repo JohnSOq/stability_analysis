@@ -11,20 +11,6 @@ using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 
-/// <summary>How the rays of the stability analysis are cast.</summary>
-public enum StabilityAnalysisType
-{
-    /// <summary>Clipped against the polygons of each layer's depth ladder - see PolygonRayCaster.</summary>
-    Polygon,
-
-    /// <summary>
-    /// Cast on a grid depth map, every boundary that decides a result taken from the layers' own contours -
-    /// see GridRayCaster. Reproduces Polygon, several times faster on large parts. The layers are analysed one
-    /// after another, each with its points in parallel.
-    /// </summary>
-    DepthGrid
-}
-
 /// <summary>Whether the anchor path distance takes part - see AnchorPathField.</summary>
 public enum AnchorPathMode
 {
@@ -33,7 +19,7 @@ public enum AnchorPathMode
 
     /// <summary>
     /// Computed, and every analysed point records which of its rays would switch to an anchor path - see
-    /// SegmentStability.AnchorPathDryRun - but no result changes. Depth grid only.
+    /// SegmentStability.AnchorPathDryRun - but no result changes.
     /// </summary>
     DryRun,
 
@@ -41,12 +27,12 @@ public enum AnchorPathMode
     /// A ray that does not reach probe depth itself is completed by its anchor path - see
     /// ParallelStabilityAnalyser.FindAnchorPathSwitches - and stays in the spider where its cantilever is clearly
     /// stiffer than the stiffest direct one - see AnchorPathStiffnessMargin; every ray reaching probe depth joins the
-    /// spider. Depth grid only.
+    /// spider.
     /// </summary>
     SwitchRays
 }
 
-/// <summary>Where a cantilever ray's depth profile between tip and anchor is sampled - see PolygonRayCaster.SampleDepthProfiles.</summary>
+/// <summary>Where a cantilever ray's depth profile between tip and anchor is sampled - see GridRayCaster.SampleDepthProfiles.</summary>
 public enum DepthProfileResolution
 {
     /// <summary>
@@ -142,10 +128,7 @@ public class StabilityAnalysisSettings
     /// </summary>
     public double MaxRayLengthMm;
 
-    /// <summary>How the rays are cast - see StabilityAnalysisType.</summary>
-    public StabilityAnalysisType AnalysisType;
-
-    /// <summary>Cell size of the depth map, in mm, for StabilityAnalysisType.DepthGrid.</summary>
+    /// <summary>Cell size of the depth map the rays are cast on, in mm - see GridRayCaster.</summary>
     public double DepthGridCellMm = 0.05;
 
     /// <summary>How finely each cantilever's depth profile is sampled - see DepthProfileResolution.</summary>
@@ -182,10 +165,8 @@ public class StabilityAnalysisSettings
     public double AnchorPathCellMm = 0.5;
 
     public StabilityAnalysisSettings(double midDeformationScale, ProcessParameters processParameters,
-        double anchorDistanceCapMm, double analysisLayerHeightMm, double probeWindowMm, double maxRayLengthMm,
-        StabilityAnalysisType analysisType = StabilityAnalysisType.Polygon)
+        double anchorDistanceCapMm, double analysisLayerHeightMm, double probeWindowMm, double maxRayLengthMm)
     {
-        AnalysisType = analysisType;
         MidDeformationScale = midDeformationScale;
         ProcessParameters = processParameters;
         AnchorDistanceCapMm = anchorDistanceCapMm;

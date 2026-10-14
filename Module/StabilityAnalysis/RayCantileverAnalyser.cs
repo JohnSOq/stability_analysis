@@ -143,7 +143,7 @@ public class RayCantileverAnalyser
 
         // A ray on a thin tilted wall that runs on down past the top contour: the walk down that wall found
         // where it pivots and how deep the wall is there, so the cantilever is that lever of that height - see
-        // PolygonRayCaster.WalkDownTiltedWalls. Both come from the walk, which measured them together.
+        // GridRayCaster.WalkDownTiltedWalls. Both come from the walk, which measured them together.
         if (ray.WalkDepth > 0)
         {
             endDistance = Math.Max(Math.Max(ray.WalkLength, contourOffset), MinCantileverLengthMm);
@@ -151,7 +151,7 @@ public class RayCantileverAnalyser
         }
 
         // A ray whose depth profile was sampled between tip and anchor, or whose walk recorded one past it,
-        // follows that profile rather than a straight taper - see PolygonRayCaster.SampleDepthProfiles,
+        // follows that profile rather than a straight taper - see GridRayCaster.SampleDepthProfiles,
         // Ray.WalkProfile and ProfiledSection.
         if (ray.DepthProfile is { Length: > 0 } || ray.WalkProfile != null)
             return ProfiledSection(ray, settings, endDistance, edgeBehind, anchorDistance, rampDepth);
