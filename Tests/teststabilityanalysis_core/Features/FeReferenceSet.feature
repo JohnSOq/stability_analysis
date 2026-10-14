@@ -40,7 +40,10 @@ The scenario fits the single scale that best maps computed onto reference over t
 every point to its own "max off": how far its scaled value may lie from the reference. A limit is 1.1 times the
 point's deviation plus 3 points, taken when a change last improved the point or moved it past its limit; a change
 that makes a point worse but leaves it inside its limit leaves the limit alone. The last such change let the
-overhang factor's fan run on past the split into the mid region and left out the anchor's lift. So the size of a
+overhang factor's fan run on past the split into the mid region and left out the anchor's lift; the contour bound
+taken as the ray's exit from the contour's convex hull then moved two past theirs, Finger24 (0.0 to -8.4%: its
+slanted rays no longer curl out to the far end of the strip) and halfCone20mm.z5.mid (+11.6 to +12.2%, the scale
+alone), and their limits were set anew. So the size of a
 limit says how well the model does there - a few per cent where it is good, more where it is known to be off - and
 a point over its limit is one a change has made worse. The overall error is held to a ceiling set the same way. The
 per-point table the scenario prints is the thing to read while working on the model.
@@ -97,7 +100,7 @@ Background:
 		| hollowConeQuarter@22.5 | hollow_cone_30deg_8mm_quarter    |   -51.212 |  -150.225 |   9.51 | 0.01387   | yes |      4% |
 		| hollowConeQuarter@67.5 | hollow_cone_30deg_8mm_quarter    |   -88.248 |  -113.189 |   9.51 | 0.013825  | yes |      4% |
 		| hollowConeFinger6.mid  | hollow_cone_30deg_8mm_finger6mm  |    -5.399 |     0.001 |   9.51 | 0.008102  | yes |      4% |
-		| hollowConeFinger24.mid | hollow_cone_30deg_8mm_finger24mm |    89.035 |    97.771 |   9.51 | 0.010187  | yes |      3% |
+		| hollowConeFinger24.mid | hollow_cone_30deg_8mm_finger24mm |    89.035 |    97.771 |   9.51 | 0.010187  | yes |     12% |
 		| hollowConeFinger48.mid | hollow_cone_30deg_8mm_finger48mm |  -139.204 |    46.633 |   9.51 | 0.012407  | yes |     14% |
 		| halfCone10mm.z5.mid    | half_cone_20deg_10mm             |    47.397 |    83.687 |   5.00 | 0.027828  | yes |     16% |
 		| halfCone10mm.z5.endA   | half_cone_20deg_10mm             |   -18.838 |    17.452 |   5.00 | 0.034415  | no  |      5% |
@@ -108,7 +111,7 @@ Background:
 		| halfCone10mm.z25.mid   | half_cone_20deg_10mm             |    47.397 |    28.793 |  25.00 | 0.01773   | yes |     31% |
 		| halfCone10mm.z25.endA  | half_cone_20deg_10mm             |    36.056 |    17.452 |  25.00 | 0.02981   | no  |     33% |
 		| halfCone10mm.z25.endB  | half_cone_20deg_10mm             |    58.737 |    17.452 |  25.00 | 0.032465  | no  |     22% |
-		| halfCone20mm.z5.mid    | half_cone_20deg_20mm             |   -64.867 |  -114.145 |   5.00 | 0.027969  | yes |     12% |
+		| halfCone20mm.z5.mid    | half_cone_20deg_20mm             |   -64.867 |  -114.145 |   5.00 | 0.027969  | yes |     16% |
 		| halfCone20mm.z5.endA   | half_cone_20deg_20mm             |  -131.102 |  -180.381 |   5.00 | 0.033974  | no  |      4% |
 		| halfCone20mm.z5.endB   | half_cone_20deg_20mm             |     1.368 |  -180.381 |   5.00 | 0.033166  | no  |      4% |
 		| halfCone20mm.z15.mid   | half_cone_20deg_20mm             |   -64.867 |  -141.593 |  15.00 | 0.036903  | yes |      4% |

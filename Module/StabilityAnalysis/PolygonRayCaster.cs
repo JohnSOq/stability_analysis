@@ -276,10 +276,10 @@ public class PolygonRayCaster
     /// the walk's position the wall drops straight down there, whatever joins it from the side - a lower finger
     /// growing out of the stem the walk is going down; where it does not, the wall leans out to where the slice's
     /// material begins further along. The walk is unidirectional: it ends where neither holds, the wall having turned
-    /// back towards the free edge - a bend; an anchor path completes it from there. The contour bound does not stop the walk: how far the point's contour
-    /// carries on in the ray's direction, measured from the analysis point. A ring's outer contour runs on round to
-    /// the far side, so the ray crossing its wall walks down inside its contour bound; a finger's contour goes no
-    /// further in that direction than the finger's own inner face, so a finger's walk runs on under powder past it.
+    /// back towards the free edge - a bend; an anchor path completes it from there. The contour bound does not stop the walk: where the ray, from the
+    /// analysis point, leaves the convex hull of the point's contour - see HullExitAlong. A ring's hull is its whole
+    /// disc, so the ray crossing its wall walks down inside its contour bound; a finger's hull goes no further in that
+    /// direction than the finger's own inner face, so a finger's walk runs on under powder past it.
     /// Only the top layer shrinks, so the cantilever's curling part ends where the walk exceeds the contour bound,
     /// but not before the ray's exit - see WalkTrace.Finish. The cap node marks that end, Ray.CapDistance.
     /// </summary>
@@ -296,6 +296,7 @@ public class PolygonRayCaster
 
         var candidates = new List<(int result, Ray ray)>();
         var contourBounds = new List<double>();
+        var contourBound = ContourBounds(results, contourPaths, Clipper2MMSCale);
         for (int i = 0; i < results.Count; i++)
         {
             if (contourPaths[i] == null)
@@ -307,7 +308,7 @@ public class PolygonRayCaster
                 if (!ray.MaxDepthReachesExit || ray.MaxDepth <= 0 || ray.MaxDepth >= deepestLevel - SliceContactToleranceMm)
                     continue;
                 candidates.Add((i, ray));
-                contourBounds.Add(Math.Min(ContourReachAlong(contourPaths[i], results[i].AnalysisPoint, ray.Orientation), maxRayLengths));
+                contourBounds.Add(Math.Min(contourBound(i, ray.Orientation), maxRayLengths));
             }
         }
         if (candidates.Count == 0)
@@ -655,17 +656,71 @@ public class PolygonRayCaster
     }
 
     /// <summary>
-    /// How far the contour reaches in a ray's direction, in mm, from the ray's origin: the largest projection
-    /// of any of its vertices onto the ray. Straight segments reach no further than their ends, so the
-    /// vertices are enough.
+    /// The contour bound of a ray, in the contour's units: how far along the ray, from its origin, the ray stays
+    /// within the convex hull of the point's own contour - where it leaves the hull, 0 where it never enters it. Not
+    /// how far the contour reaches in the ray's direction anywhere across it: on a long straight wall that is the
+    /// wall's far end, and a ray running along the wall at a slant curled all along its walk however wide the wall,
+    /// the wider the further (tilted walls 2 to 60mm wide: the FE stops growing past 8 to 15mm, the model did not).
     /// </summary>
-    private double ContourReachAlong(Path64 contour, Point64 origin, double orientation)
+    /// <param name="hull">The contour's convex hull, anticlockwise - see ConvexHull.</param>
+    internal static double HullExitAlong(Path64 hull, Point64 origin, double orientation)
     {
-        double cx = Math.Cos(orientation), cy = Math.Sin(orientation);
-        double reach = 0;
-        foreach (var v in contour)
-            reach = Math.Max(reach, (v.X - origin.X) * cx + (v.Y - origin.Y) * cy);
-        return reach * Clipper2MMSCale;
+        double dx = Math.Cos(orientation), dy = Math.Sin(orientation);
+        double enter = double.NegativeInfinity, leave = double.PositiveInfinity;
+        for (int k = 0; k < hull.Count; k++)
+        {
+            Point64 a = hull[k], b = hull[(k + 1) % hull.Count];
+            double ex = b.X - a.X, ey = b.Y - a.Y;
+            // inside is left of the edge: ex (o - a)y - ey (o - a)x + t (ex dy - ey dx) >= 0
+            double at0 = ex * (double)(origin.Y - a.Y) - ey * (double)(origin.X - a.X), slope = ex * dy - ey * dx;
+            if (slope == 0)
+            {
+                if (at0 < 0)
+                    return 0;
+            }
+            else if (slope > 0)
+                enter = Math.Max(enter, -at0 / slope);
+            else
+                leave = Math.Min(leave, -at0 / slope);
+        }
+        return leave >= enter && leave > 0 ? leave : 0;
+    }
+
+    /// <summary>A contour's convex hull, anticlockwise, without collinear points (Andrew's monotone chain).</summary>
+    internal static Path64 ConvexHull(Path64 contour)
+    {
+        var points = contour.Distinct().OrderBy(p => p.X).ThenBy(p => p.Y).ToList();
+        if (points.Count < 3)
+            return new Path64(points);
+        static double Cross(Point64 o, Point64 a, Point64 b) =>
+            (double)(a.X - o.X) * (b.Y - o.Y) - (double)(a.Y - o.Y) * (b.X - o.X);
+        var hull = new Point64[2 * points.Count];
+        int n = 0;
+        foreach (var p in points)
+        {
+            while (n >= 2 && Cross(hull[n - 2], hull[n - 1], p) <= 0)
+                n--;
+            hull[n++] = p;
+        }
+        for (int i = points.Count - 2, lower = n + 1; i >= 0; i--)
+        {
+            while (n >= lower && Cross(hull[n - 2], hull[n - 1], points[i]) <= 0)
+                n--;
+            hull[n++] = points[i];
+        }
+        return new Path64(hull.Take(n - 1));
+    }
+
+    /// <summary>The contour bound of every result's ray, in mm, for the contours' hulls built once each.</summary>
+    internal static Func<int, double, double> ContourBounds(List<PointRays> results, List<Path64> contourPaths, double mmPerUnit)
+    {
+        var hulls = new Dictionary<Path64, Path64>(ReferenceEqualityComparer.Instance);
+        return (i, orientation) =>
+        {
+            if (!hulls.TryGetValue(contourPaths[i], out var hull))
+                hulls[contourPaths[i]] = hull = ConvexHull(contourPaths[i]);
+            return hull.Count < 3 ? 0 : HullExitAlong(hull, results[i].AnalysisPoint, orientation) * mmPerUnit;
+        };
     }
 
     private static double SegmentDistanceSqr(Point64 p, Point64 a, Point64 b)

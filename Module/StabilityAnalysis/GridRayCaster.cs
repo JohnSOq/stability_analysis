@@ -1379,6 +1379,7 @@ public sealed class GridRayCaster
         double tol = exact ? PolygonRayCaster.SliceContactToleranceMm : ContactTolerance;
         double deepestLevel = _levelDepth[0];
         var visitOrder = SliceVisitOrder(connectivityLayerDistanceMm);
+        var contourBounds = PolygonRayCaster.ContourBounds(results, contourPaths, _mmPerUnit);
 
         for (int i = 0; i < results.Count; i++)
         {
@@ -1389,7 +1390,7 @@ public sealed class GridRayCaster
             {
                 if (!ray.MaxDepthReachesExit || ray.MaxDepth <= 0 || ray.MaxDepth >= deepestLevel - PolygonRayCaster.SliceContactToleranceMm)
                     continue;
-                double contourBound = Math.Min(ContourReachAlong(contourPaths[i], origin, ray.Orientation), maxRayLengthMm);
+                double contourBound = Math.Min(contourBounds(i, ray.Orientation), maxRayLengthMm);
 
                 var (dx, dy, _, _) = RayDirection(ray.Orientation);
                 var column = Column(origin, ray.Orientation, maxRayLengthMm);
@@ -1439,15 +1440,6 @@ public sealed class GridRayCaster
                 trace.Finish(ray, contourBound, _levelDepth, connectivityLayerDistanceMm);
             }
         }
-    }
-
-    internal double ContourReachAlong(Path64 contour, Point64 origin, double orientation)
-    {
-        double cx = Math.Cos(orientation), cy = Math.Sin(orientation);
-        double reach = 0;
-        foreach (var v in contour)
-            reach = Math.Max(reach, (v.X - origin.X) * cx + (v.Y - origin.Y) * cy);
-        return reach * _mmPerUnit;
     }
 
     // ------------------------------------------------------------------------------------------------------

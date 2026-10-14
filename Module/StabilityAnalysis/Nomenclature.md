@@ -48,8 +48,8 @@ material below. It loads them with the sheet's shrinkage and solves for the poin
    - **Curl.** The shrinking sheet on top of the cantilever bends the cantilever itself, like a bimetal strip. Only
      the top layer shrinks, and only as one beam with the material under it, so a walked cantilever curls only
      its **curling part**. That part ends at the walk's first **bend**, where the wall turns back towards the free
-     edge, or where the walk exceeds the **contour bound** - as far as the point's contour reaches in the ray's
-     direction - whichever comes first. The model marks that end with a **cap node**. The **non-curling part** beyond
+     edge, or where the walk exceeds the **contour bound** - where the ray leaves the convex hull of the point's
+     contour - whichever comes first. The model marks that end with a **cap node**. The **non-curling part** beyond
      lies under powder: it only adds to the cantilever's length and stiffness.
    - **Anchor rotation.** The sheet also shrinks on the **mid region**, the top layer behind the cantilever's end.
      That region curls up too, so the cantilever's end turns by theta. The cantilever follows as a rigid body, so its
@@ -175,7 +175,7 @@ a stem stays thin up to the stem. The walked cantilever is the full wedge from t
 thin cone shell is treated as stiff as a solid wedge, which is how the model represents the ring's 3D stiffening. A
 walked cantilever has no mid region.
 
-The contour bound is how far the point's own contour reaches in the ray's direction. Only the top layer shrinks, so
+The contour bound is where the ray leaves the convex hull of the point's own contour. Only the top layer shrinks, so
 the curl stops at the cap node where the walk exceeds it - or earlier, at the first bend, where the wall turns back
 towards the free edge and stops being one beam with the top layer (a wall dropping straight down is no bend: a
 cone-like part may run at constant diameter for a while); past it the cantilever bends only as the rest of the spider makes it. On its own, a walked
@@ -229,7 +229,7 @@ firmly it holds the point among the other cantilevers. Without the cap node the 
 | Walk, unidirectional walk | `WalkLength`, `WalkDepth` | Following the connected material down past the exit (3.5): walked length and walked depth, where the walk carried the ray's end further out. Every ray whose MaxDepth reaches its exit walks. Only material touching the stretch the walk stands on carries it on - a separate piece further back along the ray, another plate under the point with powder between, is not where the wall goes. Where the slice holds the walk's position the wall drops straight down there, whatever joins it from the side (a lower finger growing out of the stem); where it does not, the wall leans out to where the slice's material begins further along. The walk is unidirectional: it ends where neither holds - the bend. | 2026-09-25, every ray 86da25989, connected material and unidirectional 2026-10-13 |
 | Reached depth | `ReachedDepth` | How deep the ray reaches: its MaxDepth, or how deep its walk got where that is deeper, read on the depth ladder. | 86da25989 |
 | Walk profile | `WalkProfile` | Where along the ray the walk reached each depth, past the anchor: the cantilever's depth there. A walk ending in a straight drop keeps the drop as a step at the cantilever's end; until 2026-10-13 the last point before the end was joined straight to the deepest, which made such cantilevers stiffer (2D set 5.56% -> 5.54%, at most 5% on 81 points, FE unchanged). | 86da25989, step at the end 2026-10-13 |
-| Contour bound | `ContourReachAlong` | How far the point's own contour reaches in the ray's direction. Called the cap until 2026-10-12; until 86da25989 it stopped the walk. | 2026-09-25 |
+| Contour bound | `PolygonRayCaster.HullExitAlong`, `ConvexHull` | Where the ray, from the analysis point, leaves the convex hull of the point's own contour; 0 where it never enters it. Until 2026-10-14 how far the contour reached in the ray's direction anywhere across it - the largest projection of a contour vertex onto the ray: on a long straight wall that was the wall's far end, so a slanted ray curled along its whole walk however wide the wall, and a tilted wall's middle kept deflecting more the wider it was (60mm: 2.2 times the 2mm wall at z 4, the FE 1.3 from 8-15mm wide on). With the hull: 1.45, 2D set unchanged, FE set 11.2%, Finger24 0.0 to -8.4%, Finger48 +9.6 to -1.6%. A ring's radial ray still leaves the hull at the far side of the ring. Called the cap until 2026-10-12; until 86da25989 it stopped the walk. | 2026-09-25, hull exit 2026-10-14 |
 | Bend | `WalkTrace.Bent` | Where the walked wall turns back towards the free edge: the slice no longer holds the walk's position and has nothing further along it. The unidirectional walk ends there. A straight drop is no bend. Until 2026-10-13 the walk went on past it, and any slice whose material began nearer than the pivot counted as one - also a separate plate under the point, or a finger joining the stem from the side. | b50f51301, the walk's end 2026-10-13 |
 | Stable depth | `StableDepth` | The deepest MaxDepth of all the point's rays. The cantilever's own depth profile ends no deeper. | 2026-07 |
 | Spider | `spider` | The point's cantilevers: those of its rays that reach the deepest reached depth of the point. With anchor path switching, every ray reaching probe depth - in the top layer, by its walk, or switched and kept by the stiffness rule - and the deepest rule only where none does. | 2026-07, by reached depth 86da25989, switching 2026-10-13 |

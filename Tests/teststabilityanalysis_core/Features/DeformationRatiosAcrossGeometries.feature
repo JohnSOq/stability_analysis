@@ -10,10 +10,11 @@ these geometries by as much as the mechanics does. Ratios are scale free, so the
 calibrated to, and that is what the tool is actually used for: comparing one geometry against another. Tolerance
 is relative to the larger of the two compared quantities and accepts either 0.05 or 5%.
 
-Three things are varied, each against everything else held fixed: how much material sits behind the
+Three things are varied against the sections, each against everything else held fixed: how much material sits behind the
 overhanging edge (mid length, on the 30 and the 20 degree knees), the overhang angle (the 4mm knee at 20, 25 and
 30 degrees), and how far the edge has advanced from its support (height on the 28mm knee, which at 20 degrees
-moves the free edge 2.747mm outward per mm of height). On top of those, orderings: on a half dome the middle of
+moves the free edge 2.747mm outward per mm of height). A fourth, width, has no section and is held to the 3D FE of
+a tilted wall at three widths. On top of those, orderings: on a half dome the middle of
 the arc deflects well below the ends where the dome was cut. A dome has no section, so that ordering rests on the
 3D FE - see FeReferenceSet for how its values are made.
 
@@ -42,6 +43,12 @@ Background:
 		| d96.z31.end | semi_dome_96mm          |  54.651 |  -87.209 | 31.50 |
 		| d96.z34.mid | semi_dome_96mm          |  30.636 | -106.331 | 34.00 |
 		| d96.z34.end | semi_dome_96mm          |  49.758 |  -87.209 | 34.00 |
+		| tw2.z2      | tilted_wall_30deg_w2mm  |   6.919 |    1.000 |  2.01 |
+		| tw2.z4      | tilted_wall_30deg_w2mm  |  10.349 |    1.000 |  3.99 |
+		| tw15.z2     | tilted_wall_30deg_w15mm |   6.919 |    7.000 |  2.01 |
+		| tw15.z4     | tilted_wall_30deg_w15mm |  10.349 |    7.000 |  3.99 |
+		| tw60.z2     | tilted_wall_30deg_w60mm |   6.919 |   30.000 |  2.01 |
+		| tw60.z4     | tilted_wall_30deg_w60mm |  10.349 |   30.000 |  3.99 |
 
 
 @Integration-Test @Expensive
@@ -59,6 +66,15 @@ Scenario Outline: Measurement points reproduce the ratios of the 2D sections
 # 1.92x over 12 to 81mm). An uncapped lever in the tool scales as span squared; a lever capped at 6mm stops
 # growing at all. The three relations below pin the steep end, the flat end and the whole range, so a lever
 # model has to get the shape right rather than just one point on it.
+#
+# Width, against the 3D FE rather than a section, which has no width: a wall leaning at 30 degrees, 2mm thick
+# vertically, standing on the plate, extruded 2, 15 and 60mm wide, the middle of its overhanging edge at z 2 and 4.
+# A wider wall deflects more, but only up to about 1.3 times the 2mm one, reached by 8 to 15mm wide and held at
+# every height (FeReferenceTool, 0.3mm base, 0.1mm element height, no coarsening; the ratios move a few per cent
+# with the mesh, the values a fifth). The model held it until the contour bound became the ray's exit from the
+# contour's convex hull: measured as how far the contour reached in the ray's direction, a slanted ray on a long
+# wall curled out to the wall's far end and the 60mm wall went to 2.2 times at z 4. It now stands about 10% high
+# on the 60mm wall, which its 12% holds it to.
 Examples:
 	| left       | relation                          | factor | right      | tolerance |
 	| mid30.12mm | 30deg, mid 12mm against 2mm       | 1.192  | mid30.2mm  | 10%       |
@@ -69,6 +85,10 @@ Examples:
 	| lev28.z09  | lever, z9 against z5              | 1.273  | lev28.z05  | 10%       |
 	| lev28.z29  | lever, z29 against z15            | 1.191  | lev28.z15  | 10%       |
 	| lev28.z29  | lever, z29 against z5             | 1.792  | lev28.z05  | 10%       |
+	| tw15.z2    | width, 15mm wall against 2mm, z2  | 1.345  | tw2.z2     | 10%       |
+	| tw15.z4    | width, 15mm wall against 2mm, z4  | 1.263  | tw2.z4     | 10%       |
+	| tw60.z2    | width, 60mm wall against 2mm, z2  | 1.310  | tw2.z2     | 12%       |
+	| tw60.z4    | width, 60mm wall against 2mm, z4  | 1.303  | tw2.z4     | 12%       |
 
 @Integration-Test @Expensive
 Scenario Outline: Measurement points are ordered as the FE simulation orders them
