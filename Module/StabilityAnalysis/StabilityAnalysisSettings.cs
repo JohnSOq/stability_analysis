@@ -27,7 +27,8 @@ public enum AnchorPathMode
     /// A ray that does not reach probe depth itself is completed by its anchor path - see
     /// ParallelStabilityAnalyser.FindAnchorPathSwitches - and stays in the spider where its cantilever is clearly
     /// stiffer than the stiffest direct one - see AnchorPathStiffnessMargin; every ray reaching probe depth joins the
-    /// spider.
+    /// spider, switched to a support it crosses on the way where that is clearly stiffer than itself - see
+    /// ParallelStabilityAnalyser.SwitchDirectRays.
     /// </summary>
     SwitchRays
 }

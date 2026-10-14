@@ -168,9 +168,10 @@ internal static class RayGeometry
         double cos = Math.Cos(ray.Orientation - normal);
         double behind = cos > MinNormalCosine ? offset / cos : edgeBehind;
         double overhang = 0.5 * (end - behind);
-        if (!(end < ray.ExitDistance - SplitToleranceMm))
+        double midEnd = Math.Min(ray.ExitDistance, end + ray.MidRegionLimit);
+        if (!(end < midEnd - SplitToleranceMm))
             return (overhang, double.NaN, double.NaN);
-        double mid = 0.5 * (end + ray.ExitDistance);
+        double mid = 0.5 * (end + midEnd);
         return (overhang, mid, (mid - end) * cos);
     }
 

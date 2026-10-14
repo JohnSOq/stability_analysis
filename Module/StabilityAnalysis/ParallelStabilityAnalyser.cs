@@ -468,9 +468,24 @@ public class ParallelStabilityAnalyser
         var profileFractions = settings.DepthProfile == DepthProfileResolution.TwoSamples ? ProfileSampleFractions : null;
         grid.SampleDepthProfiles(spider, profileFractions);
 
+        // The stiffness rule's yardstick, the stiffest direct ray of each point, taken before any direct ray switches
+        // to a support under it: a direct ray that does so is only measured against itself.
+        var stiffness = new Func<Ray, double>[spider.Count];
+        var stiffestDirect = new double[spider.Count];
+        for (int k = 0; k < spider.Count; k++)
+        {
+            stiffness[k] = TipStiffnessOf(spider[k], contourPoints[points[k].contourPointIndex].contourPoint, settings);
+            var direct = spider[k].Rays.Where(r => !switched.Contains(r)).ToList();
+            stiffestDirect[k] = direct.Count > 0 ? direct.Max(stiffness[k]) : double.NaN;
+        }
+        if (anchorPaths != null)
+            for (int k = 0; k < spider.Count; k++)
+                foreach (var w in SwitchDirectRays(spider[k], switched, grid, anchorPaths[^1], stiffness[k], profileFractions, settings))
+                    dryRun?[k].Add((w.ray.Orientation * 180 / Math.PI, w.at, w.depth, w.path));
+
         if (switched.Count > 0)
             for (int k = 0; k < spider.Count; k++)
-                KeepSwitchedStifferThanDirect(spider[k], switched, contourPoints[points[k].contourPointIndex].contourPoint, settings);
+                KeepSwitchedStifferThanDirect(spider[k], switched, stiffestDirect[k], stiffness[k], settings);
 
         Lap("  spider + depth profiles");
         var edgePoints = points.Select(p => contourPoints[p.contourPointIndex].contourPoint).ToList();
@@ -582,21 +597,84 @@ public class ParallelStabilityAnalyser
     /// oblique rays of a finger, whose paths only lead back to the support the straight-on ray stands on and so come
     /// out about as stiff as it, stay out. A spider without direct rays keeps them all.
     /// </summary>
-    private static void KeepSwitchedStifferThanDirect(PointRays spider, HashSet<Ray> switched, Point64 contourPoint, StabilityAnalysisSettings settings)
+    /// <param name="stiffestDirect">The stiffest direct ray's stiffness, before any direct ray switched; NaN for none.</param>
+    private static void KeepSwitchedStifferThanDirect(PointRays spider, HashSet<Ray> switched, double stiffestDirect,
+        Func<Ray, double> stiffness, StabilityAnalysisSettings settings)
+    {
+        if (double.IsNaN(stiffestDirect))
+            return;
+        spider.Rays.RemoveAll(r => switched.Contains(r) && stiffness(r) < settings.AnchorPathStiffnessMargin * stiffestDirect);
+    }
+
+    // A ray's stiffness against a force at its tip, as a cantilever of this point - see RayCantileverAnalyser.TipStiffness.
+    private static Func<Ray, double> TipStiffnessOf(PointRays spider, Point64 contourPoint, StabilityAnalysisSettings settings)
     {
         double nx = spider.AnalysisPoint.X - contourPoint.X, ny = spider.AnalysisPoint.Y - contourPoint.Y;
         double norm = Math.Sqrt(nx * nx + ny * ny);
         double contourOffset = norm * Accuracy;
-        double Stiffness(Ray ray)
+        return ray =>
         {
             double edgeBehind = norm > 0 ? RayCantileverAnalyser.EdgeBehind(ray.Orientation, nx / norm, ny / norm, contourOffset) : 0;
             return RayCantileverAnalyser.TipStiffness(ray, settings, spider.StableDepth, contourOffset, edgeBehind);
+        };
+    }
+
+    /// <summary>
+    /// Switches for direct rays. A direct ray keeps its connection, however long - but where the depth under it falls
+    /// back before its anchor, something holds it up on the way: a support, a column, a rib reaching down. Every local
+    /// depth maximum of the ray - the deepest stretch of each such bump, see GridRayCaster.FindDepthFalls - with at
+    /// least AnchorPathMinDepthLips melt-pool lips under it is a candidate: the ray completed by the anchor path from
+    /// the bump's start, as a ray not reaching probe depth is completed - see SwitchToAnchorPath. Of a ray's
+    /// candidates the stiffest against a force at its tip wins, and it replaces the ray where it is
+    /// AnchorPathStiffnessMargin times as stiff as the ray itself; only recorded in a dry run. The candidate is
+    /// measured against its own direct ray, not the point's stiffest: the question is only whether this ray found a
+    /// nearer support. It keeps the mid region the direct ray had - Ray.MidRegionLimit: the top layer between the
+    /// support and the far anchor is not one with the support, and a thin wall under a long skin does not turn as the
+    /// skin beyond it shrinks. Given the whole top layer out to the exit instead, 97mm against 40, a point on GMPPU went
+    /// from 0.006 to 0.026. Returns the switches made, or that a dry run would make.
+    /// </summary>
+    private static List<(Ray ray, double at, double depth, double path)> SwitchDirectRays(PointRays spider, ISet<Ray> switched,
+        GridRayCaster grid, AnchorPathField.LayerDistances top, Func<Ray, double> stiffness, IReadOnlyList<double>? profileFractions,
+        StabilityAnalysisSettings settings)
+    {
+        var made = new List<(Ray, double, double, double)>();
+        double probe = grid.DeepestLevelDepth;
+        double minDepth = settings.AnchorPathMinDepthLips * settings.ProcessParameters.PowderMeltPoolDepth;
+        var origin = spider.AnalysisPoint;
+        for (int r = 0; r < spider.Rays.Count; r++)
+        {
+            var ray = spider.Rays[r];
+            if (ray.DepthSteps is not { } steps || switched.Contains(ray) || ray.ReachedDepth < probe - RayGeometry.SliceContactToleranceMm)
+                continue;
+            Ray? best = null;
+            double bestStiffness = 0, bestAt = 0, bestDepth = 0, bestPath = 0;
+            for (int j = 0; j + 1 < steps.Length; j++)
+            {
+                // a local maximum: risen into, and fallen from at the next step
+                bool risen = j == 0 || steps[j - 1].Level > steps[j].Level;
+                double at = steps[j].Distance, depth = grid.LevelDepth(steps[j].Level);
+                if (!risen || steps[j + 1].Level <= steps[j].Level || at <= 0 || at >= ray.AnchorDistance || depth < minDepth)
+                    continue;
+                double x = (origin.X + Math.Cos(ray.Orientation) * at / Accuracy) * Accuracy;
+                double y = (origin.Y + Math.Sin(ray.Orientation) * at / Accuracy) * Accuracy;
+                double distance = top.DistanceAt(x, y);
+                if (double.IsPositiveInfinity(distance))
+                    continue;
+                var candidate = ray.Copy();
+                candidate.MidRegionLimit = Math.Max(0, Math.Min(ray.MidRegionLimit, ray.ExitDistance - ray.CappedAnchorDistance));
+                SwitchToAnchorPath(candidate, at, depth, at + distance, probe);
+                grid.SampleDepthProfiles(new List<PointRays> { new(new List<Ray> { candidate }, origin, spider.StableDepth) }, profileFractions);
+                double candidateStiffness = stiffness(candidate);
+                if (candidateStiffness > bestStiffness)
+                    (best, bestStiffness, bestAt, bestDepth, bestPath) = (candidate, candidateStiffness, at, depth, at + distance);
+            }
+            if (best == null || bestStiffness < settings.AnchorPathStiffnessMargin * stiffness(ray))
+                continue;
+            made.Add((ray, bestAt, bestDepth, bestPath));
+            if (settings.AnchorPath == AnchorPathMode.SwitchRays)
+                spider.Rays[r] = best;
         }
-        var direct = spider.Rays.Where(r => !switched.Contains(r)).ToList();
-        if (direct.Count == 0)
-            return;
-        double stiffest = direct.Max(Stiffness);
-        spider.Rays.RemoveAll(r => switched.Contains(r) && Stiffness(r) < settings.AnchorPathStiffnessMargin * stiffest);
+        return made;
     }
 
     /// <summary>

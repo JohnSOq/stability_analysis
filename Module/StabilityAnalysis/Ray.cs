@@ -127,6 +127,17 @@ public class Ray
     /// </summary>
     internal (double Distance, int Level)[]? DepthSteps;
 
+    /// <summary>
+    /// How long the mid region - the top layer from where the cantilever ends out to the ray's exit, whose shrinkage turns
+    /// the cantilever's root - may be at most; unlimited but for a direct ray switched to a support under it, which keeps
+    /// the mid region its direct cantilever had - see ParallelStabilityAnalyser.SwitchDirectRays.
+    /// </summary>
+    public double MidRegionLimit = double.PositiveInfinity;
+
+    /// <summary>A copy of the ray, its arrays shared: what a candidate switch is completed on - see
+    /// ParallelStabilityAnalyser.SwitchDirectRays.</summary>
+    internal Ray Copy() => (Ray)MemberwiseClone();
+
     /// <summary>The distance to the cantilever's end: the walked length for a walked ray, otherwise CappedAnchorDistance.</summary>
     public double EndDistance => WalkDepth > 0 ? WalkLength : CappedAnchorDistance;
 
@@ -187,6 +198,7 @@ public class FactorizedRay : Ray
         CapDistance = baseRay.CapDistance;
         DepthProfile = baseRay.DepthProfile;
         DepthProfileFalls = baseRay.DepthProfileFalls;
+        MidRegionLimit = baseRay.MidRegionLimit;
         MidFactor = midFactor;
         CenterFactor = centerFactor;
         OverhangFactor = overhangFactor;

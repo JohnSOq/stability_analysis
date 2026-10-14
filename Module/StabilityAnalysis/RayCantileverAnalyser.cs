@@ -114,8 +114,8 @@ public class RayCantileverAnalyser
 
     /// <summary>
     /// A cantilever's section as the model builds it: its lever from the free edge, the depth of the prismatic beam
-    /// with the same tip deflection under a tip force, its section depths along the lever (the tip first), and where
-    /// it ends, measured from the analysis point.
+    /// with the same tip deflection under a tip force (only the torsion still uses it - see CantileverStiffness), its
+    /// section depths along the lever (the tip first), and where it ends, measured from the analysis point.
     /// </summary>
     private readonly record struct Section(double Lever, double HBend, List<(double s, double h)> Nodes, double EndDistance);
 
@@ -176,14 +176,33 @@ public class RayCantileverAnalyser
     }
 
     /// <summary>
-    /// The bending stiffness of a cantilever against a vertical force at its tip, 12 I / L^3 with E = 1, as the
-    /// model builds it - the same section ComputeDeflection assembles.
+    /// The bending stiffness of a cantilever against a vertical force at its tip, E = 1, its tilt held - the a of
+    /// CantileverStiffness, 12 I / L^3 on a prismatic beam - for the same section ComputeDeflection assembles.
     /// </summary>
-    public static double TipStiffness(Ray ray, StabilityAnalysisSettings settings, double stableDepth, double contourOffset, double edgeBehind)
+    public static double TipStiffness(Ray ray, StabilityAnalysisSettings settings, double stableDepth, double contourOffset, double edgeBehind) =>
+        CantileverStiffness(ProfileFlexibility(BuildSection(ray, settings, stableDepth, contourOffset, edgeBehind).Nodes)).a;
+
+    /// <summary>
+    /// A cantilever's tip stiffness, E = 1, each term from its own depth profile: against a tip force with the tilt
+    /// held (a), between force and tilt (b), against a tip moment with the deflection held (d). With s running from
+    /// the tip, deflection per tip force is the integral of s^2/I, rotation per tip moment that of 1/I, and the cross
+    /// term that of s/I, all over the lever; inverting that 2x2 is exact for any profile within beam theory, and on a
+    /// prismatic beam gives 12I/L^3, 6I/L^2, 4I/L.
+    ///
+    /// The model used to take one equivalent depth for all three terms, the one a prismatic beam needs for the same
+    /// tip deflection under a tip force. That keeps a, but on a ray whose thin tip runs into a deep root it puts the
+    /// root's depth into d, which belongs to the tip: such a ray held its point's tilt as if it were deep all the way
+    /// out. On a half cone 25mm up d came out about a thousand times too stiff, and on GMPPU a direct ray switched
+    /// to a near support freed the point's tilt from the long tapered ray it replaced, and deflected it more.
+    /// Taking the terms from the profile was tried before and dropped, because the shrinkage moment was kept on the
+    /// single depth, 2 I w0 / L^2: much larger than the per-term cantilever's own w0 / Fs, it tripled every knee and
+    /// took the 2D sections to 47%. With the moment from the same flexibility - see AddCantilever - a ray left alone
+    /// still curls exactly w0.
+    /// </summary>
+    private static (double a, double b, double d) CantileverStiffness((double F1, double Fs, double Fss, double Area) flex)
     {
-        var section = BuildSection(ray, settings, stableDepth, contourOffset, edgeBehind);
-        double i = section.HBend * section.HBend * section.HBend / 12;
-        return 12 * i / (section.Lever * section.Lever * section.Lever);
+        double det = flex.Fss * flex.F1 - flex.Fs * flex.Fs;
+        return (flex.F1 / det, flex.Fs / det, flex.Fss / det);
     }
 
     /// <param name="edgeBehind">Distance back along the ray from the analysis point to the free edge - see EdgeBehind.</param>
@@ -191,17 +210,21 @@ public class RayCantileverAnalyser
     {
         var process = settings.ProcessParameters;
         var (lever, hBend, nodes, endDistance) = BuildSection(ray, settings, stableDepth, contourOffset, edgeBehind);
-        double I_eff = hBend * hBend * hBend / 12;
-        double a = 12 * I_eff / (lever * lever * lever);
-        double b = 6 * I_eff / (lever * lever);
-        double d = 4 * I_eff / lever;
+        var flex = ProfileFlexibility(nodes);
+        var (a, b, d) = CantileverStiffness(flex);
 
-        //torsion stiffness
+        // torsion stiffness, on the single equivalent depth
         double g = RectTorsionConstant(hBend, process.PowderMeltPoolDepth) / (2.0 * (1.0 + PoissonRatio) * lever);
 
         // Shrinkage: the sheet that re-solidifies in this pass curls every section it lies on - see
-        // ShrinkageTipMoment, which turns that curl, integrated over the cantilever's own depth profile, into
-        // the tip moment that bends this cantilever as far.
+        // FreeCurlDeflection, which integrates that curl over the cantilever's own depth profile into how far its
+        // free tip curls, w0. A tip moment M bends the cantilever w = M Fs, Fs the integral of s/I - so M = w0 / Fs
+        // bends it as far, on any profile; on a prismatic beam that is 2 I w0 / L^2.
+        //
+        // A pure moment, rather than the tip force and moment that would also reproduce the free tip's rotation: the
+        // rays of a point all share its rotation, and two opposite rays whose curvature lies near their tips - every
+        // taper from the melt pool - then hold each other into a negative deflection. Along the arc of a dome, where a
+        // straight ray only deepens because the arc curves away from it, that turned the curved overhangs negative.
         //
         // Not scaled by CenterFactor. That factor balances how far the TOP layer reaches ahead of
         // the point against how far it reaches behind, so on a thin wall it measures the wall's thickness:
@@ -211,14 +234,15 @@ public class RayCantileverAnalyser
         // quarters of the 4mm one where the FE has them equal. Measured over all 89 FE reference points,
         // dropping it takes the error from 29.2% to 25.2% of reference RMS - the test's own 13 points from
         // 2.54% to 1.97% - and lifts the half-dome curve centres by 65-73%, the direction the FE wants.
-        double m_eff = ShrinkageTipMoment(CurlingPart(nodes, ray, edgeBehind), process, I_eff, lever) * OverhangFactorOf(ray, settings);
+        double m_eff = FreeCurlDeflection(CurlingPart(nodes, ray, edgeBehind), process.SolidMeltPoolDepths, process.totalShrinkage) / flex.Fs
+                       * OverhangFactorOf(ray, settings);
 
         //compute rotation at cantilever base
         // The mid region starts where the cantilever ends, not at the anchor. Measuring it from the anchor
         // left the stretch between the capped lever and the anchor in neither, and made the driving load
         // depend on where the anchor happened to land rather than on how much material lies beyond the span
         // being analysed.
-        double span = ray.ExitDistance - endDistance;
+        double span = Math.Min(ray.ExitDistance - endDistance, ray.MidRegionLimit);
         // The depth the cantilever attaches over, which is its own base section - not the stable depth read
         // at the tip. The 2D reference the anchor's motion is fitted to has the cantilever's root exactly that
         // deep, on a body taken as unbounded below, so the body's own thickness never enters. Using the
@@ -227,8 +251,8 @@ public class RayCantileverAnalyser
         // identical in both cases.
         double rootDepth = nodes[^1].h;
         double anchorRotation = -GetAnchorRotation(process, span, rootDepth) * ray.MidFactor * settings.MidDeformationScale; //negative rotation = tip goes up
-        double localTipForce = -6 * I_eff * anchorRotation / (lever * lever);
-        double localTipMoment = -m_eff - 2 * I_eff * anchorRotation / lever;
+        double localTipForce = -(a * lever - b) * anchorRotation;
+        double localTipMoment = -m_eff + (d - b * lever) * anchorRotation;
 
         //rotate local load to global system
         double c = Math.Cos(ray.Orientation);
@@ -252,13 +276,11 @@ public class RayCantileverAnalyser
     /// point at its ramp depth, and for a walked ray on from there to where the walk ended - instead of a
     /// straight taper between edge and end.
     ///
-    /// The tip stiffness comes from the flexibility of that profile: with s running from the tip and E = 1,
-    /// deflection per tip force is the integral of s^2/I, rotation per tip moment that of 1/I, and the cross
-    /// term that of s/I, all over the lever. Inverting that 2x2 is exact for any profile; for a prismatic beam
-    /// it is 12I/L^3, 6I/L^2, 4I/L. The anchor's rotation enters through the same stiffness: turning the whole
-    /// lever rigidly moves the tip by (-theta L, theta) with no internal force, so holding the tip against it
-    /// takes K (-theta L, theta). The shrinkage moment comes from the same profile - see ShrinkageTipMoment.
-    /// Torsion keeps the single-depth form, on the depth that gives the same tip deflection per tip force.
+    /// The tip stiffness comes from the flexibility of that profile - see CantileverStiffness. The anchor's rotation
+    /// enters through the same stiffness: turning the whole lever rigidly moves the tip by (-theta L, theta) with no
+    /// internal force, so holding the tip against it takes K (-theta L, theta). The shrinkage moment comes from the
+    /// same profile - see AddCantilever. Torsion keeps the single-depth form, on the depth that gives the same tip
+    /// deflection per tip force.
     /// </summary>
     private static Section ProfiledSection(Ray ray, StabilityAnalysisSettings settings, double endDistance,
         double edgeBehind, double anchorDistance, double rampDepth)
@@ -327,12 +349,8 @@ public class RayCantileverAnalyser
         if (nodes[^1].s < lever)
             nodes.Add((lever, lip + DepthAlong(profile, lever)));
 
-        // One equivalent depth for every stiffness term, as for a straight taper: the one a prismatic beam
-        // needs for the same tip deflection under a tip force, the integral of s^2/I. On a straight taper
-        // that is exactly TaperedEquivalentDepth, so only a profile that really bends away from the straight
-        // line changes anything. Inverting the full flexibility instead would be exact per term, but the
-        // rotation terms are dominated by the thin tip and come out about three times softer on every
-        // strongly tapered ray - knees and solid cone included - which the rest of the model is not built for.
+        // The torsion's equivalent depth: the one a prismatic beam needs for the same tip deflection under a tip
+        // force, the integral of s^2/I. On a straight taper that is exactly TaperedEquivalentDepth.
         var flex = ProfileFlexibility(nodes);
         double hBend = Math.Cbrt(4.0 * lever * lever * lever / flex.Fss);
         return new Section(lever, hBend, nodes, endDistance);
@@ -416,18 +434,6 @@ public class RayCantileverAnalyser
         }
         return (f1, fs, fss, area);
     }
-
-    /// <summary>
-    /// The tip moment that bends a cantilever of stiffness i (E = 1) and span lever as far as the shrinking sheet
-    /// curls it free - see FreeCurlDeflection. Under a tip moment a beam deflects M L^2 / 2I, so M = 2 I w0 / L^2.
-    ///
-    /// A pure moment, rather than the tip force and moment that would also reproduce the free tip's rotation: the
-    /// rays of a point all share its rotation, and two opposite rays whose curvature lies near their tips - every
-    /// taper from the melt pool - then hold each other into a negative deflection. Along the arc of a dome, where a
-    /// straight ray only deepens because the arc curves away from it, that turned the curved overhangs negative.
-    /// </summary>
-    private static double ShrinkageTipMoment(IReadOnlyList<(double s, double h)> nodes, ProcessParameters process, double i, double lever) =>
-        2 * i * FreeCurlDeflection(nodes, process.SolidMeltPoolDepths, process.totalShrinkage) / (lever * lever);
 
     /// <summary>
     /// How far the tip of a free cantilever curls when the sheet re-solidifying on top of it shrinks, E = 1: every

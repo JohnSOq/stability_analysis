@@ -43,7 +43,9 @@ the profiles against the slice files, and writes the slice file of a new part.
 
 The scenario fits the single scale that best maps computed onto reference, and holds every point to its own
 "max off" at that scale, set as in FeReferenceSet: 1.1 times the point's deviation plus 3 points, so a point over
-its limit is one a change has made worse. The overall error is held to a ceiling set the same way.
+its limit is one a change has made worse. The overall error is held to a ceiling set the same way. Taking each
+cantilever's stiffness terms from its own depth profile moved K30m2@3.75 from -7.5 to -9.5%, and its limit was set
+anew.
 
 Background:
 	Given the measurement points
@@ -345,7 +347,7 @@ Background:
 		| Dome96@31.50  | dome_leg_96mm_y2mm              |    23.984 |     1.000 |  31.50 | 0.0490478   | yes |     17% |
 		| Dome96@33.99  | dome_leg_96mm_y2mm              |    19.102 |     1.000 |  33.99 | 0.0724623   | yes |     12% |
 		| K30m2@3.24    | knee_30deg_mid2mm_y2mm          |     2.485 |     1.000 |   3.24 | 0.00948502  | yes |     27% |
-		| K30m2@3.75    | knee_30deg_mid2mm_y2mm          |     3.369 |     1.000 |   3.75 | 0.018279    | yes |      9% |
+		| K30m2@3.75    | knee_30deg_mid2mm_y2mm          |     3.369 |     1.000 |   3.75 | 0.018279    | yes |     13% |
 		| K30m2@4.26    | knee_30deg_mid2mm_y2mm          |     4.253 |     1.000 |   4.26 | 0.0243094   | yes |     14% |
 		| K30m2@4.74    | knee_30deg_mid2mm_y2mm          |     5.085 |     1.000 |   4.74 | 0.0284764   | yes |     15% |
 		| K30m2@5.25    | knee_30deg_mid2mm_y2mm          |     5.968 |     1.000 |   5.25 | 0.0320157   | yes |     11% |

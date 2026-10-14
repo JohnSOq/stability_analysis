@@ -832,6 +832,9 @@ public sealed class GridRayCaster
         return lo;
     }
 
+    /// <summary>The depth of a ladder level by its index, deepest first; 0 for the index past the last, none.</summary>
+    public double LevelDepth(int level) => level < _levelDepth.Length ? _levelDepth[level] : 0;
+
     /// <summary>The deepest level of the ladder: the probe depth, or the part's bottom where it is shallower.</summary>
     public double DeepestLevelDepth => _levelDepth.Length > 0 ? _levelDepth[0] : 0;
 
