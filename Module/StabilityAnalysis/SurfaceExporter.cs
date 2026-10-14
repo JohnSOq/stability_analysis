@@ -13,6 +13,8 @@ namespace StabilityAnalysis;
 /// - so the two faces of a thin wall do not swap values - no further off sideways than the surface itself runs
 /// between the two heights, plus one contour spacing; the value is then linear in height between the two layers.
 /// A surface facing straight up or down - a top face, a flat overhang - lies along no contour and has no data.
+/// An STL built of shells that touch keeps the faces where they do, inside the part; given the layers' outlines,
+/// such a face is told apart from one with no data, and shows the value of the material around it.
 /// </summary>
 public static class SurfaceExporter
 {
@@ -26,6 +28,60 @@ public static class SurfaceExporter
         Analysed = 1,     // Deflection holds the deflection; 0 on a fully stable point
         Unsupported = 2,  // the region does not reach the plate yet (the analysis reports -1)
         NotEvaluated = 3, // no cantilever reached a stable depth (the analysis reports NaN)
+        Internal = 4,     // a face inside the part, where two shells of the STL touch; Deflection is the nearest analysed point's
+    }
+
+    /// <summary>
+    /// The outlines of every layer, filled as the analysis fills them - nonzero winding - to tell whether a place
+    /// holds material.
+    /// </summary>
+    public sealed class LayerOutlines
+    {
+        private readonly double[] _heights;
+        private readonly (Point2D[] points, double minY, double maxY)[][] _polylines;
+
+        public LayerOutlines(IEnumerable<PolylineLayer> layers)
+        {
+            var sorted = layers.OrderBy(l => l.Height).ToArray();
+            _heights = sorted.Select(l => l.Height).ToArray();
+            _polylines = sorted.Select(l => l.Polylines.Where(p => p.Points.Count >= 3)
+                .Select(p => (p.Points.ToArray(), p.Points.Min(q => q.Y), p.Points.Max(q => q.Y))).ToArray()).ToArray();
+        }
+
+        /// <summary>The height of the layer nearest to z, or NaN without layers.</summary>
+        public double NearestHeight(double z) => _heights.Length == 0 ? double.NaN : _heights[NearestLayer(z)];
+
+        /// <summary>Whether the layer nearest to z holds material at (x, y).</summary>
+        public bool HasMaterial(double z, double x, double y)
+        {
+            if (_heights.Length == 0)
+                return false;
+            int winding = 0;
+            foreach (var (points, minY, maxY) in _polylines[NearestLayer(z)])
+            {
+                if (y < minY || y >= maxY)
+                    continue;
+                for (int k = 0; k < points.Length; k++)
+                {
+                    Point2D a = points[k], b = points[(k + 1) % points.Length];
+                    double left = (b.X - a.X) * (y - a.Y) - (x - a.X) * (b.Y - a.Y);
+                    if (a.Y <= y && b.Y > y && left > 0)
+                        winding++;
+                    else if (a.Y > y && b.Y <= y && left < 0)
+                        winding--;
+                }
+            }
+            return winding != 0;
+        }
+
+        private int NearestLayer(double z)
+        {
+            int i = Array.BinarySearch(_heights, z);
+            if (i >= 0)
+                return i;
+            i = ~i;
+            return i == 0 ? 0 : i == _heights.Length || z - _heights[i - 1] <= _heights[i] - z ? i - 1 : i;
+        }
     }
 
     // A face whose normal leans less than this from vertical is taken as facing straight up or down. The STL's
@@ -35,6 +91,11 @@ public static class SurfaceExporter
     // Refined triangles whose normals differ by more than this do not share a vertex, so a wall and the flat
     // face it meets each keep their own value at the edge between them. ParaView's own default feature angle.
     private const double FeatureAngleDeg = 30;
+
+    // A face with no analysed point of its own is inside the part where the slice holds material this far out in
+    // front of it - past where the slice runs between the face's height and the slice's. Well beyond the 0.003 to
+    // 0.02mm the STL and its slices lie apart on InnoSpace, well within any material covering a face.
+    private const double MaterialProbeMm = 0.1;
 
     // Refinement halves every edge that is too long each pass; this many passes shrink any edge 2^40 times.
     private const int MaxRefinementPasses = 40;
@@ -47,40 +108,45 @@ public static class SurfaceExporter
     /// <summary>Maps the results of every analysed layer onto the STL and writes the surface to vtpPath.</summary>
     /// <param name="layers">Per analysed layer, its height and its results.</param>
     /// <param name="heightResolutionMm">How finely the surface is refined in height; 0 for DefaultHeightResolutionMm - see Refine.</param>
+    /// <param name="outlines">The layers' outlines, to find the faces inside the part; without, they have no data.</param>
     public static void Export(string stlPath, IEnumerable<(double height, LayerStabilityAnalysisResult result)> layers, string vtpPath,
-        double heightResolutionMm = 0)
+        double heightResolutionMm = 0, LayerOutlines? outlines = null)
     {
         var samples = new List<Sample>();
         foreach (var (height, result) in layers)
             foreach (var s in result.Stabilies)
                 samples.Add(new Sample(s.Center.X, s.Center.Y, height, s.Stability.ZDeformation, s.Stability.Unsupported,
                     s.InwardNormal.X, s.InwardNormal.Y));
-        Export(stlPath, samples, vtpPath, heightResolutionMm);
+        Export(stlPath, samples, vtpPath, heightResolutionMm, outlines);
     }
 
     /// <summary>Maps the points of a wholeJob.csv written by ParaViewExporter onto the STL and writes the surface.</summary>
-    public static void ExportFromCsv(string stlPath, string csvPath, string vtpPath, double heightResolutionMm = 0)
+    public static void ExportFromCsv(string stlPath, string csvPath, string vtpPath, double heightResolutionMm = 0,
+        LayerOutlines? outlines = null)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var samples = ReadCsv(csvPath);
         Console.WriteLine($"surface: read {samples.Count} analysed points ({watch.Elapsed.TotalSeconds:F1}s)");
-        Export(stlPath, samples, vtpPath, heightResolutionMm);
+        Export(stlPath, samples, vtpPath, heightResolutionMm, outlines);
     }
 
-    public static void Export(string stlPath, IReadOnlyList<Sample> samples, string vtpPath, double heightResolutionMm = 0)
+    public static void Export(string stlPath, IReadOnlyList<Sample> samples, string vtpPath, double heightResolutionMm = 0,
+        LayerOutlines? outlines = null)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var surface = MapOntoStl(stlPath, samples, heightResolutionMm);
+        var surface = MapOntoStl(stlPath, samples, heightResolutionMm, outlines);
         WriteVtp(vtpPath, surface);
-        Console.WriteLine($"surface: {surface.Polys.Count} triangles, {surface.Status.Count(s => s != Status.NoData)} of " +
-                          $"{surface.Points.Count} points carry results -> {vtpPath} ({watch.Elapsed.TotalSeconds:F1}s)");
+        Console.WriteLine($"surface: {surface.Polys.Count} triangles, {surface.Status.Count(s => s != Status.NoData && s != Status.Internal)} of " +
+                          $"{surface.Points.Count} points carry results, {surface.Status.Count(s => s == Status.Internal)} lie inside the part " +
+                          $"-> {vtpPath} ({watch.Elapsed.TotalSeconds:F1}s)");
     }
 
     /// <summary>The refined surface with what every point of it shows.</summary>
     public sealed record MappedSurface(List<(double x, double y, double z)> Points, List<(double x, double y, double z)> Normals,
         List<(int a, int b, int c)> Polys, float[] Deflection, Status[] Status);
 
-    public static MappedSurface MapOntoStl(string stlPath, IReadOnlyList<Sample> samples, double heightResolutionMm = 0)
+    public static MappedSurface MapOntoStl(string stlPath, IReadOnlyList<Sample> samples, double heightResolutionMm = 0,
+        LayerOutlines? outlines = null)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         void Progress(string step) => Console.WriteLine($"surface: {step} ({watch.Elapsed.TotalSeconds:F1}s)");
@@ -107,7 +173,7 @@ public static class SurfaceExporter
         Progress($"refined to {triangles.Count} triangles");
         var (points, normals, polys) = SplitAtSharpEdges(positions, triangles);
         Progress($"split at sharp edges: {points.Count} points");
-        var (deflection, status) = Map(points, normals, samples, heights, spacing, layerStep, Progress);
+        var (deflection, status) = Map(points, normals, samples, heights, spacing, layerStep, outlines, Progress);
         Progress("mapped");
         return new MappedSurface(points, normals, polys, deflection, status);
     }
@@ -456,7 +522,7 @@ public static class SurfaceExporter
 
     private static (float[] deflection, Status[] status) Map(List<(double x, double y, double z)> points,
         List<(double x, double y, double z)> normals, IReadOnlyList<Sample> samples, double[] heights, double spacing, double layerStep,
-        Action<string> progress)
+        LayerOutlines? outlines, Action<string> progress)
     {
         var layerOf = new Dictionary<double, int>();
         for (int i = 0; i < heights.Length; i++)
@@ -474,19 +540,20 @@ public static class SurfaceExporter
             list.Add(s);
         }
 
-        // The nearest point of layer i facing the way (dx, dy) does, within reach of (x, y), or -1. On a face
-        // tilted only just off horizontal the reach runs to hundreds of mm; the search then walks the cells the layer
-        // has rather than every cell of the box.
+        // The nearest point of layer i facing the way (dx, dy) does - whichever way it faces for (0, 0) - within
+        // reach of (x, y), or -1. On a face tilted only just off horizontal the reach runs to hundreds of mm; the
+        // search then walks the cells the layer has rather than every cell of the box.
         int Nearest(int i, double x, double y, double dx, double dy, double reach)
         {
             int best = -1;
             double bestSq = reach * reach;
+            bool facing = dx != 0 || dy != 0;
             void Consider(List<int> list)
             {
                 foreach (int s in list)
                 {
                     var q = samples[s];
-                    if (q.InwardX * dx + q.InwardY * dy >= 0 && (q.InwardX != 0 || q.InwardY != 0))
+                    if (facing && q.InwardX * dx + q.InwardY * dy >= 0 && (q.InwardX != 0 || q.InwardY != 0))
                         continue; // its contour faces the other way
                     double dSq = Sq(q.X - x) + Sq(q.Y - y);
                     if (dSq <= bestSq)
@@ -533,10 +600,13 @@ public static class SurfaceExporter
             int above = Array.BinarySearch(heights, z);
             above = above >= 0 ? above + 1 : ~above;
             var found = new List<(int sample, double dz)>(2);
+            int nearest = -1; // the nearer of them within the window
             foreach (int i in new[] { above - 1, above })
             {
                 if (i < 0 || i >= heights.Length || Math.Abs(heights[i] - z) > window)
                     continue;
+                if (nearest < 0 || Math.Abs(heights[i] - z) < Math.Abs(heights[nearest] - z))
+                    nearest = i;
                 // how far the surface runs sideways between the vertex and that layer
                 double sideways = Math.Abs(heights[i] - z) * Math.Abs(nz) / nxy;
                 int s = Nearest(i, x, y, nx / nxy, ny / nxy, spacing + sideways);
@@ -544,7 +614,23 @@ public static class SurfaceExporter
                     found.Add((s, Math.Abs(heights[i] - z)));
             }
             if (found.Count == 0)
+            {
+                // No contour runs along this face. Where the slice holds material in front of it as well, it lies
+                // inside the part - where two shells of the STL touch, both their faces do - and shows the
+                // material's nearest analysed point, whichever way that faces.
+                if (outlines == null || nearest < 0)
+                    return;
+                double run = Math.Abs(outlines.NearestHeight(z) - z) * Math.Abs(nz) / nxy + MaterialProbeMm;
+                if (!outlines.HasMaterial(z, x + run * nx / nxy, y + run * ny / nxy))
+                    return;
+                status[v] = Status.Internal;
+                int around = -1;
+                for (double reach = spacing; around < 0; reach *= 2)
+                    around = Nearest(nearest, x, y, 0, 0, reach);
+                if (StatusOf(samples[around]) == Status.Analysed)
+                    deflection[v] = (float)samples[around].Deflection;
                 return;
+            }
 
             var nearer = found.MinBy(f => f.dz);
             status[v] = StatusOf(samples[nearer.sample]);

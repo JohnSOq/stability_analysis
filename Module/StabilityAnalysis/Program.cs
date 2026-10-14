@@ -18,14 +18,18 @@ double HeightResolution(int index) => args.Length > index ? double.Parse(args[in
 if (args.Length >= 4 && args[0] == "--surface")
 {
     // Map the results of an earlier run onto the part: --surface <part.stl> <wholeJob.csv> <out.vtp> [<height resolution mm>]
-    SurfaceExporter.ExportFromCsv(args[1], args[2], args[3], HeightResolution(4));
+    // [<layers.cli>]. With the run's CLI, the faces of the STL lying inside the part are told from those with no data.
+    string? cli = args.Skip(4).FirstOrDefault(a => a.EndsWith(".cli", StringComparison.OrdinalIgnoreCase));
+    args = args.Where(a => a != cli).ToArray();
+    var outlines = cli != null ? new SurfaceExporter.LayerOutlines(CliImporter.Import(cli).Layers) : null;
+    SurfaceExporter.ExportFromCsv(args[1], args[2], args[3], HeightResolution(4), outlines);
     return;
 }
 
 if (args.Length <2)
 {
     Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--to-height <mm>]");
-    Console.WriteLine("       StabilityAnalysis --surface <part.stl> <wholeJob.csv> <out.vtp> [<height resolution mm>]");
+    Console.WriteLine("       StabilityAnalysis --surface <part.stl> <wholeJob.csv> <out.vtp> [<height resolution mm>] [<layers.cli>]");
     return;
 }
 
@@ -65,7 +69,8 @@ if (args.Length >= 3)
     var analysed = Enumerable.Range(1, result.Count - 1).Where(i => result[i] != null)
         .Select(i => (layers[i].Height, result[i]));
     using (profile.Measure("surface export"))
-        SurfaceExporter.Export(args[2], analysed, Path.Combine(args[1], "surface.vtp"), HeightResolution(3));
+        SurfaceExporter.Export(args[2], analysed, Path.Combine(args[1], "surface.vtp"), HeightResolution(3),
+            new SurfaceExporter.LayerOutlines(layers));
 }
 
 Console.WriteLine();

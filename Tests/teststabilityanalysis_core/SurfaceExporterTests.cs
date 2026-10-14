@@ -63,6 +63,59 @@ namespace TestStabilityAnalysis
         }
 
         [Test]
+        public void FacesWhereTwoShellsTouchLieInsideThePart()
+        {
+            // a 4 x 6 x 4mm block standing against the box's +x wall, both closed shells: the box's wall behind the
+            // block and the block's face against it lie inside the part, which the slices fill as one outline
+            (double x, double y)[] union = { (0, 0), (10, 0), (10, 2), (14, 2), (14, 8), (10, 8), (10, 10), (0, 10) };
+            (double x, double y)[] box = { (0, 0), (10, 0), (10, 10), (0, 10) };
+            bool InBlock(double z) => z > 0.5 && z < 4.5;
+            var samples = new List<SurfaceExporter.Sample>();
+            for (int z = 1; z <= 4; z++)
+                for (int k = 0; k < union.Length; k++)
+                {
+                    var (a, b) = (union[k], union[(k + 1) % union.Length]);
+                    double length = Math.Sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
+                    double ix = -(b.y - a.y) / length, iy = (b.x - a.x) / length; // left of an anticlockwise outline
+                    for (double t = 0.5; t < length; t++)
+                        samples.Add(new SurfaceExporter.Sample(a.x + t / length * (b.x - a.x), a.y + t / length * (b.y - a.y), z,
+                            0.01, false, ix, iy));
+                }
+            var layers = Enumerable.Range(0, 50).Select(k => 0.05 + 0.1 * k).Select(h => new PolylineLayer
+            {
+                Height = h,
+                Polylines = new[] { new Polyline2D { Points = (InBlock(h) ? union : box).Select(p => new Point2D(p.x, p.y)).ToArray() } },
+            }).ToList();
+
+            var stl = WriteStl("SurfaceExporterTests_touching.stl", Box(0, 10, 0, 10, 0, 5), Box(10, 14, 2, 8, 0.5, 4.5));
+            var surface = SurfaceExporter.MapOntoStl(stl, samples, 0, new SurfaceExporter.LayerOutlines(layers));
+
+            int inside = 0;
+            for (int v = 0; v < surface.Points.Count; v++)
+            {
+                var (x, y, z) = surface.Points[v];
+                var n = surface.Normals[v];
+                if (z < 1 || z > 4 || Math.Abs(n.z) > 0.01)
+                    continue;
+                bool behindBlock = Math.Abs(x - 10) < 1e-6 && y > 3.5 && y < 6.5;
+                if (behindBlock || (Math.Abs(x - 10) < 1e-6 && n.x < -0.99))
+                {
+                    // the box's wall behind the block, and all of the block's face against it
+                    Assert.That(surface.Status[v], Is.EqualTo(SurfaceExporter.Status.Internal), $"at ({x}, {y}, {z}) facing {n}");
+                    Assert.That(surface.Deflection[v], Is.EqualTo(0.01).Within(1e-6), "the material's value");
+                    inside++;
+                }
+                else if (Math.Abs(x - 14) < 1e-6 || Math.Abs(x) < 1e-6)
+                    Assert.That(surface.Status[v], Is.EqualTo(SurfaceExporter.Status.Analysed), $"at ({x}, {y}, {z})");
+            }
+            Assert.That(inside, Is.GreaterThan(10));
+
+            // without the outlines, the same faces have no data
+            var plain = SurfaceExporter.MapOntoStl(stl, samples);
+            Assert.That(plain.Status.Count(s => s == SurfaceExporter.Status.Internal), Is.EqualTo(0));
+        }
+
+        [Test]
         public void TheOverhangAngleRunsFromAFlatUndersideToAWall()
         {
             Assert.That(SurfaceExporter.OverhangAngleDeg(0, 0, -1), Is.EqualTo(0).Within(1e-9));
@@ -71,29 +124,37 @@ namespace TestStabilityAnalysis
             Assert.That(SurfaceExporter.OverhangAngleDeg(1, 0, 1), Is.NaN, "a face looking up overhangs nothing");
         }
 
-        // A closed box, its triangles anticlockwise seen from outside, as an ASCII STL.
-        private static string WriteBox()
+        // A closed 10 x 10 x 5mm box as an ASCII STL.
+        private static string WriteBox() => WriteStl("SurfaceExporterTests_box.stl", Box(0, 10, 0, 10, 0, 5));
+
+        // A box's triangles, anticlockwise seen from outside.
+        private static double[][][] Box(double x0, double x1, double y0, double y1, double z0, double z1)
         {
             double[][] c =
             {
-                new double[] { 0, 0, 0 }, new double[] { 10, 0, 0 }, new double[] { 10, 10, 0 }, new double[] { 0, 10, 0 },
-                new double[] { 0, 0, 5 }, new double[] { 10, 0, 5 }, new double[] { 10, 10, 5 }, new double[] { 0, 10, 5 },
+                new[] { x0, y0, z0 }, new[] { x1, y0, z0 }, new[] { x1, y1, z0 }, new[] { x0, y1, z0 },
+                new[] { x0, y0, z1 }, new[] { x1, y0, z1 }, new[] { x1, y1, z1 }, new[] { x0, y1, z1 },
             };
             int[][] faces =
             {
                 new[] { 0, 3, 2, 1 }, new[] { 4, 5, 6, 7 }, new[] { 0, 1, 5, 4 }, new[] { 1, 2, 6, 5 }, new[] { 2, 3, 7, 6 }, new[] { 3, 0, 4, 7 },
             };
-            var stl = new System.Text.StringBuilder("solid box\n");
-            foreach (var f in faces)
-                foreach (var tri in new[] { new[] { f[0], f[1], f[2] }, new[] { f[0], f[2], f[3] } })
-                {
-                    stl.Append("facet normal 0 0 0\n outer loop\n");
-                    foreach (int k in tri)
-                        stl.Append(string.Format(CultureInfo.InvariantCulture, "  vertex {0} {1} {2}\n", c[k][0], c[k][1], c[k][2]));
-                    stl.Append(" endloop\nendfacet\n");
-                }
-            stl.Append("endsolid box\n");
-            string path = Path.Combine(Path.GetTempPath(), "SurfaceExporterTests_box.stl");
+            return faces.SelectMany(f => new[] { new[] { c[f[0]], c[f[1]], c[f[2]] }, new[] { c[f[0]], c[f[2]], c[f[3]] } }).ToArray();
+        }
+
+        // The shells' triangles as one ASCII STL in the temp folder.
+        private static string WriteStl(string name, params double[][][][] shells)
+        {
+            var stl = new System.Text.StringBuilder("solid part\n");
+            foreach (var tri in shells.SelectMany(s => s))
+            {
+                stl.Append("facet normal 0 0 0\n outer loop\n");
+                foreach (var p in tri)
+                    stl.Append(string.Format(CultureInfo.InvariantCulture, "  vertex {0} {1} {2}\n", p[0], p[1], p[2]));
+                stl.Append(" endloop\nendfacet\n");
+            }
+            stl.Append("endsolid part\n");
+            string path = Path.Combine(Path.GetTempPath(), name);
             File.WriteAllText(path, stl.ToString());
             return path;
         }
