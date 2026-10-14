@@ -1077,6 +1077,8 @@ public sealed class GridRayCaster
                 if (rep.MaxDepth <= 0)
                     rep.MaxDepthReachesExit = false;
                 rep.LevelEntry = entry;
+                if (_layerGrid != null && deepest < levels)
+                    FindDepthFalls(rep, origin.X, origin.Y, dx, dy, entry, deepest);
                 rays.Add(rep);
             }
 
@@ -1085,6 +1087,120 @@ public sealed class GridRayCaster
         }
 
         return results;
+    }
+
+    // How finely a level's fall or return along a ray is placed, by bisection on the layers' own boundaries.
+    private const double DepthStepMm = 1e-4;
+
+    /// <summary>
+    /// Where the depth under a ray falls back before its anchor - over a support or a rib under a cantilever, the
+    /// material deepens and thins again behind it - and where each level so left is entered again: Ray.DepthSteps
+    /// and Ray.LevelFinalEntry. The first entries alone say a level holds from where it is first entered on, which
+    /// carried a bump's depth all the way to the anchor and put the knee into it.
+    ///
+    /// The march's cells say how deep the ray is all along it. Where one is clearly shallower than the first
+    /// entries say - BracketRuns below the level's run, more than a cell's centre off the ray can make it - and the
+    /// layers themselves agree, the depth falls; and then for every level, where it is left and entered again is
+    /// found on the layers, by bisection to DepthStepMm. A ray that only deepens - nearly all of them - is left as
+    /// it was.
+    /// </summary>
+    private void FindDepthFalls(Ray ray, double px, double py, double dx, double dy, double[] entry, int deepest)
+    {
+        var kt = t_kt!;
+        var kr = t_kr!;
+        int levels = _levelRun.Length;
+        double anchor = entry[deepest];
+        bool Held(double t, int k) => ExactRunAt(px + dx * t / _mmPerUnit, py + dy * t / _mmPerUnit) >= _levelRun[k];
+        // Between a point the level holds and one it does not, in either order: where it changes.
+        double Bisect(double a, double b, int k, bool heldAtA)
+        {
+            while (b - a > DepthStepMm)
+            {
+                double m = 0.5 * (a + b);
+                if (Held(m, k) == heldAtA) a = m; else b = m;
+            }
+            return b;
+        }
+        // The middle of the cell sample i covers, short of the anchor.
+        double Middle(int i) => 0.5 * (kt[i] + Math.Min(kt[i + 1], anchor));
+
+        bool falls = false;
+        for (int i = 1, expected = levels; i < kt.Count - 1 && kt[i] < anchor && !falls; i++)
+        {
+            while (expected > deepest && entry[expected - 1] <= kt[i])
+                expected--;
+            falls = expected < levels && kr[i] < _levelRun[expected] - BracketRuns && !Held(Middle(i), expected);
+        }
+        if (!falls)
+            return;
+
+        // Every level entered before the anchor, as the stretches of the ray it holds; the deepest only at the anchor.
+        var stretches = new List<(double from, double to)>?[levels];
+        for (int k = levels - 1; k > deepest; k--)
+        {
+            var held = new List<(double, double)>();
+            double from = entry[k], lastIn = entry[k], lastOut = double.NaN;
+            bool inside = true;
+            for (int i = 1; i < kt.Count - 1 && kt[i] < anchor; i++)
+            {
+                double mid = Middle(i);
+                if (mid <= entry[k])
+                    continue;
+                if (inside)
+                {
+                    if (kr[i] < _levelRun[k] - BracketRuns && !Held(mid, k))
+                    {
+                        held.Add((from, Bisect(lastIn, mid, k, true)));
+                        inside = false;
+                        lastOut = mid;
+                    }
+                    else if (kr[i] >= _levelRun[k])
+                        lastIn = mid;
+                }
+                else if (kr[i] >= _levelRun[k] && Held(mid, k))
+                {
+                    from = Bisect(lastOut, mid, k, false);
+                    inside = true;
+                    lastIn = mid;
+                }
+                else
+                    lastOut = mid;
+            }
+            // the levels are nested: every one holds at the anchor
+            if (!inside)
+                from = Bisect(lastOut, anchor, k, false);
+            held.Add((from, anchor));
+            stretches[k] = held;
+        }
+
+        var final = (double[])entry.Clone();
+        var cuts = new SortedSet<double>();
+        for (int k = levels - 1; k > deepest; k--)
+        {
+            final[k] = stretches[k]![^1].from;
+            foreach (var (from, to) in stretches[k]!)
+            {
+                cuts.Add(from);
+                cuts.Add(to);
+            }
+        }
+        var steps = new List<(double, int)>();
+        int previous = -1;
+        foreach (double s in cuts)
+        {
+            if (s >= anchor)
+                break;
+            int level = levels;
+            for (int k = levels - 1; k > deepest; k--)
+                if (stretches[k]!.Any(h => h.from <= s && s < h.to))
+                    level = k;
+            if (level != previous)
+                steps.Add((s, level));
+            previous = level;
+        }
+        steps.Add((anchor, deepest));
+        ray.LevelFinalEntry = final;
+        ray.DepthSteps = steps.ToArray();
     }
 
     // ------------------------------------------------------------------------------------------------------
@@ -1502,7 +1618,8 @@ public sealed class GridRayCaster
             {
                 if (ray.MaxDepth <= 0 || ray.LevelEntry == null)
                     continue;
-                var entry = ray.LevelEntry;
+                // where each level holds on to the anchor: a bump in front of the body is not its knee
+                var entry = ray.LevelFinalEntry ?? ray.LevelEntry;
                 double own = ray.AnchorDistance;
                 int reached = Array.FindIndex(entry, e => !double.IsPositiveInfinity(e));
                 if (reached < 0)
@@ -1557,6 +1674,10 @@ public sealed class GridRayCaster
     /// same way: the samples describe the part of their lever under the top contour, and the walk continues the
     /// profile from there - under a half dome every cantilever ray of a curve-centre point is walked, so skipping
     /// them would miss the domes entirely.
+    ///
+    /// Where the depth falls back before the anchor - see FindDepthFalls - the profile follows it: up where a level
+    /// is entered, down where it is left, at one distance; past the last fall, the rise to the anchor is sampled as
+    /// on a ray that only deepens. Given fractions, the levels' last entries are sampled instead, without the falls.
     /// </summary>
     public void SampleDepthProfiles(List<PointRays> results, IReadOnlyList<double>? fractions)
     {
@@ -1571,10 +1692,17 @@ public sealed class GridRayCaster
                 if (rampDepth <= 0 || ray.AnchorDistance <= 0 || ray.ExitDistance <= 0)
                     continue;
 
+                if (ray.DepthSteps != null && fractions == null)
+                {
+                    ray.DepthProfile = SteppedProfile(ray, rampDepth);
+                    ray.DepthProfileFalls = true;
+                    continue;
+                }
+                var entries = ray.LevelFinalEntry ?? ray.LevelEntry;
                 var samples = new List<(double, double)>();
                 void Sample(int level)
                 {
-                    double distance = ray.LevelEntry[level];
+                    double distance = entries[level];
                     if (double.IsPositiveInfinity(distance) || distance <= 0 || distance >= ray.AnchorDistance)
                         return;
                     samples.Add((distance, _levelDepth[level]));
@@ -1599,6 +1727,48 @@ public sealed class GridRayCaster
                     ray.DepthProfile = samples.OrderBy(t => t.Item1).ThenByDescending(t => t.Item2).ToArray();
             }
         }
+    }
+
+    // The profile of a ray whose depth falls back, in order along it: each step up where a level is entered, and each
+    // fall as two points at one distance, the depth before and after. Past the last fall the rise to the anchor is
+    // sampled as SampleDepthProfiles samples a ray that only deepens - the levels short of the ramp depth, at a cliff
+    // the deepest of them.
+    private (double Distance, double Depth)[] SteppedProfile(Ray ray, double rampDepth)
+    {
+        var steps = ray.DepthSteps!;
+        int levels = _levelDepth.Length;
+        double DepthOf(int level) => level < levels ? _levelDepth[level] : 0;
+        double lastFall = double.NegativeInfinity;
+        for (int j = 1; j < steps.Length; j++)
+            if (steps[j].Level > steps[j - 1].Level)
+                lastFall = steps[j].Distance;
+        var profile = new List<(double, double)>();
+        int previous = levels;
+        foreach (var (distance, level) in steps)
+        {
+            if (distance > 0 && distance < ray.AnchorDistance)
+            {
+                if (level > previous)
+                {
+                    profile.Add((distance, DepthOf(previous)));
+                    profile.Add((distance, DepthOf(level)));
+                }
+                else if (distance <= lastFall || DepthOf(level) < rampDepth - 1e-9)
+                    profile.Add((distance, DepthOf(level)));
+                else
+                {
+                    // a cliff past the ramp depth: the deepest of the levels it enters short of that
+                    for (int k = level; k < previous; k++)
+                        if (DepthOf(k) > 0 && DepthOf(k) < rampDepth - 1e-9 && DepthOf(k) > DepthOf(previous))
+                        {
+                            profile.Add((distance, DepthOf(k)));
+                            break;
+                        }
+                }
+            }
+            previous = level;
+        }
+        return profile.ToArray();
     }
 
     private int LevelNearestDepth(double target, double rampDepth)

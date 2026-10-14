@@ -71,6 +71,38 @@ namespace TestStabilityAnalysis
         }
 
         [Test]
+        public void TheDepthFallsBackBehindAToothUnderTheCantilever()
+        {
+            // A flat finger 2mm thick, x 4 to 20 at z 3 to 5, on a stem x 0 to 4, with a tooth x 14 to 15 hanging down
+            // to z 1.5, short of the plate. The ray from the tip straight back is 2mm deep, 3.5 over the tooth, 2 again
+            // behind it, and reaches the plate at the stem.
+            var profile = new[] { (0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (14.0, 3.0), (14.0, 1.5), (15.0, 1.5), (15.0, 3.0),
+                                  (20.0, 3.0), (20.0, 5.0), (0.0, 5.0) };
+            var layers = Extrude(profile);
+            int top = layers.Count - 1;
+            var ray = CastStraightBack(layers, top, 20 - 0.3, WidthMm / 2);
+            var levels = Ladder(layers).LadderLevels(top);
+            double DepthOf(int level) => level < levels.Count ? levels[level].depth : 0;
+
+            Assert.That(ray.AnchorDistance, Is.EqualTo(15.7).Within(0.01), "the stem");
+            Assert.That(ray.DepthSteps, Is.Not.Null, "the depth falls back behind the tooth");
+            var steps = ray.DepthSteps!;
+            var atTooth = steps.Single(s => Math.Abs(s.Distance - 4.7) < 0.01);
+            Assert.That(DepthOf(atTooth.Level), Is.InRange(3.5 - 0.3, 3.5 + 0.03), "as deep as the tooth over it");
+            var behind = steps.Single(s => Math.Abs(s.Distance - 5.7) < 0.01);
+            Assert.That(DepthOf(behind.Level), Is.InRange(2.0 - 0.2, 2.0 + 0.03), "the finger's own depth behind it");
+            Assert.That(steps.Where(s => s.Distance > 5.71 && s.Distance < 15.69), Is.Empty, "no change along the finger");
+
+            // Every level the tooth reaches past the finger's depth holds on to the anchor only from the stem on.
+            for (int k = 0; k < levels.Count; k++)
+                if (levels[k].depth > 2.03 && levels[k].depth <= DepthOf(atTooth.Level))
+                {
+                    Assert.That(ray.LevelEntry![k], Is.EqualTo(4.7).Within(0.01), $"first entered at the tooth, level {levels[k].depth:F2}");
+                    Assert.That(ray.LevelFinalEntry![k], Is.EqualTo(15.7).Within(0.01), $"last entered at the stem, level {levels[k].depth:F2}");
+                }
+        }
+
+        [Test]
         public void ARegionPrintedInMidAirIsUnsupportedUntilItIsBridged()
         {
             // A stem, and beside it a block that starts at z = 5 with nothing below it; a bridge at z = 9..10 joins

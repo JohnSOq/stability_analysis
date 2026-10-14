@@ -96,17 +96,36 @@ public class Ray
     public double CapDistance = double.PositiveInfinity;
 
     /// <summary>
-    /// Where along the ray a few intermediate depths are first reached, shallowest first - see
-    /// GridRayCaster.SampleDepthProfiles. With the tip and the ray's own end point they give the
-    /// cantilever's real depth profile instead of a straight taper between the two. Null when not sampled.
+    /// The cantilever's depth profile between the tip and the ray's own end point, instead of a straight taper
+    /// between the two - see GridRayCaster.SampleDepthProfiles: where along the ray each depth is reached, in order
+    /// along it. Null when not sampled.
     /// </summary>
     public (double Distance, double Depth)[]? DepthProfile;
+
+    /// <summary>
+    /// Whether the depth profile falls back somewhere - deepening over a support or a rib under the cantilever and
+    /// thinning again behind it - so that it steps down where it does, rather than only ever deepening.
+    /// </summary>
+    public bool DepthProfileFalls;
 
     /// <summary>
     /// For every level of the depth ladder, deepest first, where along the ray it is first entered, or +infinity,
     /// recorded in the ray's one march.
     /// </summary>
     internal double[]? LevelEntry;
+
+    /// <summary>
+    /// Where each level's last stretch before the anchor begins, the one it holds all the way there - see
+    /// GridRayCaster.FindDepthFalls; null where that is LevelEntry, wherever the depth only grows.
+    /// </summary>
+    internal double[]? LevelFinalEntry;
+
+    /// <summary>
+    /// Where, out to its anchor, the deepest level under the ray changes, and to which - its index, the level count
+    /// for none; the last is the anchor and its level. Only for a ray whose depth falls back before its anchor - see
+    /// GridRayCaster.FindDepthFalls; null where it only grows, LevelEntry then saying all.
+    /// </summary>
+    internal (double Distance, int Level)[]? DepthSteps;
 
     /// <summary>The distance to the cantilever's end: the walked length for a walked ray, otherwise CappedAnchorDistance.</summary>
     public double EndDistance => WalkDepth > 0 ? WalkLength : CappedAnchorDistance;
@@ -167,6 +186,7 @@ public class FactorizedRay : Ray
         WalkEndDepth = baseRay.WalkEndDepth;
         CapDistance = baseRay.CapDistance;
         DepthProfile = baseRay.DepthProfile;
+        DepthProfileFalls = baseRay.DepthProfileFalls;
         MidFactor = midFactor;
         CenterFactor = centerFactor;
         OverhangFactor = overhangFactor;

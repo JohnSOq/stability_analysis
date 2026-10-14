@@ -273,10 +273,17 @@ public class RayCantileverAnalyser
         // finger and stiffened every straight wall.
         double lever = endDistance + edgeBehind;
         var profile = new List<(double s, double depth)> { (0.0, 0.0) };
+        // A profile that falls back - over a support or a rib under the cantilever - is taken as it comes, in order
+        // along the ray, its steps down at one distance; see GridRayCaster.SampleDepthProfiles.
         foreach (var (distance, depth) in ray.DepthProfile ?? Array.Empty<(double, double)>())
         {
             var last = profile[^1];
-            if (edgeBehind + distance > last.s && distance < anchorDistance && depth > last.depth && depth < rampDepth)
+            if (ray.DepthProfileFalls)
+            {
+                if (distance < anchorDistance && edgeBehind + distance >= last.s && (edgeBehind + distance > last.s || depth != last.depth))
+                    profile.Add((edgeBehind + distance, depth));
+            }
+            else if (edgeBehind + distance > last.s && distance < anchorDistance && depth > last.depth && depth < rampDepth)
                 profile.Add((edgeBehind + distance, depth));
         }
         // Where the ramp ends in a cliff, its last level was crossed before the anchor, and the depth at the anchor
