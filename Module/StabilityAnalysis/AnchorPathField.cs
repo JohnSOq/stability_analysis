@@ -123,7 +123,7 @@ public sealed class AnchorPathField
     public LayerDistances NewestLayerDistances()
     {
         var slice = _slices[^1];
-        return new LayerDistances(this, slice.Cells, (float[])slice.Distance.Clone());
+        return new LayerDistances(this, slice.Cells, (float[])slice.Distance.Clone(), slice.Height, _slices[0].Height);
     }
 
     /// <summary>One layer's anchor path distances, as NewestLayerDistances took them.</summary>
@@ -133,11 +133,37 @@ public sealed class AnchorPathField
         private readonly SliceCells _cells;
         private readonly float[] _distance;
 
-        internal LayerDistances(AnchorPathField field, SliceCells cells, float[] distance)
+        /// <summary>The layer's height, mm.</summary>
+        public double Height { get; }
+
+        /// <summary>The height the distances reach down to: the bottom of the window then, mm.</summary>
+        public double BottomHeight { get; }
+
+        internal LayerDistances(AnchorPathField field, SliceCells cells, float[] distance, double height, double bottomHeight)
         {
             _field = field;
             _cells = cells;
             _distance = distance;
+            Height = height;
+            BottomHeight = bottomHeight;
+        }
+
+        /// <summary>
+        /// DistanceAt, or where the point's cell holds no material - a point right on the layer's edge - the shortest of
+        /// the cells around it.
+        /// </summary>
+        public float DistanceNear(double xMm, double yMm)
+        {
+            int ix = _field.CellX(xMm), iy = _field.CellY(yMm);
+            int s = _cells.Slot(ix, iy);
+            if (s >= 0)
+                return _distance[s];
+            float best = float.PositiveInfinity;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                    if ((s = _cells.Slot(ix + dx, iy + dy)) >= 0)
+                        best = Math.Min(best, _distance[s]);
+            return best;
         }
 
         /// <summary>The anchor path distance at a point, in mm; infinity off material or free floating.</summary>

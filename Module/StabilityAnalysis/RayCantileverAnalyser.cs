@@ -299,11 +299,11 @@ public class RayCantileverAnalyser
         // wall that stays thin and then drops into a stem stays thin up to the stem; a straight line to the
         // walk's end would spread the stem's depth back along it. Where the wall drops straight down the
         // profile steps down at one distance.
-        if (ray.WalkDepth > anchorDepth && ray.WalkLength > anchorDistance)
+        if (ray.WalkDepth > anchorDepth && ray.WalkLength >= anchorDistance)
             foreach (var (distance, depth) in ray.WalkProfile ?? new[] { (ray.WalkLength, ray.WalkDepth) })
             {
                 var last = profile[^1];
-                if (depth > last.depth)
+                if (depth > last.depth || (depth == last.depth && edgeBehind + distance > last.s))
                     profile.Add((Math.Max(edgeBehind + distance, last.s), depth));
             }
 

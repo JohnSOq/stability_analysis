@@ -80,6 +80,13 @@ public class Ray
     public (double Distance, double Depth)[]? WalkProfile;
 
     /// <summary>
+    /// Where the walk ended, whether it lengthened the cantilever or not: how far along the ray its pivot stood and
+    /// how deep it got. A ray that does not reach probe depth is completed by an anchor path from there. NaN for a ray
+    /// that was not walked.
+    /// </summary>
+    public double WalkEndDistance = double.NaN, WalkEndDepth = double.NaN;
+
+    /// <summary>
     /// The cap node: where the cantilever's curling part ends, from the analysis point. That is where the
     /// unidirectional walk - which stops at its first bend - exceeds the contour bound - how far the point's contour reaches in this ray's direction,
     /// past which the walk carries on under powder - but not before the ray's exit: max(min(walk length, contour
@@ -156,6 +163,8 @@ public class FactorizedRay : Ray
         WalkDepth = baseRay.WalkDepth;
         ReachedDepth = baseRay.ReachedDepth;
         WalkProfile = baseRay.WalkProfile;
+        WalkEndDistance = baseRay.WalkEndDistance;
+        WalkEndDepth = baseRay.WalkEndDepth;
         CapDistance = baseRay.CapDistance;
         DepthProfile = baseRay.DepthProfile;
         MidFactor = midFactor;

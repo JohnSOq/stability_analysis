@@ -249,13 +249,14 @@ firmly it holds the point among the other cantilevers. Without the cap node the 
 | Cap node | `CapDistance`, `CurlingPart` | The node the model puts on a cantilever where its curling part ends: where its unidirectional walk exceeds the contour bound, but not before the ray's exit - max(min(walk length, contour bound), exit), the walk length 0 where it carried the pivot no further. A switched ray keeps its own, or curls out to its exit where it did not walk. The curl acts from the free edge to here only. | 86da25989, max with the exit 2026-10-13 |
 | Curling part, non-curling part | | A cantilever's stretch from the free edge to the cap node, and the stretch beyond it. A cantilever whose walk stays within its contour bound curls all along. | 86da25989 |
 | Anchor path distance | `AnchorPathField` | The shortest horizontal length of a path through material from a cell of the top layer down to the probe depth - or the plate, on a part not yet that tall: sideways within a layer at the cost of the distance, down onto the same cell of the layer below for free, never up. 0 over a straight column of material, half the span in the middle of a bridge, about P / tan(angle) on a sloped wall. Kept for every cell of the newest analysed layer, layer by layer from the plate up, on a 0.5mm grid with the window's bottom moving in the ladder's 0.5mm steps; checked against a brute-force search. Used by anchor path switching. | 2026-10-13 |
+| Saved field | `savedFields`, `AnchorPathField.LayerDistances` | The anchor path distances of an analysed layer as they were when it was the newest - to probe depth below that layer, its window's bottom (`BottomHeight`) - kept for the analysed layers down to probe depth below the current top. A walk ending below the top layer is completed from the saved field of the layer at that height. The current window's own distances, to probe depth below the top layer, would need the field kept in step with the analysis instead of running ahead: about a minute more on GMPPU, nearly doubling the run. | 2026-10-14 |
 | Direct ray | | A ray that reaches probe depth itself, in the top layer or by its walk. It never switches: a direct connection is always used, however long. | 2026-10-13 |
-| Depth maximum | `GridRayCaster.DepthMaximaAlong` | A place along the ray, in the top layer, where the material under it stops getting deeper: the start of a plateau after a rise, or the exit. Only here may a ray switch. | 2026-10-13 |
-| Anchor path switching | `AnchorPathMode.SwitchRays` (default), `FindAnchorPathSwitches` | A ray that is not direct switches to its anchor path: at the depth maximum, with at least *3* melt-pool lips under it (`AnchorPathMinDepthLips`), where the length out to there plus the anchor path distance from there is shortest. The stiffness rule then decides whether it stays in the spider. `DryRun` only records the switches (`AnchorPathDryRun`); `Off` builds no field. | 2026-10-13, direct rays never switch 2026-10-13 |
-| Switch point | `at` | Where along the ray it switches: its cantilever's own depth profile ends here. | 2026-10-13 |
-| Switched cantilever | `SwitchToAnchorPath`, `ExtrapolateSwitchedDepth` | A switched ray's cantilever: its own depth profile out to the switch point, then a part as long as the anchor path distance, along which nothing is measured. Its depth there goes on straight from the switch point at the ray's own slope - switch depth over switch distance - but no steeper than the straight rise to probe depth at the path's end: the weaker of the two, so the cantilever is never taken stiffer. It curls out to the cap node of its own walk, or to its exit where it did not walk. | 2026-10-13, extrapolated 2026-10-13 |
+| Depth maximum | `GridRayCaster.DepthMaximaAlong` | A place along the ray, in the top layer, where the material under it stops getting deeper: the start of a plateau after a rise, or the exit. A ray that did not walk switches only here. | 2026-10-13 |
+| Anchor path switching, completion | `AnchorPathMode.SwitchRays` (default), `FindAnchorPathSwitches` | A ray that is not direct is completed by an anchor path from where it ends, with at least *3* melt-pool lips under it (`AnchorPathMinDepthLips`) - a ray pointing back out of the part ends right at its start, over the melt pool alone. A walked ray ends where its unidirectional walk did, at its first bend or where the wall ran out, at depth D: the path starts there, in the saved field of the layer at that height, its distance scaled by the share of that field's depth still to go down to the top layer's probe depth - (P - D) / P, half at D = P / 2, 1 on a part shorter than probe depth. A ray that did not walk switches at the depth maximum where the length out to there plus the anchor path distance from there is shortest. The stiffness rule then decides whether it stays in the spider. `DryRun` only records the switches (`AnchorPathDryRun`); `Off` builds no field. | 2026-10-13, direct rays never switch 2026-10-13, from the walk's end 2026-10-14 |
+| Switch point | `at` | Where along the ray it switches: the end of its walk, or the depth maximum in the top layer. Its own depth profile, and its walk, end here. | 2026-10-13 |
+| Switched cantilever, completed cantilever | `SwitchToAnchorPath` | A switched ray's cantilever: its own depth profile - and its walk, where it walked - out to the switch point, then a part as long as the path, along which nothing is measured. Its depth there goes on straight from the switch point at the ray's own slope - switch depth over switch distance - but no steeper than the straight rise to probe depth at the path's end: the weaker of the two, so the cantilever is never taken stiffer. At the path's end it steps down to probe depth: a path ends over material reaching straight down there, as a stem does. It curls out to the cap node of its own walk, or to its exit where it did not walk. | 2026-10-13, extrapolated 2026-10-13, walk kept and step at the end 2026-10-14 |
 | Tip stiffness | `RayCantileverAnalyser.TipStiffness` | How stiff a cantilever is against a vertical force at its tip, 12 I / L^3 (E = 1), from the same section the deflection is assembled from. | 2026-10-13 |
-| Stiffness rule | `KeepSwitchedAsStiffAsDirect` | A switched cantilever stays in the spider only if its tip stiffness is at least that of the stiffest direct ray of the point; without direct rays all stay. On GMPPU a 45 degree wall's paths (28mm, deep) stay beside a 22mm ray over a thin skin: 1.88 -> 0.027. The oblique rays of a knee or finger, whose paths only lead back to the support the straight-on ray stands on, stay out. Against the weakest direct ray instead the results were the same; the stiffest is the stricter, for now. | 2026-10-13 |
+| Stiffness rule, stiffness margin | `KeepSwitchedStifferThanDirect`, `AnchorPathStiffnessMargin` (*1.5*) | A switched cantilever stays in the spider only if its tip stiffness is clearly above that of the stiffest direct ray of the point - 1.5 times; without direct rays all stay. On GMPPU a 45 degree wall's paths (28mm, deep) stay beside a 22mm ray over a thin skin: 1.88 -> 0.027. The oblique rays of a knee or finger, whose paths only lead back to the support the straight-on ray stands on, come out about as stiff as it but carry far less load - curl only to their exit, no mid region - and stay out. Without the margin it decided on a near tie whether they joined: the 2D set went to 15-18% once they were completed from their walk's end. The 1.5 is chosen from the measured stiffness ratios, not fitted: the 2D copies lie below 1.1, a quarter of the GMPPU completions at 1.5 or more. | 2026-10-13, margin 2026-10-14 |
 | Mid region | | The top layer behind the cantilever's end. Along the ray it runs from the end to the exit; as an area (factorization, 3.3) it is everything from the split to the contour. A walked cantilever has none. | |
 | Span | `span` | The mid region's length along the ray. | |
 | Anchor rotation | theta, `GetAnchorRotation` | How far the mid region turns the cantilever's end when the sheet on it shrinks (3.2). Larger for a thinner root, growing with span until the span is a few root depths. | 2026-06 |
@@ -353,3 +354,32 @@ Renamed 2026-10-12 to the terms above, behaviour unchanged; older commits and no
 | `AddStiffnessAndRHS` | `AddCantilever` |
 | `hBase`, `midThickness`, `midHeight`, `hTip`, `midLength`, `layerDepth` | `rootDepth`, `rootDepth`, `rootDepth`, `lip`, `span`, `stableDepth` |
 | `selectedRaysAtTip`, `raysInAllDirections`, `origin` (the contour point, in the analyser) | `spider`, `pointRays`, `contourPoint` |
+
+---
+
+## 8. Ideas for later review
+
+Not in the model. Each with what prompted it, so it can be picked up again.
+
+### Melt-pool bridging: closing shallow gaps under new overhang (2026-10-14)
+
+**Seen on GMPPU (30um layers), around (-21.95, 68.21, z 104.45):** a support stands under the part with a tiny gap between the
+support's top and the part's underside - 0.06, 0.12, 0.24mm along the middle of the support strip, 0.54 and 0.81mm towards its
+ends. The model sees no contact: the part hangs over powder there and is only connected 30-60mm away, so the points above the
+contact get deflections around 0.15 where a supported 45 degree wall is expected.
+
+**Idea:** close vertical gaps under newly overhanging material when they are shallower than the powder melt-pool depth
+(`PowderMeltPoolDepth`, 0.3mm). The first layer melted over such a gap reaches that deep into the powder and fuses to the
+material below, so in the real build the gap is not there.
+
+**How:** on the slices, before the analysis. For each layer, the material that is new over the layer below (a polygon
+difference); where any layer within the threshold further down holds material under it again, fill the layers in between with
+that overlap. Every later step - depth map, walks, anchor paths - then sees the connection the same way. Cost: one polygon
+difference per layer plus a few small intersections where a gap closes; expected to be a few seconds on GMPPU.
+
+**To keep in mind:**
+- It closes any gap that shallow, not only between support and part: a part 0.2mm above another part is joined to it too,
+  which is what the melt pool would do.
+- The part's own lowest points beside a support stay first layers above powder and keep their high values; only the material
+  over the closed contact gets a direct connection down.
+- Threshold: the melt-pool depth, or a parameter of its own.
