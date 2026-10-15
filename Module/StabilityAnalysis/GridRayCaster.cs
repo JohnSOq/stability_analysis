@@ -670,6 +670,15 @@ public sealed class GridRayCaster
     // caster's SliceContactToleranceMm applies.
     private double ContactTolerance => Math.Max(RayGeometry.SliceContactToleranceMm, 3 * _map.Cell * _mmPerUnit);
 
+    /// <summary>
+    /// How far any march along a ray may go, in mm: the depth map's diagonal. The map covers the whole part, so no
+    /// ray inside it - in the top layer or walking down below it - is longer, and a ray ends where the part does:
+    /// at the contour, or where its walk stops. This bounds nothing the model sees; it keeps a march finite that
+    /// leaves the grid without crossing a boundary. Until 2026-10-15 rays were capped at 100mm instead, which cut short
+    /// the mid region of every ray running further than that, and lost the anchor of any lever longer than it.
+    /// </summary>
+    private double RayBoundMm => Math.Sqrt((double)_map.Nx * _map.Nx + (double)_map.Ny * _map.Ny) * _map.Cell * _mmPerUnit;
+
     /// <summary>Edge grids of the top layer's regions built beforehand, by region index - see EdgeGridOf.</summary>
     internal void UseRegionEdgeGrids(IReadOnlyDictionary<int, EdgeGrid> grids)
     {
@@ -1093,11 +1102,10 @@ public sealed class GridRayCaster
     /// it enters before it, where it enters that level, and whether that level reaches the exit - plus, kept on
     /// the ray for what follows, where it enters every other level.
     /// </summary>
-    public List<PointRays> CastRays(List<Point64> analysisPoints, LayerRegion region,
-        double maxRayLengthMm, int rayCount)
+    public List<PointRays> CastRays(List<Point64> analysisPoints, LayerRegion region, int rayCount)
     {
         var edgeGrid = EdgeGridOf(region);
-        double maxUnits = maxRayLengthMm / _mmPerUnit;
+        double maxUnits = RayBoundMm / _mmPerUnit;
         int levels = _levelDepth.Length;
         var results = new List<PointRays>(analysisPoints.Count);
 
@@ -1677,9 +1685,9 @@ public sealed class GridRayCaster
     /// marks that end, Ray.CapDistance.
     /// </summary>
     /// <param name="contourPaths">Per result, the contour path its analysis point was sampled from.</param>
-    public void WalkDownTiltedWalls(List<PointRays> results, List<Path64> contourPaths, double maxRayLengthMm,
-        double connectivityLayerDistanceMm)
+    public void WalkDownTiltedWalls(List<PointRays> results, List<Path64> contourPaths, double connectivityLayerDistanceMm)
     {
+        double rayBoundMm = RayBoundMm;
         if (_sliceDepth.Length == 0 || _levelDepth.Length == 0)
             return;
         bool exact = _layerGrid != null;
@@ -1697,14 +1705,14 @@ public sealed class GridRayCaster
             {
                 if (!ray.MaxDepthReachesExit || ray.MaxDepth <= 0 || ray.MaxDepth >= deepestLevel - RayGeometry.SliceContactToleranceMm)
                     continue;
-                double contourBound = Math.Min(contourBounds(i, ray.Orientation), maxRayLengthMm);
+                double contourBound = Math.Min(contourBounds(i, ray.Orientation), rayBoundMm);
 
                 var (dx, dy, _, _) = RayDirection(ray.Orientation);
-                var column = Column(origin, ray.Orientation, maxRayLengthMm);
+                var column = Column(origin, ray.Orientation, rayBoundMm);
                 int seedSlice = SliceIndexNearestDepth(ray.MaxDepth);
                 double reach;
                 bool seeded = exact
-                    ? ExactReach(_layerGrid!(_sliceLayer[seedSlice]), origin, dx, dy, ray.AnchorDistance + tol, maxRayLengthMm, out reach)
+                    ? ExactReach(_layerGrid!(_sliceLayer[seedSlice]), origin, dx, dy, ray.AnchorDistance + tol, rayBoundMm, out reach)
                     : column.Span(_sliceLayer[seedSlice], ray.AnchorDistance + tol, false, out _, out reach);
                 if (!seeded)
                     continue;
@@ -1724,9 +1732,9 @@ public sealed class GridRayCaster
                     if (exact)
                     {
                         var slice = _layerGrid!(_sliceLayer[s]);
-                        if (!ExactReach(slice, origin, dx, dy, reach + tol, maxRayLengthMm, out nextReach) || nextReach < trace.Entry - tol)
+                        if (!ExactReach(slice, origin, dx, dy, reach + tol, rayBoundMm, out nextReach) || nextReach < trace.Entry - tol)
                             break; // the wall ends here
-                        nextEntry = ExactConnectedEntry(slice, origin, dx, dy, trace.Entry, nextReach + tol, maxRayLengthMm);
+                        nextEntry = ExactConnectedEntry(slice, origin, dx, dy, trace.Entry, nextReach + tol, rayBoundMm);
                         if (double.IsNaN(nextEntry))
                             break;
                     }
@@ -1961,10 +1969,10 @@ public sealed class GridRayCaster
     /// <param name="contourPoints">Each result's contour point, the free edge its analysis point sits in from - see
     /// RayGeometry.FactorizeTipSide.</param>
     public List<FactorizedPointRays> Factorize(List<PointRays> originalResults, LayerRegion region,
-        int rayCount, double maxRayLengthMm, double contourOffset, IReadOnlyList<Point64>? contourPoints = null)
+        int rayCount, double contourOffset, IReadOnlyList<Point64>? contourPoints = null)
     {
         var edgeGrid = EdgeGridOf(region);
-        double maxUnits = maxRayLengthMm / _mmPerUnit;
+        double maxUnits = RayBoundMm / _mmPerUnit;
         double angleStep = Math.PI * 2 / rayCount;
         var cos = new double[rayCount];
         var sin = new double[rayCount];

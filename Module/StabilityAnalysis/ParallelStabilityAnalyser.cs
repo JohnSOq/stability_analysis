@@ -416,7 +416,7 @@ public class ParallelStabilityAnalyser
             time = System.Diagnostics.Stopwatch.GetTimestamp();
         }
         var analysisPointList = points.Select(t => t.analysisPoint).ToList();
-        var pointRays = grid.CastRays(analysisPointList, topLayerRegion, settings.MaxRayLengthMm, settings.RayCount);
+        var pointRays = grid.CastRays(analysisPointList, topLayerRegion, settings.RayCount);
         // Cap the lever here, before the factorization or the cantilever model look at these rays, so all
         // three agree on where the cantilever ends.
         foreach (var result in pointRays)
@@ -434,7 +434,7 @@ public class ParallelStabilityAnalyser
         for (int k = 0; k < points.Count; k++)
             contourPaths.Add(RayGeometry.PathContaining(contourPoints[points[k].contourPointIndex].contourPoint,
                 topLayerRegion.ContourAndHoles));
-        grid.WalkDownTiltedWalls(pointRays, contourPaths, settings.MaxRayLengthMm, ConnectivityLayerDistanceMm);
+        grid.WalkDownTiltedWalls(pointRays, contourPaths, ConnectivityLayerDistanceMm);
 
         // Which rays switch to an anchor path, with the walks done: only recorded in a dry run; otherwise each such
         // ray becomes a cantilever out to where it switches and on along its path. It curls as far as its own
@@ -489,7 +489,7 @@ public class ParallelStabilityAnalyser
 
         Lap("  spider + depth profiles");
         var edgePoints = points.Select(p => contourPoints[p.contourPointIndex].contourPoint).ToList();
-        var factorizedPointRays = grid.Factorize(spider, topLayerRegion, settings.RayCount, settings.MaxRayLengthMm, 0, edgePoints);
+        var factorizedPointRays = grid.Factorize(spider, topLayerRegion, settings.RayCount, 0, edgePoints);
 
         Lap("  factorize");
         for (int k = 0; k < points.Count; k++)

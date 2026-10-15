@@ -24,7 +24,7 @@ sections here too (W30w, W20a, Dome, T30m104): what the FE has beyond its sectio
 	K20m28           the 28mm one, the FE's lever part: the free edge walking 82mm out over 30mm of height, every 2mm
 	T25m4, T30m4     the 4mm knee again at 25 and 30 degrees: with K20m4 an angle sweep
 	T30m104          the 30 degree one on a 104mm core, as wide as the solid hollow cone on the plate: its meridian
-	                 section
+	                 section, 30mm tall like the cone, every 1mm up to 10mm and at the cone's FE heights 19.5 and 29.5
 	Tube16           a horizontal tube, bore 16mm and wall 2mm, its axis 5mm above the plate: the inner arch
 	                 closing over the bore, from where it is flatter than 45 degrees - steeper, the model counts
 	                 it self-supporting - every 0.5mm up to the crown on one leg, once on the other (L)
@@ -45,7 +45,8 @@ The scenario fits the single scale that best maps computed onto reference, and h
 "max off" at that scale, set as in FeReferenceSet: 1.1 times the point's deviation plus 3 points, so a point over
 its limit is one a change has made worse. The overall error is held to a ceiling set the same way. Taking each
 cantilever's stiffness terms from its own depth profile moved K30m2@3.75 from -7.5 to -9.5%, and its limit was set
-anew.
+anew. Dropping the 100mm cap on a ray's length gave the tall T30m104 points back the mid region behind their levers,
+T30m104@19.50 from -5.4 to -4.7% and T30m104@29.49 from -8.3 to -5.1%, and their limits were set anew.
 
 Background:
 	Given the measurement points
@@ -525,6 +526,8 @@ Background:
 		| T30m104@8.01  | taper_30deg_mid104mm_y2mm       |   117.874 |     1.000 |   8.01 | 0.0640026   | yes |      7% |
 		| T30m104@9.00  | taper_30deg_mid104mm_y2mm       |   119.588 |     1.000 |   9.00 | 0.0667978   | yes |      8% |
 		| T30m104@9.99  | taper_30deg_mid104mm_y2mm       |   121.303 |     1.000 |   9.99 | 0.0693487   | yes |      8% |
+		| T30m104@19.50 | taper_30deg_mid104mm_y2mm       |   137.775 |     1.000 |  19.50 | 0.0855359   | yes |      8% |
+		| T30m104@29.49 | taper_30deg_mid104mm_y2mm       |   155.078 |     1.000 |  29.49 | 0.0952575   | yes |     9% |
 		| Tube16@11.25  | tube_16mm_bore_y2mm             |     4.994 |     1.000 |  11.25 | 0.0124331   | yes |     22% |
 		| Tube16@11.76  | tube_16mm_bore_y2mm             |     4.278 |     1.000 |  11.76 | 0.0164484   | yes |     18% |
 		| Tube16@12.24  | tube_16mm_bore_y2mm             |     3.403 |     1.000 |  12.24 | 0.0235187   | yes |     10% |

@@ -19,7 +19,7 @@ namespace TestStabilityAnalysis
             // A 2mm finger at 20 degrees: the ray crosses it and reaches 5.85mm where it leaves the top layer. Walked,
             // the same ray runs on down the wall past its cap, under powder, to a stem 30mm deep. Alone, nothing
             // loads the part past the cap, so only the curl of the part before it moves the tip, whatever lies beyond.
-            var settings = new StabilityAnalysisSettings(1, new ProcessParameters { PowderMeltPoolDepth = 0.3, SolidMeltPoolDepths = 0.1, totalShrinkage = 0.013 }, 1000, 0.1, 30, 100);
+            var settings = new StabilityAnalysisSettings(1, new ProcessParameters { PowderMeltPoolDepth = 0.3, SolidMeltPoolDepths = 0.1, totalShrinkage = 0.013 }, 1000, 0.1, 30);
             var analysisPoint = new Point64(300, 0);
             var contourPoint = new Point64(0, 0);
             double exit = 2.13, depth = 5.85;

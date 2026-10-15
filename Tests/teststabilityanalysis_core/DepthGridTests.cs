@@ -19,7 +19,7 @@ namespace TestStabilityAnalysis
         private static StabilityAnalysisSettings Settings()
         {
             var process = new ProcessParameters { PowderMeltPoolDepth = 0.3, SolidMeltPoolDepths = 0.1, totalShrinkage = 0.013 };
-            return new StabilityAnalysisSettings(midDeformationScale: 1, process, anchorDistanceCapMm: 1000.0, 0.1, 30, 100)
+            return new StabilityAnalysisSettings(midDeformationScale: 1, process, anchorDistanceCapMm: 1000.0, 0.1, 30)
             {
                 RayCount = 40,
                 SanitizeLayerGeometry = false,
@@ -172,7 +172,7 @@ namespace TestStabilityAnalysis
                 j => grids.TryGetValue(j, out var g) ? g : grids[j] = new EdgeGrid(paths[j]));
             var region = LayerRegion.CreateConnectionRegions(paths[top]).Single();
             var origin = new Point64((long)Math.Round(x / MmPerUnit), (long)Math.Round(y / MmPerUnit));
-            var cast = caster.CastRays(new List<Point64> { origin }, region, 100, 40);
+            var cast = caster.CastRays(new List<Point64> { origin }, region, 40);
             caster.ResolveRampEndDepths(cast, ParallelStabilityAnalyser.RampFlatToleranceMm, ParallelStabilityAnalyser.KneeMinLevelsBelowOwnDepth);
             caster.FindDepthFalls(cast, new HashSet<Ray>(), ParallelStabilityAnalyser.RampFlatToleranceMm, ParallelStabilityAnalyser.KneeMinLevelsBelowOwnDepth);
             return cast[0].Rays.Single(r => Math.Abs(r.Orientation - Math.PI) < 1e-9);

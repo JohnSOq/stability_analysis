@@ -119,16 +119,6 @@ public class StabilityAnalysisSettings
     /// <summary>Number of directions in each ray fan. Also the resolution of the shrinkage factorization.</summary>
     public int RayCount = 40;
 
-    /// <summary>
-    /// Ray casts are capped at this length, in mm. The model deliberately looks at LOCAL support only - it is
-    /// a stability index, not an FE deformation solve - so material further away is not expected to influence
-    /// a point. Shortening it was evaluated as a performance measure and rejected: with the clip region
-    /// pre-processed once per batch it is only worth ~1.35x even on the heaviest layer, while a 50mm cap
-    /// perturbed results by up to 0.05 - half the 0.1 deformation threshold decisions are made on - and
-    /// flipped a handful of points, always from unstable to stable.
-    /// </summary>
-    public double MaxRayLengthMm;
-
     /// <summary>Cell size of the depth map the rays are cast on, in mm - see GridRayCaster.</summary>
     public double DepthGridCellMm = 0.05;
 
@@ -166,14 +156,13 @@ public class StabilityAnalysisSettings
     public double AnchorPathCellMm = 0.5;
 
     public StabilityAnalysisSettings(double midDeformationScale, ProcessParameters processParameters,
-        double anchorDistanceCapMm, double analysisLayerHeightMm, double probeWindowMm, double maxRayLengthMm)
+        double anchorDistanceCapMm, double analysisLayerHeightMm, double probeWindowMm)
     {
         MidDeformationScale = midDeformationScale;
         ProcessParameters = processParameters;
         AnchorDistanceCapMm = anchorDistanceCapMm;
         AnalysisLayerHeightMm = analysisLayerHeightMm;
         ProbeWindowMm = probeWindowMm;
-        MaxRayLengthMm = maxRayLengthMm;
     }
 }
 
