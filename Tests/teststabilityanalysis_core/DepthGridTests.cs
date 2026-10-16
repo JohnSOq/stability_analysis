@@ -173,8 +173,8 @@ namespace TestStabilityAnalysis
             var region = LayerRegion.CreateConnectionRegions(paths[top]).Single();
             var origin = new Point64((long)Math.Round(x / MmPerUnit), (long)Math.Round(y / MmPerUnit));
             var cast = caster.CastRays(new List<Point64> { origin }, region, 40);
-            caster.ResolveRampEndDepths(cast, ParallelStabilityAnalyser.RampFlatToleranceMm, ParallelStabilityAnalyser.KneeMinLevelsBelowOwnDepth);
-            caster.FindDepthFalls(cast, new HashSet<Ray>(), ParallelStabilityAnalyser.RampFlatToleranceMm, ParallelStabilityAnalyser.KneeMinLevelsBelowOwnDepth);
+            caster.ResolveRampEndDepths(cast);
+            caster.FindDepthFalls(cast, new HashSet<Ray>());
             return cast[0].Rays.Single(r => Math.Abs(r.Orientation - Math.PI) < 1e-9);
         }
 

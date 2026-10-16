@@ -424,7 +424,7 @@ public class ParallelStabilityAnalyser
                 ray.CappedAnchorDistance = Math.Min(ray.AnchorDistance, settings.AnchorDistanceCapMm);
 
         Lap("  cast rays");
-        grid.ResolveRampEndDepths(pointRays, RampFlatToleranceMm, KneeMinLevelsBelowOwnDepth);
+        grid.ResolveRampEndDepths(pointRays);
 
         // Rays on a thin tilted wall pivot where the wall reaches its base, not at the wall's inner face. The
         // walk also tells how deep each ray really reaches, which picks the spider below; and where it runs on
@@ -464,7 +464,7 @@ public class ParallelStabilityAnalyser
 
         // Where the depth under a cantilever falls back before its anchor - over a support or a rib under it - and
         // then its depth profile between tip and anchor, where the underside is curved rather than flat.
-        grid.FindDepthFalls(spider, switched, RampFlatToleranceMm, KneeMinLevelsBelowOwnDepth);
+        grid.FindDepthFalls(spider, switched);
         var profileFractions = settings.DepthProfile == DepthProfileResolution.TwoSamples ? ProfileSampleFractions : null;
         grid.SampleDepthProfiles(spider, profileFractions);
 
@@ -747,15 +747,12 @@ public class ParallelStabilityAnalyser
     }
 
 
-    // How far below a ray's own maximum depth a detected knee has to sit, in ladder levels, before it counts
-    // as a body rather than the ray's own taper resuming. One level is what every ray produces; a real knee
-    // is several.
-    internal const double KneeMinLevelsBelowOwnDepth = 1.5;
 
+    // How far before its anchor a ray may enter a level and still count as entering it at the anchor, the cliff into a
+    // deeper body - see GridRayCaster.HeldLevelBeforeCliff: one melt track's width. A real cliff is that blurred in the
+    // part, and a cell or three on the depth grid.
+    internal const double CliffWindowMm = 0.15;
 
-    // A cut-off counts as having moved a ray's anchor, or as having dropped below its own depth, only beyond
-    // this. Coordinates are quantised to 1um, so anything at that scale is noise rather than a real shift.
-    internal const double RampFlatToleranceMm = 0.02;
 
     /// <summary>
     /// Where a contour point is analysed from - a little inside the contour, along its inward normal - or, where the

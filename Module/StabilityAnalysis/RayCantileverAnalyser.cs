@@ -153,10 +153,10 @@ public class RayCantileverAnalyser
             depthAtEnd = ray.WalkDepth;
         }
 
-        // A ray whose depth profile was sampled between tip and anchor, or whose walk recorded one past it,
-        // follows that profile rather than a straight taper - see GridRayCaster.SampleDepthProfiles,
-        // Ray.WalkProfile and ProfiledSection.
-        if (ray.DepthProfile is { Length: > 0 } || ray.WalkProfile != null)
+        // A ray whose depth profile was sampled between tip and anchor, or whose walk recorded one past it, or that
+        // reaches its anchor in a cliff, follows that profile rather than a straight taper - see
+        // GridRayCaster.SampleDepthProfiles, Ray.WalkProfile, Ray.HeldDepth and ProfiledSection.
+        if (ray.DepthProfile is { Length: > 0 } || ray.WalkProfile != null || !double.IsNaN(ray.HeldDepth))
             return ProfiledSection(ray, settings, endDistance, edgeBehind, anchorDistance, rampDepth);
 
         // Everything above is measured from the analysis point, which sits contourOffset in from the edge.
@@ -326,6 +326,9 @@ public class RayCantileverAnalyser
             if (s1 > s0 && d1 > d0)
                 anchorDepth = Math.Clamp(d1 + (d1 - d0) / (s1 - s0) * (edgeBehind + anchorDistance - s1), rampDepth, nextDepth);
         }
+        // A cliff at the anchor: the ray holds a shallower depth right up to it, and steps down there - see Ray.HeldDepth.
+        if (!ray.DepthProfileFalls && !double.IsNaN(ray.HeldDepth) && ray.HeldDepth < anchorDepth)
+            profile.Add((edgeBehind + anchorDistance, Math.Max(ray.HeldDepth, profile[^1].depth)));
         profile.Add((edgeBehind + anchorDistance, anchorDepth));
         // A walked ray carries on down its wall as the walk found it, which ends at (WalkLength, WalkDepth). A
         // wall that stays thin and then drops into a stem stays thin up to the stem; a straight line to the

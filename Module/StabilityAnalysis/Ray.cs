@@ -20,20 +20,19 @@ public class Ray
     public bool MaxDepthReachesExit;
 
     /// <summary>
-    /// Depth at which this ray's own taper stops rising, i.e. the last depth reached strictly nearer than
-    /// the anchor. Where a thin feature runs into a much deeper body - a finger growing off a block - the
-    /// depths from here up to MaxDepth are all first reached at the same distance, because the ladder
-    /// regions are nested and the body sits inside every one of them. That plateau is the body, not the
-    /// feature, so taking MaxDepth as the far end of the taper smears the body's depth back along the
-    /// feature and makes it far too stiff. Equals MaxDepth when there is no such plateau, which is the
-    /// ordinary tapered overhang.
+    /// Depth at which this ray's own taper stops rising: where a thin feature runs into a much deeper body - a finger
+    /// growing off a block - the depth it holds up to that cliff, the deeper levels all first reached at the anchor
+    /// because the ladder regions are nested and the body sits inside every one of them. That plateau is the body,
+    /// not the feature, so taking MaxDepth as the far end of the taper smears the body's depth back along the
+    /// feature and makes it far too stiff. Equals MaxDepth when there is no such plateau, which is the ordinary
+    /// tapered overhang. See GridRayCaster.ResolveRampEndDepths.
     /// </summary>
     public double RampEndDepth;
 
     /// <summary>
-    /// Where RampEndDepth is a knee, the probe level just deeper than it: the ray only reached that level at its
+    /// Where RampEndDepth ends in a cliff, the probe level just deeper than it: the ray only reached that level at its
     /// anchor, the cliff into the body, so the taper's depth at the anchor lies between the two. Infinite where
-    /// there is no knee.
+    /// there is no cliff.
     /// </summary>
     public double RampNextDepth = double.PositiveInfinity;
 
@@ -107,6 +106,16 @@ public class Ray
     /// thinning again behind it - so that it steps down where it does, rather than only ever deepening.
     /// </summary>
     public bool DepthProfileFalls;
+
+    /// <summary>
+    /// Where the ray reaches its ramp depth in a cliff at its anchor, the depth it holds right up to the cliff: the
+    /// deepest level it entered before the anchor, the levels between that and the ramp depth all entered at the
+    /// anchor at once - 0 where that is the top layer itself, a skin thinner than the first level. NaN where the ray
+    /// deepens on a ramp. A thin skin running into a deep wall otherwise had no sample between tip and anchor - the
+    /// skin's levels are entered at the start, the wall's at the anchor - and became a straight taper from the tip
+    /// down to the wall's foot, a solid wedge thousands of times too stiff.
+    /// </summary>
+    public double HeldDepth = double.NaN;
 
     /// <summary>
     /// For every level of the depth ladder, deepest first, where along the ray it is first entered, or +infinity,
@@ -198,6 +207,7 @@ public class FactorizedRay : Ray
         CapDistance = baseRay.CapDistance;
         DepthProfile = baseRay.DepthProfile;
         DepthProfileFalls = baseRay.DepthProfileFalls;
+        HeldDepth = baseRay.HeldDepth;
         MidRegionLimit = baseRay.MidRegionLimit;
         MidFactor = midFactor;
         CenterFactor = centerFactor;

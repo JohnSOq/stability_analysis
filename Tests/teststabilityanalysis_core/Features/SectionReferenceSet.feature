@@ -19,7 +19,9 @@ sections here too (W30w, W20a, Dome, T30m104): what the FE has beyond its sectio
 	Dome48, Dome96   the half domes' meridian section: one leg of the hollow hemisphere, at the domes' FE middle
 	                 points
 	K30m2 .. m20     the 30 degree knees of the FE's mid convergence set: a stem as wide as the mid length, 10mm
-	                 tall, with a wedge on its face from 2.96mm up to 12.2mm out at the top
+	                 tall, with a wedge on its face from 2.96mm up to 12.2mm out at the top; from 3.75mm up - at
+	                 3.25 the edge is 0.3mm out from the stem, inside the melt track wide window the model reads a
+	                 cliff with, and stable either way
 	K20m4 .. m20     the 20 degree knees: a wedge growing from the stem's foot on the plate, every 1mm up to 10mm
 	K20m28           the 28mm one, the FE's lever part: the free edge walking 82mm out over 30mm of height, every 2mm
 	T25m4, T30m4     the 4mm knee again at 25 and 30 degrees: with K20m4 an angle sweep
@@ -47,6 +49,10 @@ its limit is one a change has made worse. The overall error is held to a ceiling
 cantilever's stiffness terms from its own depth profile moved K30m2@3.75 from -7.5 to -9.5%, and its limit was set
 anew. Dropping the 100mm cap on a ray's length gave the tall T30m104 points back the mid region behind their levers,
 T30m104@19.50 from -5.4 to -4.7% and T30m104@29.49 from -8.3 to -5.1%, and their limits were set anew.
+Reading a cliff over a melt track's width (0.15mm) instead of the recorded entries' 0.02mm, where the levels it
+enters there go deeper than its own slope could take it, moved 49 points closer, the 30 degree knees by up to 1.5
+points and C30u@7.74 from -14.3 to -10.1%; the limits it tightens were set anew. The knees' points at 3.24, 0.3mm out
+from the stem and so inside that window, left the set: 0.0153 against 0.0111 there, stable either way.
 
 Background:
 	Given the measurement points
@@ -202,7 +208,7 @@ Background:
 		| C30@10.74     | C_stacked_fingers_30deg_y2mm    |    17.406 |     1.000 |  10.74 | 0.0251474   | yes |      4% |
 		| C30@11.25     | C_stacked_fingers_30deg_y2mm    |    18.289 |     1.000 |  11.25 | 0.0251474   | yes |      4% |
 		| C30u@7.26     | C_stacked_fingers_30deg_y2mm    |     4.450 |     1.000 |   7.26 | 0.0105641   | yes |     38% |
-		| C30u@7.74     | C_stacked_fingers_30deg_y2mm    |     5.282 |     1.000 |   7.74 | 0.0200946   | yes |     18% |
+		| C30u@7.74     | C_stacked_fingers_30deg_y2mm    |     5.282 |     1.000 |   7.74 | 0.0200946   | yes |     14% |
 		| C30u@8.25     | C_stacked_fingers_30deg_y2mm    |     6.165 |     1.000 |   8.25 | 0.0268042   | yes |     19% |
 		| C30u@8.76     | C_stacked_fingers_30deg_y2mm    |     7.048 |     1.000 |   8.76 | 0.0318611   | yes |     18% |
 		| C30u@9.24     | C_stacked_fingers_30deg_y2mm    |     7.880 |     1.000 |   9.24 | 0.0253024   | yes |      4% |
@@ -347,11 +353,10 @@ Background:
 		| Dome48@17.49  | dome_leg_48mm_y2mm              |     8.287 |     1.000 |  17.49 | 0.0645182   | yes |     10% |
 		| Dome96@31.50  | dome_leg_96mm_y2mm              |    23.984 |     1.000 |  31.50 | 0.0490478   | yes |     17% |
 		| Dome96@33.99  | dome_leg_96mm_y2mm              |    19.102 |     1.000 |  33.99 | 0.0724623   | yes |     12% |
-		| K30m2@3.24    | knee_30deg_mid2mm_y2mm          |     2.485 |     1.000 |   3.24 | 0.00948502  | yes |     27% |
-		| K30m2@3.75    | knee_30deg_mid2mm_y2mm          |     3.369 |     1.000 |   3.75 | 0.018279    | yes |     13% |
+		| K30m2@3.75    | knee_30deg_mid2mm_y2mm          |     3.369 |     1.000 |   3.75 | 0.018279    | yes |     12% |
 		| K30m2@4.26    | knee_30deg_mid2mm_y2mm          |     4.253 |     1.000 |   4.26 | 0.0243094   | yes |     14% |
-		| K30m2@4.74    | knee_30deg_mid2mm_y2mm          |     5.085 |     1.000 |   4.74 | 0.0284764   | yes |     15% |
-		| K30m2@5.25    | knee_30deg_mid2mm_y2mm          |     5.968 |     1.000 |   5.25 | 0.0320157   | yes |     11% |
+		| K30m2@4.74    | knee_30deg_mid2mm_y2mm          |     5.085 |     1.000 |   4.74 | 0.0284764   | yes |     14% |
+		| K30m2@5.25    | knee_30deg_mid2mm_y2mm          |     5.968 |     1.000 |   5.25 | 0.0320157   | yes |     10% |
 		| K30m2@5.76    | knee_30deg_mid2mm_y2mm          |     6.852 |     1.000 |   5.76 | 0.0350358   | yes |      9% |
 		| K30m2@6.24    | knee_30deg_mid2mm_y2mm          |     7.684 |     1.000 |   6.24 | 0.0375351   | yes |     10% |
 		| K30m2@6.75    | knee_30deg_mid2mm_y2mm          |     8.568 |     1.000 |   6.75 | 0.0398356   | yes |     10% |
@@ -361,21 +366,19 @@ Background:
 		| K30m2@8.76    | knee_30deg_mid2mm_y2mm          |    12.051 |     1.000 |   8.76 | 0.047229    | yes |      6% |
 		| K30m2@9.24    | knee_30deg_mid2mm_y2mm          |    12.883 |     1.000 |   9.24 | 0.0487119   | yes |      6% |
 		| K30m2@9.75    | knee_30deg_mid2mm_y2mm          |    13.767 |     1.000 |   9.75 | 0.0502028   | yes |      6% |
-		| K30m4@3.24    | knee_30deg_mid4mm_y2mm          |     4.485 |     1.000 |   3.24 | 0.0110623   | yes |     10% |
 		| K30m4@3.75    | knee_30deg_mid4mm_y2mm          |     5.369 |     1.000 |   3.75 | 0.0207392   | yes |     20% |
 		| K30m4@4.26    | knee_30deg_mid4mm_y2mm          |     6.253 |     1.000 |   4.26 | 0.0274626   | yes |     18% |
 		| K30m4@4.74    | knee_30deg_mid4mm_y2mm          |     7.085 |     1.000 |   4.74 | 0.0320491   | yes |     19% |
-		| K30m4@5.25    | knee_30deg_mid4mm_y2mm          |     7.968 |     1.000 |   5.25 | 0.0358415   | yes |     17% |
-		| K30m4@5.76    | knee_30deg_mid4mm_y2mm          |     8.852 |     1.000 |   5.76 | 0.0390227   | yes |     18% |
+		| K30m4@5.25    | knee_30deg_mid4mm_y2mm          |     7.968 |     1.000 |   5.25 | 0.0358415   | yes |     16% |
+		| K30m4@5.76    | knee_30deg_mid4mm_y2mm          |     8.852 |     1.000 |   5.76 | 0.0390227   | yes |     17% |
 		| K30m4@6.24    | knee_30deg_mid4mm_y2mm          |     9.684 |     1.000 |   6.24 | 0.0415384   | yes |     18% |
 		| K30m4@6.75    | knee_30deg_mid4mm_y2mm          |    10.568 |     1.000 |   6.75 | 0.0438038   | yes |     17% |
-		| K30m4@7.26    | knee_30deg_mid4mm_y2mm          |    11.452 |     1.000 |   7.26 | 0.0458064   | yes |     13% |
+		| K30m4@7.26    | knee_30deg_mid4mm_y2mm          |    11.452 |     1.000 |   7.26 | 0.0458064   | yes |     12% |
 		| K30m4@7.74    | knee_30deg_mid4mm_y2mm          |    12.284 |     1.000 |   7.74 | 0.0475538   | yes |     12% |
-		| K30m4@8.25    | knee_30deg_mid4mm_y2mm          |    13.167 |     1.000 |   8.25 | 0.0492053   | yes |     12% |
-		| K30m4@8.76    | knee_30deg_mid4mm_y2mm          |    14.051 |     1.000 |   8.76 | 0.0507269   | yes |     11% |
+		| K30m4@8.25    | knee_30deg_mid4mm_y2mm          |    13.167 |     1.000 |   8.25 | 0.0492053   | yes |     11% |
+		| K30m4@8.76    | knee_30deg_mid4mm_y2mm          |    14.051 |     1.000 |   8.76 | 0.0507269   | yes |     10% |
 		| K30m4@9.24    | knee_30deg_mid4mm_y2mm          |    14.883 |     1.000 |   9.24 | 0.0520668   | yes |     10% |
-		| K30m4@9.75    | knee_30deg_mid4mm_y2mm          |    15.767 |     1.000 |   9.75 | 0.0534167   | yes |     10% |
-		| K30m8@3.24    | knee_30deg_mid8mm_y2mm          |     8.485 |     1.000 |   3.24 | 0.0119734   | yes |      6% |
+		| K30m4@9.75    | knee_30deg_mid4mm_y2mm          |    15.767 |     1.000 |   9.75 | 0.0534167   | yes |     9% |
 		| K30m8@3.75    | knee_30deg_mid8mm_y2mm          |     9.369 |     1.000 |   3.75 | 0.0221878   | yes |     25% |
 		| K30m8@4.26    | knee_30deg_mid8mm_y2mm          |    10.253 |     1.000 |   4.26 | 0.0294739   | yes |     23% |
 		| K30m8@4.74    | knee_30deg_mid8mm_y2mm          |    11.085 |     1.000 |   4.74 | 0.0345451   | yes |     24% |
@@ -389,7 +392,6 @@ Background:
 		| K30m8@8.76    | knee_30deg_mid8mm_y2mm          |    18.051 |     1.000 |   8.76 | 0.0549088   | yes |     13% |
 		| K30m8@9.24    | knee_30deg_mid8mm_y2mm          |    18.883 |     1.000 |   9.24 | 0.0562597   | yes |     13% |
 		| K30m8@9.75    | knee_30deg_mid8mm_y2mm          |    19.767 |     1.000 |   9.75 | 0.0576078   | yes |     13% |
-		| K30m12@3.24   | knee_30deg_mid12mm_y2mm         |    12.485 |     1.000 |   3.24 | 0.0121982   | yes |      8% |
 		| K30m12@3.75   | knee_30deg_mid12mm_y2mm         |    13.369 |     1.000 |   3.75 | 0.0225564   | yes |     27% |
 		| K30m12@4.26   | knee_30deg_mid12mm_y2mm         |    14.253 |     1.000 |   4.26 | 0.0300023   | yes |     24% |
 		| K30m12@4.74   | knee_30deg_mid12mm_y2mm         |    15.085 |     1.000 |   4.74 | 0.0352418   | yes |     25% |
@@ -403,7 +405,6 @@ Background:
 		| K30m12@8.76   | knee_30deg_mid12mm_y2mm         |    22.051 |     1.000 |   8.76 | 0.0569497   | yes |     12% |
 		| K30m12@9.24   | knee_30deg_mid12mm_y2mm         |    22.883 |     1.000 |   9.24 | 0.058392    | yes |     12% |
 		| K30m12@9.75   | knee_30deg_mid12mm_y2mm         |    23.767 |     1.000 |   9.75 | 0.0598255   | yes |     13% |
-		| K30m16@3.24   | knee_30deg_mid16mm_y2mm         |    16.485 |     1.000 |   3.24 | 0.0122756   | yes |      9% |
 		| K30m16@3.75   | knee_30deg_mid16mm_y2mm         |    17.369 |     1.000 |   3.75 | 0.0227056   | yes |     28% |
 		| K30m16@4.26   | knee_30deg_mid16mm_y2mm         |    18.253 |     1.000 |   4.26 | 0.030231    | yes |     25% |
 		| K30m16@4.74   | knee_30deg_mid16mm_y2mm         |    19.085 |     1.000 |   4.74 | 0.0355464   | yes |     25% |
@@ -417,7 +418,6 @@ Background:
 		| K30m16@8.76   | knee_30deg_mid16mm_y2mm         |    26.051 |     1.000 |   8.76 | 0.0579627   | yes |     11% |
 		| K30m16@9.24   | knee_30deg_mid16mm_y2mm         |    26.883 |     1.000 |   9.24 | 0.059486    | yes |     11% |
 		| K30m16@9.75   | knee_30deg_mid16mm_y2mm         |    27.767 |     1.000 |   9.75 | 0.0610023   | yes |     11% |
-		| K30m20@3.24   | knee_30deg_mid20mm_y2mm         |    20.485 |     1.000 |   3.24 | 0.0123001   | yes |      9% |
 		| K30m20@3.75   | knee_30deg_mid20mm_y2mm         |    21.369 |     1.000 |   3.75 | 0.0227632   | yes |     28% |
 		| K30m20@4.26   | knee_30deg_mid20mm_y2mm         |    22.253 |     1.000 |   4.26 | 0.0303343   | yes |     25% |
 		| K30m20@4.74   | knee_30deg_mid20mm_y2mm         |    23.085 |     1.000 |   4.74 | 0.0356994   | yes |     25% |

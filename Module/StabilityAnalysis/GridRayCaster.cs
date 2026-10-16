@@ -1158,7 +1158,7 @@ public sealed class GridRayCaster
     /// rib under a cantilever, the material deepens and thins again behind it. Fills Ray.DepthSteps and
     /// Ray.LevelFinalEntry for every ray it does so on and resolves its ramp end again on the final entries - see
     /// ResolveRampEndDepths. The first entries alone say a level holds from where it is first entered on, which
-    /// carried a bump's depth all the way to the anchor and put the knee into it. A ray that only deepens - nearly
+    /// carried a bump's depth all the way to the anchor and put the ramp end into it. A ray that only deepens - nearly
     /// all of them - is left as it was. The rays in skip are left alone: switched rays, whose anchor the switch set.
     ///
     /// The cells along the ray say how deep it is. Where one is clearly shallower than the first entries say -
@@ -1168,7 +1168,7 @@ public sealed class GridRayCaster
     /// to DepthStepMm - a cliff's levels all at once where they change together. Only the spider's rays: on GMPPU,
     /// done for every ray cast, it made the whole analysis 13 times slower.
     /// </summary>
-    public void FindDepthFalls(List<PointRays> results, ISet<Ray> skip, double rampFlatToleranceMm, double kneeMinLevelsBelowOwnDepth)
+    public void FindDepthFalls(List<PointRays> results, ISet<Ray> skip)
     {
         if (_layerGrid == null)
             return;
@@ -1182,7 +1182,7 @@ public sealed class GridRayCaster
                     continue;
                 ray.RampEndDepth = ray.MaxDepth;
                 ray.RampNextDepth = double.PositiveInfinity;
-                ResolveRampEnd(ray, rampFlatToleranceMm, kneeMinLevelsBelowOwnDepth);
+                ResolveRampEnd(ray);
             }
     }
 
@@ -1764,72 +1764,34 @@ public sealed class GridRayCaster
     /// <summary>
     /// Fills Ray.RampEndDepth. A ray's depth profile rises while it is still inside the feature it started on and
     /// then goes flat as soon as it meets something deep, because the ladder levels are nested and a deep body lies
-    /// inside every level above it. That plateau is the body, not the feature, and taking MaxDepth as the far end of
-    /// the taper would smear the body's depth back along it.
+    /// inside every level above it: the levels between the feature's depth and the body's are all entered at once, at
+    /// the anchor - a cliff. That plateau is the body, not the feature, and taking MaxDepth as the far end of the taper
+    /// would smear the body's depth back along it.
     ///
-    /// The ladder cut at level c leaves the ray at the deepest level it reached among those at or above c - which,
-    /// the levels being nested, is its own deepest level or c itself - entered where the march already recorded; the
-    /// knee is the deepest cut that still moves the ray's anchor. Each ray is judged against its own maximum depth,
-    /// not the ladder's deepest level: a cut above a ray's maximum tells nothing, and gating on the ladder's floor
-    /// instead skipped every ray that stopped even one level short of it, which at a coarse deep resolution is a
-    /// tenth of a millimetre and cost whole regions their knee.
+    /// The ramp ends at the depth the ray holds up to the cliff: the deepest level it entered before its anchor, where
+    /// the levels entered at the anchor go deeper than its own slope could take it - see HeldLevelBeforeCliff. Read on
+    /// the levels' final entries, so a bump in front of the body is not its cliff. Until 2026-10-16 a binary search over the
+    /// ladder cuts found the ramp end as the deepest cut that still moved the anchor, the knee, held at least 1.5
+    /// levels below the ray's own depth. On every reference point the two give the same depth; the search flipped
+    /// between the skin and the wall's foot from one layer to the next where a thin skin ran into a thin deep wall.
     /// </summary>
-    public void ResolveRampEndDepths(List<PointRays> results, double rampFlatToleranceMm, double kneeMinLevelsBelowOwnDepth)
+    public void ResolveRampEndDepths(List<PointRays> results)
     {
         foreach (var result in results)
             foreach (var ray in result.Rays)
-                ResolveRampEnd(ray, rampFlatToleranceMm, kneeMinLevelsBelowOwnDepth);
+                ResolveRampEnd(ray);
     }
 
-    // One ray's ramp end - see ResolveRampEndDepths - on where each level holds on to the anchor: a bump in front of
-    // the body is not its knee.
-    private void ResolveRampEnd(Ray ray, double rampFlatToleranceMm, double kneeMinLevelsBelowOwnDepth)
+    // One ray's ramp end - see ResolveRampEndDepths.
+    private void ResolveRampEnd(Ray ray)
     {
-        int levels = _levelDepth.Length;
-        if (levels < 3 || _levelDepth[0] <= 0)
-            return;
-        int lastCut = levels - 2;
         if (ray.MaxDepth <= 0 || ray.LevelEntry == null)
             return;
-        var entry = ray.LevelFinalEntry ?? ray.LevelEntry;
-        double own = ray.AnchorDistance;
-        int reached = Array.FindIndex(entry, e => !double.IsPositiveInfinity(e));
-        if (reached < 0)
-            return;
-
-        bool Moved(int cut)
+        int held = HeldLevelBeforeCliff(ray, ray.LevelFinalEntry ?? ray.LevelEntry, ray.MaxDepth);
+        if (held > 0)
         {
-            if (cut <= 0)
-                return false;
-            int level = Math.Max(reached, cut);
-            return _levelDepth[level] > 0 && entry[level] < ray.ExitDistance
-                   && entry[level] < own - rampFlatToleranceMm;
-        }
-
-        int maxLevel = 0;
-        while (maxLevel < levels - 1 && _levelDepth[maxLevel] > ray.MaxDepth + rampFlatToleranceMm)
-            maxLevel++;
-        int probe = maxLevel + 1;
-        if (probe > levels - 2 || Moved(probe))
-            return;   // still on its own taper
-        if (!Moved(lastCut))
-            return;
-
-        int lo = 0, hi = lastCut;
-        while (hi - lo > 1)
-        {
-            int mid = (lo + hi) / 2;
-            if (Moved(mid)) hi = mid; else lo = mid;
-        }
-
-        if (hi < 1)
-            return;
-        double kneeDepth = _levelDepth[hi];
-        double levelHere = _levelDepth[hi - 1] - kneeDepth;
-        if (kneeDepth < ray.MaxDepth - kneeMinLevelsBelowOwnDepth * levelHere)
-        {
-            ray.RampEndDepth = kneeDepth;
-            ray.RampNextDepth = _levelDepth[hi - 1];
+            ray.RampEndDepth = _levelDepth[held];
+            ray.RampNextDepth = _levelDepth[held - 1];
         }
     }
 
@@ -1870,6 +1832,7 @@ public sealed class GridRayCaster
                     continue;
                 }
                 var entries = ray.LevelFinalEntry ?? ray.LevelEntry;
+                ray.HeldDepth = HeldBeforeCliff(ray, entries, rampDepth);
                 var samples = new List<(double, double)>();
                 void Sample(int level)
                 {
@@ -1898,6 +1861,50 @@ public sealed class GridRayCaster
                     ray.DepthProfile = samples.OrderBy(t => t.Item1).ThenByDescending(t => t.Item2).ToArray();
             }
         }
+    }
+
+    // The depth a ray holds up to a cliff at its anchor - see Ray.HeldDepth. NaN for no cliff.
+    private double HeldBeforeCliff(Ray ray, double[] entries, double rampDepth)
+    {
+        int held = HeldLevelBeforeCliff(ray, entries, rampDepth);
+        return held >= 0 ? _levelDepth[held] : double.NaN;
+    }
+
+    // The level a ray holds up to a cliff at its anchor, -1 for no cliff. The levels shallower than the ramp depth that
+    // the ray enters within CliffWindowMm of its anchor are entered at the anchor - unless they already lie under the
+    // analysis point, which a window longer than the way to the anchor would otherwise take in: a point 0.14mm in front
+    // of a stem then had no level before its cliff and became a solid taper to the stem's foot. The deepest level
+    // entered before is the one it holds, the top layer itself, depth 0, among them. A cliff is a step deeper than the ray's own slope
+    // could make: the deepest level entered at the anchor lies more than one ladder step below the held level's depth
+    // carried on to the anchor at the slope the ray reached it with - from the level before it, 0 for a skin held from
+    // the start. On a steep ramp the last levels come within the window too, 0.17mm apart on a 30 degree finger near
+    // its tip, but no deeper than its slope takes them; a wall under a skin is 25mm deeper.
+    private int HeldLevelBeforeCliff(Ray ray, double[] entries, double rampDepth)
+    {
+        double atAnchor = ray.AnchorDistance - ParallelStabilityAnalyser.CliffWindowMm;
+        int deepestAtAnchor = -1;
+        for (int level = 0; level < _levelDepth.Length; level++)       // deepest first
+        {
+            if (_levelDepth[level] >= rampDepth - 1e-9)
+                continue;
+            if (entries[level] >= atAnchor && entries[level] > 0)
+            {
+                if (deepestAtAnchor < 0)
+                    deepestAtAnchor = level;
+                continue;
+            }
+            if (deepestAtAnchor < 0)
+                return -1;
+
+            double entered = Math.Max(entries[level], 0), slope = 0;
+            int before = level + 1;
+            if (before < _levelDepth.Length && !double.IsPositiveInfinity(entries[before]) && Math.Max(entries[before], 0) < entered)
+                slope = (_levelDepth[level] - _levelDepth[before]) / (entered - Math.Max(entries[before], 0));
+            double carried = _levelDepth[level] + slope * (ray.AnchorDistance - entered);
+            double step = _levelDepth[deepestAtAnchor] - (deepestAtAnchor + 1 < _levelDepth.Length ? _levelDepth[deepestAtAnchor + 1] : 0);
+            return _levelDepth[deepestAtAnchor] > carried + step ? level : -1;
+        }
+        return -1;
     }
 
     // The profile of a ray whose depth falls back, in order along it: each step up where a level is entered, and each

@@ -96,7 +96,7 @@ public sealed class DepthLadderBuilder
     /// than lies beneath it - and all of those hold the same window, the whole part so far. Reporting the claimed
     /// depth invents material: a point 2.64mm above the plate came back anchored at 5.91mm. Worse, identical windows
     /// at several depths mean a ray reaches them all at one distance, which is indistinguishable from a vertical wall
-    /// and fabricates a knee. So each level reports the depth its window really spans, and of a run of levels clamped
+    /// and fabricates a cliff. So each level reports the depth its window really spans, and of a run of levels clamped
     /// onto one depth only the deepest is kept, the ladder strictly decreasing.
     /// </summary>
     public List<(double depth, int birthLayer)> LadderLevels(int layerIndex)
