@@ -853,7 +853,12 @@ public sealed class GridRayCaster
     /// ray exits; at the start of that stretch, with its depth. Read every stepMm off the cells. Depth still rising
     /// at the exit is no peak: the material runs out there, it does not reach down.
     /// </summary>
-    internal List<(double distance, double depth)> DepthMaximaAlong(Point64 origin, double orientation, double exitMm, double stepMm)
+    /// <param name="onMaterial">
+    /// None past where the ray first leaves the material: for a ray that only looks for supports for another, the
+    /// material running out beside that one is none.
+    /// </param>
+    internal List<(double distance, double depth)> DepthMaximaAlong(Point64 origin, double orientation, double exitMm, double stepMm,
+        bool onMaterial = false)
     {
         var (dx, dy, _, _) = RayDirection(orientation);
         var maxima = new List<(double, double)>();
@@ -861,15 +866,9 @@ public sealed class GridRayCaster
         bool rising = false;
         for (double t = 0; t <= exitMm; t += stepMm)
         {
-            double run = RunNear(origin.X + dx * t / _mmPerUnit, origin.Y + dy * t / _mmPerUnit);
-            double depth = 0;
-            if (!double.IsNaN(run))
-                for (int l = 0; l < _levelRun.Length; l++)
-                    if (_levelRun[l] <= run + 1e-9)
-                    {
-                        depth = _levelDepth[l];
-                        break;
-                    }
+            double depth = DepthNear(origin.X + dx * t / _mmPerUnit, origin.Y + dy * t / _mmPerUnit);
+            if (onMaterial && depth <= 0 && t > 0)
+                break;
             if (depth > previous + 1e-9)
             {
                 plateauStart = t;
@@ -883,6 +882,43 @@ public sealed class GridRayCaster
             previous = depth;
         }
         return maxima;
+    }
+
+    // The depth of the column at a point of the top layer: the deepest ladder level its run reaches, 0 off material.
+    private double DepthNear(double x, double y)
+    {
+        double run = RunNear(x, y);
+        if (!double.IsNaN(run))
+            for (int l = 0; l < _levelRun.Length; l++)
+                if (_levelRun[l] <= run + 1e-9)
+                    return _levelDepth[l];
+        return 0;
+    }
+
+    /// <summary>The depth of the column under a ray at a distance along it - see DepthMaximaAlong.</summary>
+    internal double DepthAlong(Point64 origin, double orientation, double distanceMm)
+    {
+        var (dx, dy, _, _) = RayDirection(orientation);
+        return DepthNear(origin.X + dx * distanceMm / _mmPerUnit, origin.Y + dy * distanceMm / _mmPerUnit);
+    }
+
+    /// <summary>
+    /// Where the candidate rays of a ray's sector cross a support: the distances of their depth maxima - see
+    /// DepthMaximaAlong - out to endMm, for the ray itself to evaluate as its own switch candidates. The sector is the
+    /// ray's share of a fan of rayCount: eachSide candidate rays on either side of it split the sector into 2 eachSide + 1
+    /// equal parts, the ray in the middle one - symmetric about the ray, and as far from the next sector's as from
+    /// each other - see StabilityAnalysisSettings.SwitchCandidateRaysEachSide. Only the depth is read along them,
+    /// nothing is built.
+    /// </summary>
+    internal List<double> SectorSupportDistances(Point64 origin, double orientation, double endMm, double stepMm, int rayCount, int eachSide)
+    {
+        var distances = new List<double>();
+        double step = 2 * Math.PI / rayCount / (2 * eachSide + 1);
+        for (int j = 1; j <= eachSide; j++)
+            foreach (int side in new[] { -1, 1 })
+                foreach (var (at, _) in DepthMaximaAlong(origin, orientation + side * j * step, endMm, stepMm, onMaterial: true))
+                    distances.Add(at);
+        return distances;
     }
 
     /// <summary>Whether a region of this layer, by its LayerRegion.Index, is joined to the build plate - see DepthMap.RegionReachesPlate.</summary>

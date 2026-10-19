@@ -128,6 +128,15 @@ public class StabilityAnalysisSettings
     /// </summary>
     public int FineFanRaysPerSector = 1;
 
+    /// <summary>
+    /// Candidate rays on either side of each ray that look for supports for it to switch to. They only read the depth
+    /// along them for its maxima: where one crosses a support, the ray evaluates a switch candidate at that distance
+    /// along itself - see GridRayCaster.SectorSupportDistances. With 2 the sector's 5 rays are 1.8 degrees apart,
+    /// 0.31mm at 10mm and 0.63mm at 20mm, and a pin 1mm wide is crossed out to about 30mm, where the rays alone, 9
+    /// degrees apart, miss most of them. 0 is off.
+    /// </summary>
+    public int SwitchCandidateRaysEachSide = 2;
+
     /// <summary>Cell size of the depth map the rays are cast on, in mm - see GridRayCaster.</summary>
     public double DepthGridCellMm = 0.05;
 

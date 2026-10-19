@@ -394,6 +394,19 @@ public class ParallelStabilityAnalyser
     private const int AnchorPathLayersAhead = 64;
 
     /// <summary>
+    /// Adds the distances where a ray's candidate rays cross a support to its own switch candidates, each with the
+    /// ray's own depth there - but only one per support: a distance within a cell of the anchor path field of one
+    /// already there is the same support, seen by the ray itself or a neighbouring candidate ray, and is evaluated once.
+    /// </summary>
+    private static void AddSectorCandidates(List<(double distance, double depth)> candidates, List<double> distances,
+        Func<double, double> depthAt, double cellMm)
+    {
+        foreach (double at in distances)
+            if (!candidates.Exists(c => Math.Abs(c.distance - at) <= cellMm))
+                candidates.Add((at, depthAt(at)));
+    }
+
+    /// <summary>
     /// The factorization of the fine fan, shared per sector: the rays of each sector of the RayCount fan take the
     /// factors of the one nearest the sector's centre, factorized as a RayCount fan. Each ray adds its stiffness and
     /// load to the point's system, so the fine fan's deflection is that of RayCount rays each averaged over its
@@ -613,7 +626,12 @@ public class ParallelStabilityAnalyser
                     continue;
                 }
                 double bestPath = double.PositiveInfinity, bestAt = 0, bestDepth = 0;
-                foreach (var (at, depth) in grid.DepthMaximaAlong(origin, ray.Orientation, ray.ExitDistance, settings.AnchorPathCellMm))
+                var candidates = grid.DepthMaximaAlong(origin, ray.Orientation, ray.ExitDistance, settings.AnchorPathCellMm);
+                if (settings.SwitchCandidateRaysEachSide > 0)
+                    AddSectorCandidates(candidates, grid.SectorSupportDistances(origin, ray.Orientation, ray.ExitDistance,
+                        settings.AnchorPathCellMm, settings.RayCount * settings.FineFanRaysPerSector, settings.SwitchCandidateRaysEachSide),
+                        at => grid.DepthAlong(origin, ray.Orientation, at), settings.AnchorPathCellMm);
+                foreach (var (at, depth) in candidates)
                 {
                     if (depth < minDepth)
                         continue;
@@ -688,12 +706,21 @@ public class ParallelStabilityAnalyser
                 continue;
             Ray? best = null;
             double bestStiffness = 0, bestAt = 0, bestDepth = 0, bestPath = 0;
+            var candidates = new List<(double at, double depth)>();
             for (int j = 0; j + 1 < steps.Length; j++)
             {
                 // a local maximum: risen into, and fallen from at the next step
                 bool risen = j == 0 || steps[j - 1].Level > steps[j].Level;
-                double at = steps[j].Distance, depth = grid.LevelDepth(steps[j].Level);
-                if (!risen || steps[j + 1].Level <= steps[j].Level || at <= 0 || at >= ray.AnchorDistance || depth < minDepth)
+                if (risen && steps[j + 1].Level > steps[j].Level)
+                    candidates.Add((steps[j].Distance, grid.LevelDepth(steps[j].Level)));
+            }
+            if (settings.SwitchCandidateRaysEachSide > 0)
+                AddSectorCandidates(candidates, grid.SectorSupportDistances(origin, ray.Orientation, ray.AnchorDistance,
+                    settings.AnchorPathCellMm, settings.RayCount * settings.FineFanRaysPerSector, settings.SwitchCandidateRaysEachSide),
+                    at => grid.DepthAlong(origin, ray.Orientation, at), settings.AnchorPathCellMm);
+            foreach (var (at, depth) in candidates)
+            {
+                if (at <= 0 || at >= ray.AnchorDistance || depth < minDepth)
                     continue;
                 double x = (origin.X + Math.Cos(ray.Orientation) * at / Accuracy) * Accuracy;
                 double y = (origin.Y + Math.Sin(ray.Orientation) * at / Accuracy) * Accuracy;
