@@ -871,7 +871,7 @@ public sealed class GridRayCaster
                 break;
             if (depth > previous + 1e-9)
             {
-                plateauStart = t;
+                plateauStart = t > 0 ? EnteredAt(t - stepMm, t, depth) : t;
                 rising = true;
             }
             else if (depth < previous - 1e-9 && rising)
@@ -882,6 +882,20 @@ public sealed class GridRayCaster
             previous = depth;
         }
         return maxima;
+
+        // Where between two samples the ray first reaches a depth, cell by cell of the depth map: a support's face, not
+        // the first sample past it. A maximum read a step into the support put the switch point - the cantilever's new
+        // anchor - up to a step past the face, outside the cliff window before it, and the cantilever took the support's
+        // own depth for its section there: along a wedge's edge between two fins, 0.12mm of skin and then a fin, one
+        // direction came out 300 times as stiff as its mirror.
+        double EnteredAt(double from, double to, double depth)
+        {
+            double cell = _map.Cell * _mmPerUnit;
+            for (double u = from + cell; u < to; u += cell)
+                if (DepthNear(origin.X + dx * u / _mmPerUnit, origin.Y + dy * u / _mmPerUnit) >= depth - 1e-9)
+                    return u;
+            return to;
+        }
     }
 
     // The depth of the column at a point of the top layer: the deepest ladder level its run reaches, 0 off material.

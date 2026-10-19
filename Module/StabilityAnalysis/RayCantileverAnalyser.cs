@@ -326,7 +326,10 @@ public class RayCantileverAnalyser
                 if (distance < anchorDistance && edgeBehind + distance >= last.s && (edgeBehind + distance > last.s || depth != last.depth))
                     profile.Add((edgeBehind + distance, depth));
             }
-            else if (edgeBehind + distance > last.s && distance < anchorDistance && depth > last.depth && depth < rampDepth)
+            // past a held depth only the cliff at the anchor, entered within its window - see Ray.HeldDepth: taken
+            // into the profile there, its deepest level made a taper of the skin up to the support's face
+            else if (edgeBehind + distance > last.s && distance < anchorDistance && depth > last.depth && depth < rampDepth
+                     && (double.IsNaN(ray.HeldDepth) || depth <= ray.HeldDepth))
                 profile.Add((edgeBehind + distance, depth));
         }
         // Where the ramp ends in a cliff, its last level was crossed before the anchor, and the depth at the anchor
