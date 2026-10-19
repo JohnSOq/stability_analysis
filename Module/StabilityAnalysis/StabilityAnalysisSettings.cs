@@ -116,8 +116,17 @@ public class StabilityAnalysisSettings
     /// </summary>
     public double ProbeWindowMm;
 
-    /// <summary>Number of directions in each ray fan. Also the resolution of the shrinkage factorization.</summary>
+    /// <summary>Number of directions in each ray fan's sectors. Also the resolution of the shrinkage factorization.</summary>
     public int RayCount = 40;
+
+    /// <summary>
+    /// The fine fan: rays per sector of the RayCount fan, each a cantilever of its own, sharing the sector's
+    /// factorization - see ParallelStabilityAnalyser.FactorizeSharedPerSector. A support 1mm wide 10mm out is crossed
+    /// by two or three of them instead of at most one; the factorization, which grows with the square of the ray count,
+    /// stays at RayCount. 1, off: with 4, rays a few degrees apart through the same 2D section counted it several
+    /// times - the 30 degree knees of the 2D set read 13-15% low - and GMPPU took twice as long.
+    /// </summary>
+    public int FineFanRaysPerSector = 1;
 
     /// <summary>Cell size of the depth map the rays are cast on, in mm - see GridRayCaster.</summary>
     public double DepthGridCellMm = 0.05;

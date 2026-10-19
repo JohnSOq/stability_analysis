@@ -849,8 +849,9 @@ public sealed class GridRayCaster
 
     /// <summary>
     /// Where along a ray, from its origin to its exit, its depth in the top layer peaks: every stretch where the
-    /// depth - the deepest ladder level the column under the ray reaches - stops rising and then falls or the
-    /// ray exits; at the start of that stretch, with its depth. Read every stepMm off the cells.
+    /// depth - the deepest ladder level the column under the ray reaches - stops rising and then falls before the
+    /// ray exits; at the start of that stretch, with its depth. Read every stepMm off the cells. Depth still rising
+    /// at the exit is no peak: the material runs out there, it does not reach down.
     /// </summary>
     internal List<(double distance, double depth)> DepthMaximaAlong(Point64 origin, double orientation, double exitMm, double stepMm)
     {
@@ -881,8 +882,6 @@ public sealed class GridRayCaster
             }
             previous = depth;
         }
-        if (rising)
-            maxima.Add((plateauStart, previous));
         return maxima;
     }
 

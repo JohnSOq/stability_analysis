@@ -393,6 +393,38 @@ public class ParallelStabilityAnalyser
     // layer's distances.
     private const int AnchorPathLayersAhead = 64;
 
+    /// <summary>
+    /// The factorization of the fine fan, shared per sector: the rays of each sector of the RayCount fan take the
+    /// factors of the one nearest the sector's centre, factorized as a RayCount fan. Each ray adds its stiffness and
+    /// load to the point's system, so the fine fan's deflection is that of RayCount rays each averaged over its
+    /// sector; only the factorization, whose cost grows with the square of the ray count, is not done per ray. Against
+    /// factorizing all 160 rays: median change 0.00%, at most 9% at a point, factorization 8.4 -> 0.9 s.
+    /// </summary>
+    private static List<FactorizedPointRays> FactorizeSharedPerSector(GridRayCaster grid, List<PointRays> spider, LayerRegion region,
+        int rayCount, IReadOnlyList<Point64> edgePoints)
+    {
+        double step = 2 * Math.PI / rayCount;
+        int SectorOf(Ray r) => ((int)Math.Round(r.Orientation / step) % rayCount + rayCount) % rayCount;
+        double OffCentre(Ray r) => Math.Abs(Math.IEEERemainder(r.Orientation, step));
+        var central = spider.Select(p => new PointRays(
+            p.Rays.GroupBy(SectorOf).Select(g => g.MinBy(OffCentre)!).ToList(), p.AnalysisPoint, p.StableDepth)).ToList();
+        var factorized = grid.Factorize(central, region, rayCount, 0, edgePoints);
+        var result = new List<FactorizedPointRays>(spider.Count);
+        for (int k = 0; k < spider.Count; k++)
+        {
+            var bySector = new Dictionary<int, FactorizedRay>();
+            for (int i = 0; i < central[k].Rays.Count; i++)
+                bySector[SectorOf(central[k].Rays[i])] = factorized[k].Rays[i];
+            var rays = spider[k].Rays.Select(r =>
+            {
+                var f = bySector[SectorOf(r)];
+                return new FactorizedRay(r, f.MidFactor, f.CenterFactor, f.OverhangFactor);
+            }).ToList();
+            result.Add(new FactorizedPointRays(rays, spider[k].AnalysisPoint, spider[k].StableDepth));
+        }
+        return result;
+    }
+
     // Analysis points per parallel work item; see the Phase 2 comment for the batching/parallelism tradeoff.
     // Tuned by sweeping the full 208-layer benchmark; on GMPPU smaller partitions gained 1% for a quarter more
     // work, more calls each paying the batch's own costs.
@@ -416,7 +448,7 @@ public class ParallelStabilityAnalyser
             time = System.Diagnostics.Stopwatch.GetTimestamp();
         }
         var analysisPointList = points.Select(t => t.analysisPoint).ToList();
-        var pointRays = grid.CastRays(analysisPointList, topLayerRegion, settings.RayCount);
+        var pointRays = grid.CastRays(analysisPointList, topLayerRegion, settings.RayCount * settings.FineFanRaysPerSector);
         // Cap the lever here, before the factorization or the cantilever model look at these rays, so all
         // three agree on where the cantilever ends.
         foreach (var result in pointRays)
@@ -489,7 +521,9 @@ public class ParallelStabilityAnalyser
 
         Lap("  spider + depth profiles");
         var edgePoints = points.Select(p => contourPoints[p.contourPointIndex].contourPoint).ToList();
-        var factorizedPointRays = grid.Factorize(spider, topLayerRegion, settings.RayCount, 0, edgePoints);
+        var factorizedPointRays = settings.FineFanRaysPerSector == 1
+            ? grid.Factorize(spider, topLayerRegion, settings.RayCount, 0, edgePoints)
+            : FactorizeSharedPerSector(grid, spider, topLayerRegion, settings.RayCount, edgePoints);
 
         Lap("  factorize");
         for (int k = 0; k < points.Count; k++)
@@ -531,8 +565,12 @@ public class ParallelStabilityAnalyser
     /// path starts there, in the field of the layer at that height. That field was taken when its layer was the
     /// newest, so it reaches probe depth below that layer, up to D deeper than the top layer's: its distance is scaled
     /// by the share of its depth still to go down to the top layer's probe depth - (P - D) / P, half at D = P / 2, but
-    /// 1 on a part not that tall, whose fields all reach down to its first layer. Any other ray ends in the top layer:
-    /// at the depth maximum where the length out to there plus the anchor path distance from there is shortest. A ray that reaches probe depth itself keeps that connection, however much
+    /// 1 on a part not that tall, whose fields all reach down to its first layer - but only where the walk went deeper
+    /// than the ray already was: a walk that only follows the part's side down to the depth the ray had ends at the
+    /// part's outline, and its path would only lead back into the part, to the support the point's other rays
+    /// stand on. Any other ray ends in the top layer: at the depth maximum before its exit - where it crosses a
+    /// support - where the length out to there plus the anchor path distance from there is shortest; at its exit
+    /// the material only runs out. A ray that reaches probe depth itself keeps that connection, however much
     /// longer it is. Whether a switched ray stays in the spider is decided once its cantilever is known - see
     /// KeepSwitchedStifferThanDirect.
     /// </summary>
@@ -559,7 +597,9 @@ public class ParallelStabilityAnalyser
             {
                 if (ray.ReachedDepth >= deepest - RayGeometry.SliceContactToleranceMm)
                     continue;
-                if (!double.IsNaN(ray.WalkEndDepth))
+                // completed from its walk's end only where the walk went on down past the ray's own depth: one that
+                // only followed the part's side to the depth it already had ends at the part's outline
+                if (!double.IsNaN(ray.WalkEndDepth) && ray.ReachedDepth > ray.MaxDepth + 1e-9)
                 {
                     double end = ray.WalkEndDistance, endDepth = ray.WalkEndDepth;
                     double ex = (origin.X + Math.Cos(ray.Orientation) * end / Accuracy) * Accuracy;
