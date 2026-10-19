@@ -394,6 +394,91 @@ public class ParallelStabilityAnalyser
     private const int AnchorPathLayersAhead = 64;
 
     /// <summary>
+    /// The switches a point takes, chosen by the deflection they leave - see StabilityAnalysisSettings.SwitchesByDeflection.
+    /// Which of all the point's rays to keep: they are its own spider - completed rays, which switched, among them -
+    /// followed by one switch for each of the direct rays alternatives names, all unfactorized. The factors scale a
+    /// cantilever's curl and anchor rotation, not its stiffness; on a straight edge they are about 1, and only the
+    /// chosen rays are factorized after. Each choice - a completed ray in or out, a direct ray on
+    /// its connection or its switch - only adds or takes away its cantilever's share of the point's system, so a set
+    /// of choices costs a sum and one solve. From all switches taken, and from none, each step makes the one change that
+    /// lowers the deflection most, until none does; the lower of the two ends wins. Starting from all, two switches
+    /// that only hold the point together - to supports on either side - stay together.
+    /// </summary>
+    private static bool[] SwitchesByDeflection(List<FactorizedRay> all, int own, bool[] completed,
+        List<(int index, Ray candidate)> alternatives, Func<FactorizedRay, (double[] stiffness, double[] load)> contribution)
+    {
+        var shares = all.Select(contribution).ToArray();
+        var choices = new List<int>();          // the completed rays, then the alternatives: own + j
+        for (int i = 0; i < own; i++)
+            if (completed[i])
+                choices.Add(i);
+        for (int j = 0; j < alternatives.Count; j++)
+            choices.Add(own + j);
+        if (choices.Count == 0)
+            return Enumerable.Range(0, all.Count).Select(i => i < own).ToArray();
+
+        bool[] Included(bool[] taken)
+        {
+            var included = new bool[all.Count];
+            for (int i = 0; i < own; i++)
+                included[i] = !completed[i];
+            for (int c = 0; c < choices.Count; c++)
+            {
+                int i = choices[c];
+                if (i < own)
+                    included[i] = taken[c];
+                else if (taken[c])
+                {
+                    included[i] = true;
+                    included[alternatives[i - own].index] = false;
+                }
+            }
+            return included;
+        }
+        double Deflection(bool[] taken)
+        {
+            var included = Included(taken);
+            var k = new double[6];
+            var f = new double[3];
+            bool any = false;
+            for (int i = 0; i < included.Length; i++)
+                if (included[i])
+                {
+                    any = true;
+                    for (int m = 0; m < 6; m++) k[m] += shares[i].stiffness[m];
+                    for (int m = 0; m < 3; m++) f[m] += shares[i].load[m];
+                }
+            double w = any ? RayCantileverAnalyser.Solve3x3Symmetric(k, f) : double.NaN;
+            return double.IsFinite(w) ? w : double.PositiveInfinity;
+        }
+        (bool[] taken, double deflection) Descend(bool start)
+        {
+            var taken = Enumerable.Repeat(start, choices.Count).ToArray();
+            double current = Deflection(taken);
+            while (true)
+            {
+                int bestFlip = -1;
+                double best = current;
+                for (int c = 0; c < choices.Count; c++)
+                {
+                    taken[c] = !taken[c];
+                    double w = Deflection(taken);
+                    taken[c] = !taken[c];
+                    if (w < best - 1e-12)
+                        (bestFlip, best) = (c, w);
+                }
+                if (bestFlip < 0)
+                    return (taken, current);
+                taken[bestFlip] = !taken[bestFlip];
+                current = best;
+            }
+        }
+        var fromAll = Descend(true);
+        var fromNone = Descend(false);
+        return Included(fromAll.deflection <= fromNone.deflection ? fromAll.taken : fromNone.taken);
+    }
+
+    /// <summary>
     /// Adds the distances where a ray's candidate rays cross a support to its own switch candidates, each with the
     /// ray's own depth there - but only one per support: a distance within a cell of the anchor path field of one
     /// already there is the same support, seen by the ray itself or a neighbouring candidate ray, and is evaluated once.
@@ -523,14 +608,37 @@ public class ParallelStabilityAnalyser
             var direct = spider[k].Rays.Where(r => !switched.Contains(r)).ToList();
             stiffestDirect[k] = direct.Count > 0 ? direct.Max(stiffness[k]) : double.NaN;
         }
+        var alternatives = settings.SwitchesByDeflection ? new List<(int index, Ray candidate)>[spider.Count] : null;
         if (anchorPaths != null)
             for (int k = 0; k < spider.Count; k++)
-                foreach (var w in SwitchDirectRays(spider[k], switched, grid, anchorPaths[^1], stiffness[k], profileFractions, settings))
+            {
+                if (alternatives != null)
+                    alternatives[k] = new List<(int, Ray)>();
+                foreach (var w in SwitchDirectRays(spider[k], switched, grid, anchorPaths[^1], stiffness[k], profileFractions, settings, alternatives?[k]))
                     dryRun?[k].Add((w.ray.Orientation * 180 / Math.PI, w.at, w.depth, w.path));
+            }
 
-        if (switched.Count > 0)
+        if (switched.Count > 0 && alternatives == null)
             for (int k = 0; k < spider.Count; k++)
                 KeepSwitchedStifferThanDirect(spider[k], switched, stiffestDirect[k], stiffness[k], settings);
+
+        // The switches chosen by the deflection they leave, on the cantilevers unfactorized: only the chosen are
+        // factorized after.
+        if (alternatives != null)
+            for (int k = 0; k < spider.Count; k++)
+            {
+                var (contourPoint, _) = contourPoints[points[k].contourPointIndex];
+                double offset = Math.Sqrt(Clipper.DistanceSqr(points[k].analysisPoint, contourPoint)) * Accuracy;
+                var point = spider[k];
+                var all = point.Rays.Concat(alternatives[k]?.Select(a => a.candidate) ?? Enumerable.Empty<Ray>())
+                    .Select(r => new FactorizedRay(r, 1, 1)).ToList();
+                var chosen = SwitchesByDeflection(all, point.Rays.Count, point.Rays.Select(switched.Contains).ToArray(),
+                    alternatives[k] ?? new List<(int, Ray)>(),
+                    r => analyser.Contribution(r, settings, point.StableDepth, offset, points[k].analysisPoint, contourPoint));
+                var rays = point.Rays.Concat(alternatives[k]?.Select(a => a.candidate) ?? Enumerable.Empty<Ray>())
+                    .Where((_, i) => chosen[i]).ToList();
+                spider[k] = new PointRays(rays, point.AnalysisPoint, point.StableDepth);
+            }
 
         Lap("  spider + depth profiles");
         var edgePoints = points.Select(p => contourPoints[p.contourPointIndex].contourPoint).ToList();
@@ -693,7 +801,7 @@ public class ParallelStabilityAnalyser
     /// </summary>
     private static List<(Ray ray, double at, double depth, double path)> SwitchDirectRays(PointRays spider, ISet<Ray> switched,
         GridRayCaster grid, AnchorPathField.LayerDistances top, Func<Ray, double> stiffness, IReadOnlyList<double>? profileFractions,
-        StabilityAnalysisSettings settings)
+        StabilityAnalysisSettings settings, List<(int index, Ray candidate)>? alternatives = null)
     {
         var made = new List<(Ray, double, double, double)>();
         double probe = grid.DeepestLevelDepth;
@@ -734,6 +842,12 @@ public class ParallelStabilityAnalyser
                 double candidateStiffness = stiffness(candidate);
                 if (candidateStiffness > bestStiffness)
                     (best, bestStiffness, bestAt, bestDepth, bestPath) = (candidate, candidateStiffness, at, depth, at + distance);
+            }
+            if (best != null && alternatives != null)
+            {
+                // the switch is one of the point's alternatives, taken or not by the deflection it leaves
+                alternatives.Add((r, best));
+                continue;
             }
             if (best == null || bestStiffness < settings.AnchorPathStiffnessMargin * stiffness(ray))
                 continue;

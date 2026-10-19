@@ -137,6 +137,14 @@ public class StabilityAnalysisSettings
     /// </summary>
     public int SwitchCandidateRaysEachSide = 2;
 
+    /// <summary>
+    /// Which switches a point takes: the combination of them - each completed ray in or out, each direct ray on its
+    /// connection or its best switch - that leaves the point's deflection lowest, instead of each switch on its own
+    /// tip stiffness against AnchorPathStiffnessMargin. Two connections that are weak each, to supports on either side,
+    /// hold the point's tilt together and are taken together - see ParallelStabilityAnalyser.SwitchesByDeflection.
+    /// </summary>
+    public bool SwitchesByDeflection = true;
+
     /// <summary>Cell size of the depth map the rays are cast on, in mm - see GridRayCaster.</summary>
     public double DepthGridCellMm = 0.05;
 

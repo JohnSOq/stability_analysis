@@ -29,6 +29,24 @@ public class RayCantileverAnalyser
     }
 
     /// <summary>
+    /// One cantilever's share of its point's system - see ComputeDeflection: its stiffness against the point's
+    /// deflection and two tilts (K11, K12, K13, K22, K23, K33) and its load. The point's deflection is the solution of
+    /// the sum over its cantilevers, so any set of them is evaluated from these without building one again.
+    /// </summary>
+    public (double[] stiffness, double[] load) Contribution(FactorizedRay ray, StabilityAnalysisSettings settings, double stableDepth,
+        double contourOffset, Point64 analysisPoint, Point64 contourPoint)
+    {
+        double nx = analysisPoint.X - contourPoint.X, ny = analysisPoint.Y - contourPoint.Y;
+        double norm = Math.Sqrt(nx * nx + ny * ny);
+        if (norm > 0) { nx /= norm; ny /= norm; }
+        var stiffness = new double[6];
+        var load = new double[3];
+        double edgeBehind = norm > 0 ? EdgeBehind(ray.Orientation, nx, ny, contourOffset) : 0.0;
+        AddCantilever(ray, settings, stableDepth, ref stiffness, ref load, contourOffset, edgeBehind);
+        return (stiffness, load);
+    }
+
+    /// <summary>
     /// How far behind the analysis point, back along a ray, the free edge lies: the analysis point is
     /// contourOffset in from the edge along the inward normal, so a ray at angle alpha to that normal left
     /// the edge contourOffset / cos(alpha) before it. The edge is taken as its tangent at the contour point,
