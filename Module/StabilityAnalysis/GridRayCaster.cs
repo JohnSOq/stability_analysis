@@ -2019,8 +2019,8 @@ public sealed class GridRayCaster
 
     /// <summary>
     /// Every spider ray's shrinkage factors, from fans of rays cast on the region's edges: the balance of the top layer
-    /// around the point (factorizeShrinkage) and around the middles of the ray's overhang and mid region - see
-    /// RayGeometry.FactorizeTipSide.
+    /// around the middles of the ray's overhang and mid region - see RayGeometry.FactorizeTipSide. The point's own fan
+    /// gives the edge behind the point.
     /// </summary>
     /// <param name="contourPoints">Each result's contour point, the free edge its analysis point sits in from - see
     /// RayGeometry.FactorizeTipSide.</param>
@@ -2064,7 +2064,7 @@ public sealed class GridRayCaster
                 double overhangFactor = RayGeometry.FactorizeTipSide(FanAlongRay(overhang).Reaches, normal);
                 double midFactor = double.IsNaN(mid) ? 1.0
                     : RayGeometry.FactorizeTipSide(FanAlongRay(mid).Reaches, normal, midSide);
-                factorized.Add(new FactorizedRay(ray, midFactor, RayGeometry.factorizeShrinkage(ray.Orientation, center), overhangFactor));
+                factorized.Add(new FactorizedRay(ray, midFactor, overhangFactor));
             }
             results.Add(new FactorizedPointRays(factorized, origin, original.StableDepth));
         }

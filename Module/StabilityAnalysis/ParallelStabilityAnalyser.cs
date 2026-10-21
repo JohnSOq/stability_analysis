@@ -516,7 +516,7 @@ public class ParallelStabilityAnalyser
             var rays = spider[k].Rays.Select(r =>
             {
                 var f = bySector[SectorOf(r)];
-                return new FactorizedRay(r, f.MidFactor, f.CenterFactor, f.OverhangFactor);
+                return new FactorizedRay(r, f.MidFactor, f.OverhangFactor);
             }).ToList();
             result.Add(new FactorizedPointRays(rays, spider[k].AnalysisPoint, spider[k].StableDepth));
         }
@@ -631,7 +631,7 @@ public class ParallelStabilityAnalyser
                 double offset = Math.Sqrt(Clipper.DistanceSqr(points[k].analysisPoint, contourPoint)) * Accuracy;
                 var point = spider[k];
                 var all = point.Rays.Concat(alternatives[k]?.Select(a => a.candidate) ?? Enumerable.Empty<Ray>())
-                    .Select(r => new FactorizedRay(r, 1, 1)).ToList();
+                    .Select(r => new FactorizedRay(r, 1)).ToList();
                 var chosen = SwitchesByDeflection(all, point.Rays.Count, point.Rays.Select(switched.Contains).ToArray(),
                     alternatives[k] ?? new List<(int, Ray)>(),
                     r => analyser.Contribution(r, settings, point.StableDepth, offset, points[k].analysisPoint, contourPoint));

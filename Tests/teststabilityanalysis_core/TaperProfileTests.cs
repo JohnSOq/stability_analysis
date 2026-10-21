@@ -27,7 +27,7 @@ namespace TestStabilityAnalysis
 
             Ray Finger() => new Ray(0, exit, depth, exit, true) { DepthProfile = profile };
             double Deflection(Ray ray) => new RayCantileverAnalyser().ComputeDeflection(
-                new FactorizedPointRays(new List<FactorizedRay> { new FactorizedRay(ray, 1, 1) }, analysisPoint, depth), settings, 0.3, contourPoint);
+                new FactorizedPointRays(new List<FactorizedRay> { new FactorizedRay(ray, 1) }, analysisPoint, depth), settings, 0.3, contourPoint);
 
             var walked = Finger();
             walked.WalkLength = 11.0;

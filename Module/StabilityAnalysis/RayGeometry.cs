@@ -189,26 +189,4 @@ internal static class RayGeometry
 
     // A cantilever ending this close to the contour leaves no mid region.
     private const double SplitToleranceMm = 1e-5;
-
-    internal static double factorizeShrinkage(double inwardOrientation, RayFan rayCasts)
-    {
-
-
-        if (rayCasts.Reaches.Count == 0)
-            return 0.0; // neutral
-
-        double eps = 1e-12;
-
-        double num = rayCasts.Reaches
-            .Sum(t => Math.Cos(t.Item1 - inwardOrientation) * t.Item2);
-
-        double den = rayCasts.Reaches
-            .Sum(t => Math.Abs(Math.Cos(t.Item1 - inwardOrientation) * t.Item2));
-
-        if (den < eps)
-            return 0.0; // no directional signal
-
-        return num / den; // in [-1, 1]
-
-    }
 }

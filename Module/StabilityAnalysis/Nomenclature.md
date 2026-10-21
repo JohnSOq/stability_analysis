@@ -316,7 +316,7 @@ The code measures most lengths from the analysis point, the lever L from the fre
 | `LengthBeforeExit`, `LengthPastExit` | The part of the cantilever before the exit, and the walked part after it. |
 | `MaxDepthReachesExit` | The ray stays at its MaxDepth out to its exit. A ray needs it to walk. |
 | `WalkTrace` | One ray's walk: the end so far, and the walk profile, kept to within one probed step (`ConnectivityLayerDistanceMm`, *0.1*) of the straight line between the points it keeps. |
-| `CenterFactor` | Computed from the analysis point's own fan; not used. |
+| `CenterFactor`, `factorizeShrinkage` | Removed 2026-10-21: computed from the analysis point's own fan - the balance of the top layer ahead of the point against behind it - but no longer applied since it made a 2mm cone deflect three quarters of a 4mm one (see the comment at the curl load in RayCantileverAnalyser). |
 | `MidDeformationScale` | Scales the anchor rotation (*1*). |
 | `a, b, d, g` | The cantilever's tip stiffness: the stiffness terms from its depth profile (12I/L³, 6I/L², 4I/L on a prismatic beam), and torsion on the single equivalent depth. |
 | `hBend`, `Section.HBend` | The single equivalent depth: the prismatic beam's with the cantilever's tip deflection under a tip force. Only the torsion uses it. |
@@ -365,7 +365,7 @@ Renamed 2026-10-12 to the terms above, behaviour unchanged; older commits and no
 | `SurfaceLeverLength`, `SubsurfaceLeverLength` | `LengthBeforeExit`, `LengthPastExit` |
 | `TiltedWallLeverLength`, `TiltedWallDepth`, `ExtendTiltedWallLevers`, `TiltedWallMinExtensionMm` | `WalkLength`, `WalkDepth`, `WalkDownTiltedWalls`, `MinWalkExtensionMm` |
 | `TaperSamples`, `SampleTaperProfiles`, `TaperProfile`, `TaperProfileResolution` | `DepthProfile`, `SampleDepthProfiles`, `DepthProfile`, `DepthProfileResolution` |
-| `FactorizationDownMiddle`, `FactorizationAtMid`, `FactorizationDownCenter` | `OverhangFactor`, `MidFactor`, `CenterFactor` |
+| `FactorizationDownMiddle`, `FactorizationAtMid`, `FactorizationDownCenter` | `OverhangFactor`, `MidFactor`, `CenterFactor` (removed 2026-10-21) |
 | `FactorizeShrinkageAtCantileverMiddle`, `AnchorProbeDepthMm`, `CantileverLeverLengthMm` | `UseOverhangFactor`, `ProbeWindowMm`, `AnchorDistanceCapMm` |
 | `AddStiffnessAndRHS` | `AddCantilever` |
 | `hBase`, `midThickness`, `midHeight`, `hTip`, `midLength`, `layerDepth` | `rootDepth`, `rootDepth`, `rootDepth`, `lip`, `span`, `stableDepth` |

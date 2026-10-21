@@ -183,7 +183,6 @@ public class FactorizedRay : Ray
     /// anchor's, and 1 where the ray has no mid region.
     /// </summary>
     public double MidFactor;
-    public double CenterFactor;
 
     /// <summary>
     /// How much of the shrinkage moment the cantilever keeps, from the overhang of the top layer around its middle -
@@ -192,8 +191,7 @@ public class FactorizedRay : Ray
     /// </summary>
     public double OverhangFactor = 1.0;
 
-    public FactorizedRay(Ray baseRay, double midFactor, double centerFactor,
-        double overhangFactor = 1.0) : base(baseRay.Orientation, baseRay.ExitDistance, baseRay.MaxDepth, baseRay.AnchorDistance, baseRay.MaxDepthReachesExit)
+    public FactorizedRay(Ray baseRay, double midFactor, double overhangFactor = 1.0) : base(baseRay.Orientation, baseRay.ExitDistance, baseRay.MaxDepth, baseRay.AnchorDistance, baseRay.MaxDepthReachesExit)
     {
         RampEndDepth = baseRay.RampEndDepth;
         RampNextDepth = baseRay.RampNextDepth;
@@ -210,7 +208,6 @@ public class FactorizedRay : Ray
         HeldDepth = baseRay.HeldDepth;
         MidRegionLimit = baseRay.MidRegionLimit;
         MidFactor = midFactor;
-        CenterFactor = centerFactor;
         OverhangFactor = overhangFactor;
     }
 }

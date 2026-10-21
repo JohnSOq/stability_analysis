@@ -244,8 +244,8 @@ public class RayCantileverAnalyser
         // taper from the melt pool - then hold each other into a negative deflection. Along the arc of a dome, where a
         // straight ray only deepens because the arc curves away from it, that turned the curved overhangs negative.
         //
-        // Not scaled by CenterFactor. That factor balances how far the TOP layer reaches ahead of
-        // the point against how far it reaches behind, so on a thin wall it measures the wall's thickness:
+        // Not scaled by how far the TOP layer reaches ahead of the point against how far it reaches behind (the
+        // centre factor, removed 2026-10-21): on a thin wall that measures the wall's thickness:
         // 0.74 across 2mm against 0.88 across 4mm on the inward ray, 0.29 against 0.40 at 45 degrees. Once a
         // ray on such a wall is walked down to its base (Ray.WalkDepth) its cantilever stands for
         // the whole wall, and a load weighted by the top layer's strip made the 2mm cone deflect three
