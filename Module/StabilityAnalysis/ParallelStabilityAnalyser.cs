@@ -257,7 +257,8 @@ public class ParallelStabilityAnalyser
         public readonly List<(LayerRegion region,
                               List<(Point64 contourPoint, Point64 inwardNormal)> contourPoints,
                               SegmentStability[] values,
-                              List<(Point64 analysisPoint, int contourPointIndex)> analysisPoints)> PerRegion = new();
+                              List<(Point64 analysisPoint, int contourPointIndex)> analysisPoints,
+                              bool[] tooThin)> PerRegion = new();
         public readonly Dictionary<int, EdgeGrid> RegionGrids = new();
     }
 
@@ -287,13 +288,16 @@ public class ParallelStabilityAnalyser
             //preliminary per-point check: points that are already fully stable get resolved directly; everything
             //else is collected (with its original contour point index) so the ray casts can be batched across the set.
             var analysisPoints = new List<(Point64 analysisPoint, int contourPointIndex)>();
+            var tooThin = new bool[contourPoints.Count];
             for (int i = 0; i < contourPoints.Count; i++)
             {
                 var (contourPoint, inwardNormal) = contourPoints[i];
                 var analysisPoint = PlaceAnalysisPoint(contourPoint, inwardNormal, depthLadder, topLayerRegion, 0.3, FullyStableProbeDepthMm, FullyStableWallAngleDeg, out bool fullyStablePoint, out bool structureTooThin);
+                tooThin[i] = structureTooThin;
                 if (fullyStablePoint)
                 {
-                    stabilityRegionValues[i] = CreateSegmentStability(analysisPoint, inwardNormal, 0, 0, 0, 0,topLayerRegion.Index,i);
+                    // at its contour point, as every analysed point is, and marked: a wall steep enough to hold itself
+                    stabilityRegionValues[i] = CreateSegmentStability(contourPoint, inwardNormal, 0, 0, 0, 0, topLayerRegion.Index, i, fullyStable: true);
                 }
                 else
                 {
@@ -303,7 +307,7 @@ public class ParallelStabilityAnalyser
 
             if (buildRegionGrids && analysisPoints.Count > 0)
                 prepared.RegionGrids[topLayerRegion.Index] = new EdgeGrid(topLayerRegion.ContourAndHoles);
-            perRegion.Add((topLayerRegion, contourPoints, stabilityRegionValues, analysisPoints));
+            perRegion.Add((topLayerRegion, contourPoints, stabilityRegionValues, analysisPoints, tooThin));
         }
         return prepared;
     }
@@ -318,7 +322,7 @@ public class ParallelStabilityAnalyser
 
         // Nothing joins a region to the build plate yet - an island printed in mid-air - so a deflection means
         // nothing for it. The depth map follows every layer up from the plate.
-        foreach (var (topLayerRegion, contourPoints, stabilityRegionValues, analysisPoints) in perRegion)
+        foreach (var (topLayerRegion, contourPoints, stabilityRegionValues, analysisPoints, _) in perRegion)
             if (!grid.RegionReachesPlate(topLayerRegion.Index))
             {
                 for (int i = 0; i < contourPoints.Count; i++)
@@ -373,6 +377,15 @@ public class ParallelStabilityAnalyser
         {
             var entry = perRegion[item.regionIndex];
             ProcessAnalysisPoints(item.points, entry.contourPoints, entry.region, settings, analyser, entry.values, grid, anchorPaths);
+            // where the structure under the point is too thin to place the analysis point in, the result says so
+            foreach (var (_, i) in item.points)
+                if (entry.tooThin[i] && entry.values[i] is { } v)
+                {
+                    var st = v.Stability;
+                    entry.values[i] = new SegmentStability(v.Center, new StabilityValues(st.DistanceToAnchor, st.DistanceToContour,
+                        st.OriginRank, st.ZDeformation, st.InwardDistanceToAnchor, st.FullyStablePoint, true, st.Unsupported),
+                        v.RegionIndex, v.PointIndex) { InwardNormal = v.InwardNormal };
+                }
         }
 
         // what reads the map other than its cells is done
@@ -1049,12 +1062,13 @@ public class ParallelStabilityAnalyser
             { InwardNormal = UnitNormal(inwardNormal) };
     }
 
-    private SegmentStability CreateSegmentStability(Point64 contourPoint, Point64 inwardNormal, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid, int regionIndex,int pointIndex)
+    private SegmentStability CreateSegmentStability(Point64 contourPoint, Point64 inwardNormal, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid, int regionIndex,int pointIndex,
+        bool fullyStable = false)
     {
 
         Point2D center = new Point2D() { X = contourPoint.X * Accuracy, Y = contourPoint.Y * Accuracy };
 
-        StabilityValues stabilityValues = new StabilityValues(shortestDistanceToMid, distanceToContour, 0, deformation, inwardDistanceToMid, false, false, false);
+        StabilityValues stabilityValues = new StabilityValues(shortestDistanceToMid, distanceToContour, 0, deformation, inwardDistanceToMid, fullyStable, false, false);
         return new SegmentStability(center, stabilityValues,regionIndex,pointIndex) { InwardNormal = UnitNormal(inwardNormal) };
     }
 
