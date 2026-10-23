@@ -194,13 +194,6 @@ public class RayCantileverAnalyser
     }
 
     /// <summary>
-    /// The bending stiffness of a cantilever against a vertical force at its tip, E = 1, its tilt held - the a of
-    /// CantileverStiffness, 12 I / L^3 on a prismatic beam - for the same section ComputeDeflection assembles.
-    /// </summary>
-    public static double TipStiffness(Ray ray, StabilityAnalysisSettings settings, double stableDepth, double contourOffset, double edgeBehind) =>
-        CantileverStiffness(ProfileFlexibility(BuildSection(ray, settings, stableDepth, contourOffset, edgeBehind).Nodes)).a;
-
-    /// <summary>
     /// A cantilever's tip stiffness, E = 1, each term from its own depth profile: against a tip force with the tilt
     /// held (a), between force and tilt (b), against a tip moment with the deflection held (d). With s running from
     /// the tip, deflection per tip force is the integral of s^2/I, rotation per tip moment that of 1/I, and the cross

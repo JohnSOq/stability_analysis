@@ -407,89 +407,93 @@ public class ParallelStabilityAnalyser
     private const int AnchorPathLayersAhead = 64;
 
     /// <summary>
+    /// One choice of a point between switches that exclude each other: a ray short of probe depth left out (Default
+    /// null) or completed to one of the supports it can switch to, or a direct ray (Default) on its own connection or
+    /// switched to one of the supports it crosses. Every valid support is an option; which one, if any, is up to the
+    /// deflection it leaves - see SwitchesByDeflection.
+    /// </summary>
+    private sealed record SwitchGroup(Ray? Default, List<Ray> Options);
+
+    /// <summary>
     /// The switches a point takes, chosen by the deflection they leave rather than each on its own tip stiffness: two
     /// connections that are weak each, to supports on either side, hold the point's tilt together and are taken
-    /// together. Which of all the point's rays to keep: they are its own spider - completed rays, which switched, among them -
-    /// followed by one switch for each of the direct rays alternatives names, all unfactorized. The factors scale a
-    /// cantilever's curl and anchor rotation, not its stiffness; on a straight edge they are about 1, and only the
-    /// chosen rays are factorized after. Each choice - a completed ray in or out, a direct ray on
-    /// its connection or its switch - only adds or takes away its cantilever's share of the point's system, so a set
-    /// of choices costs a sum and one solve. From all switches taken, and from none, each step makes the one change that
-    /// lowers the deflection most, until none does; the lower of the two ends wins. Starting from all, two switches
-    /// that only hold the point together - to supports on either side - stay together.
+    /// together. Every group's options are the valid supports of its ray, so there is no other preference before -
+    /// not the shortest path, not the stiffest. All unfactorized: the factors scale a cantilever's curl and anchor
+    /// rotation, not its stiffness; on a straight edge they are about 1, and only the chosen rays are factorized after.
+    /// Each cantilever only adds its share to the point's system, so a set of choices costs a sum and one solve. From
+    /// each group on its option that alone - every other group on its default - leaves the lowest deflection, and from
+    /// every group on its default, each step makes the one change that lowers the deflection most, until none does;
+    /// the lower of the two ends wins. Starting with every group switched, two switches that only hold the point
+    /// together - to supports on either side - stay together. Returns each group's choice: 0 its default, j its
+    /// option j - 1.
     /// </summary>
-    private static bool[] SwitchesByDeflection(List<FactorizedRay> all, int own, bool[] completed,
-        List<(int index, Ray candidate)> alternatives, Func<FactorizedRay, (double[] stiffness, double[] load)> contribution)
+    /// <param name="assemble">The point's rays for a set of choices, in the order the deflection sums them.</param>
+    private static int[] SwitchesByDeflection(IReadOnlyList<SwitchGroup> groups, Func<int[], IEnumerable<Ray>> assemble,
+        Func<FactorizedRay, (double[] stiffness, double[] load)> contribution)
     {
-        var shares = all.Select(contribution).ToArray();
-        var choices = new List<int>();          // the completed rays, then the alternatives: own + j
-        for (int i = 0; i < own; i++)
-            if (completed[i])
-                choices.Add(i);
-        for (int j = 0; j < alternatives.Count; j++)
-            choices.Add(own + j);
-        if (choices.Count == 0)
-            return Enumerable.Range(0, all.Count).Select(i => i < own).ToArray();
-
-        bool[] Included(bool[] taken)
+        var chosen = new int[groups.Count];
+        if (groups.All(g => g.Options.Count == 0))
+            return chosen;
+        var shares = new Dictionary<Ray, (double[] stiffness, double[] load)>(ReferenceEqualityComparer.Instance);
+        double Deflection(int[] choice)
         {
-            var included = new bool[all.Count];
-            for (int i = 0; i < own; i++)
-                included[i] = !completed[i];
-            for (int c = 0; c < choices.Count; c++)
-            {
-                int i = choices[c];
-                if (i < own)
-                    included[i] = taken[c];
-                else if (taken[c])
-                {
-                    included[i] = true;
-                    included[alternatives[i - own].index] = false;
-                }
-            }
-            return included;
-        }
-        double Deflection(bool[] taken)
-        {
-            var included = Included(taken);
             var k = new double[6];
             var f = new double[3];
             bool any = false;
-            for (int i = 0; i < included.Length; i++)
-                if (included[i])
-                {
-                    any = true;
-                    for (int m = 0; m < 6; m++) k[m] += shares[i].stiffness[m];
-                    for (int m = 0; m < 3; m++) f[m] += shares[i].load[m];
-                }
+            foreach (var ray in assemble(choice))
+            {
+                if (!shares.TryGetValue(ray, out var share))
+                    shares[ray] = share = contribution(new FactorizedRay(ray, 1));
+                any = true;
+                for (int m = 0; m < 6; m++) k[m] += share.stiffness[m];
+                for (int m = 0; m < 3; m++) f[m] += share.load[m];
+            }
             double w = any ? RayCantileverAnalyser.Solve3x3Symmetric(k, f) : double.NaN;
             return double.IsFinite(w) ? w : double.PositiveInfinity;
         }
-        (bool[] taken, double deflection) Descend(bool start)
+        (int[] choice, double deflection) Descend(int[] choice)
         {
-            var taken = Enumerable.Repeat(start, choices.Count).ToArray();
-            double current = Deflection(taken);
+            double current = Deflection(choice);
             while (true)
             {
-                int bestFlip = -1;
+                int bestGroup = -1, bestOption = 0;
                 double best = current;
-                for (int c = 0; c < choices.Count; c++)
+                for (int g = 0; g < groups.Count; g++)
                 {
-                    taken[c] = !taken[c];
-                    double w = Deflection(taken);
-                    taken[c] = !taken[c];
-                    if (w < best - 1e-12)
-                        (bestFlip, best) = (c, w);
+                    int was = choice[g];
+                    for (int j = 0; j <= groups[g].Options.Count; j++)
+                    {
+                        if (j == was)
+                            continue;
+                        choice[g] = j;
+                        double w = Deflection(choice);
+                        if (w < best - 1e-12)
+                            (bestGroup, bestOption, best) = (g, j, w);
+                    }
+                    choice[g] = was;
                 }
-                if (bestFlip < 0)
-                    return (taken, current);
-                taken[bestFlip] = !taken[bestFlip];
+                if (bestGroup < 0)
+                    return (choice, current);
+                choice[bestGroup] = bestOption;
                 current = best;
             }
         }
-        var fromAll = Descend(true);
-        var fromNone = Descend(false);
-        return Included(fromAll.deflection <= fromNone.deflection ? fromAll.taken : fromNone.taken);
+        var switchedStart = new int[groups.Count];
+        for (int g = 0; g < groups.Count; g++)
+        {
+            double best = double.PositiveInfinity;
+            for (int j = 1; j <= groups[g].Options.Count; j++)
+            {
+                chosen[g] = j;
+                double w = Deflection(chosen);
+                if (switchedStart[g] == 0 || w < best - 1e-12)
+                    (switchedStart[g], best) = (j, w);
+            }
+            chosen[g] = 0;
+        }
+        var fromSwitched = Descend(switchedStart);
+        var fromDefaults = Descend(new int[groups.Count]);
+        return fromSwitched.deflection <= fromDefaults.deflection ? fromSwitched.choice : fromDefaults.choice;
     }
 
     /// <summary>
@@ -580,27 +584,36 @@ public class ParallelStabilityAnalyser
                 topLayerRegion.ContourAndHoles));
         grid.WalkDownTiltedWalls(pointRays, contourPaths, ConnectivityLayerDistanceMm);
 
-        // Which rays switch to an anchor path, with the walks done: each such ray becomes a cantilever out to where it
-        // switches and on along its path. It curls as far as its own unidirectional walk would have let it - see
-        // WalkTrace.Finish - or out to its exit where it did not walk.
+        // Where each ray short of probe depth can switch to an anchor path, with the walks done: each switch is a copy
+        // of the ray, a cantilever out to where it switches and on along its path. It curls as far as its own
+        // unidirectional walk would have let it - see WalkTrace.Finish - or out to its exit where it did not walk.
         Lap("  walk");
         var switches = anchorPaths != null ? FindAnchorPathSwitches(pointRays, grid, anchorPaths, settings) : null;
+        var completions = new Dictionary<Ray, List<Ray>>[pointRays.Count];
         var switched = new HashSet<Ray>();
-        if (switches != null)
-            for (int k = 0; k < switches.Length; k++)
-                foreach (var w in switches[k])
+        for (int k = 0; k < pointRays.Count; k++)
+        {
+            completions[k] = new Dictionary<Ray, List<Ray>>(ReferenceEqualityComparer.Instance);
+            foreach (var (ray, options) in switches?[k] ?? new())
+                completions[k][ray] = options.Select(w =>
                 {
-                    switched.Add(w.ray);
-                    SwitchToAnchorPath(w.ray, w.at, w.depth, w.path, grid.DeepestLevelDepth);
-                }
+                    var completed = ray.Copy();
+                    SwitchToAnchorPath(completed, w.at, w.depth, w.path, grid.DeepestLevelDepth);
+                    switched.Add(completed);
+                    return completed;
+                }).ToList();
+        }
 
         // The spider: the rays reaching the deepest any ray of the point reaches, in the top layer or down a
-        // wall.
+        // wall - probe depth wherever a ray can switch, which a switched ray reaches.
         Lap("  anchor path switches");
         var spider = new List<PointRays>(pointRays.Count);
-        foreach (var result in pointRays)
+        for (int k = 0; k < pointRays.Count; k++)
         {
+            var result = pointRays[k];
             double deepest = result.Rays.Count > 0 ? result.Rays.Max(r => r.ReachedDepth) : result.StableDepth;
+            if (completions[k].Count > 0)
+                deepest = Math.Max(deepest, grid.DeepestLevelDepth);
             var cantileverRays = result.Rays.Where(r => r.ReachedDepth >= deepest - 1e-9);
             spider.Add(new PointRays(cantileverRays.ToList(), result.AnalysisPoint, result.StableDepth));
         }
@@ -610,16 +623,8 @@ public class ParallelStabilityAnalyser
         grid.FindDepthFalls(spider, switched);
         var profileFractions = settings.DepthProfile == DepthProfileResolution.TwoSamples ? ProfileSampleFractions : null;
         grid.SampleDepthProfiles(spider, profileFractions);
-
-        var alternatives = new List<(int index, Ray candidate)>[spider.Count];
-        for (int k = 0; k < spider.Count; k++)
-        {
-            alternatives[k] = new List<(int, Ray)>();
-            if (anchorPaths != null)
-                SwitchDirectRays(spider[k], switched, grid, anchorPaths[^1],
-                    TipStiffnessOf(spider[k], contourPoints[points[k].contourPointIndex].contourPoint, settings),
-                    profileFractions, settings, alternatives[k]);
-        }
+        grid.SampleDepthProfiles(completions.Select((c, k) => new PointRays(c.Values.SelectMany(o => o).ToList(),
+            pointRays[k].AnalysisPoint, pointRays[k].StableDepth)).ToList(), profileFractions);
 
         // The switches chosen by the deflection they leave, on the cantilevers unfactorized: only the chosen are
         // factorized after.
@@ -629,14 +634,50 @@ public class ParallelStabilityAnalyser
                 var (contourPoint, _) = contourPoints[points[k].contourPointIndex];
                 double offset = Math.Sqrt(Clipper.DistanceSqr(points[k].analysisPoint, contourPoint)) * Accuracy;
                 var point = spider[k];
-                var all = point.Rays.Concat(alternatives[k].Select(a => a.candidate))
-                    .Select(r => new FactorizedRay(r, 1)).ToList();
-                var chosen = SwitchesByDeflection(all, point.Rays.Count, point.Rays.Select(switched.Contains).ToArray(),
-                    alternatives[k],
+                var direct = SwitchDirectRays(point, grid, anchorPaths[^1], profileFractions, settings);
+
+                // the completions in the order of the point's rays, then the direct rays' switches
+                var groups = new List<SwitchGroup>();
+                var groupOf = new Dictionary<Ray, int>(ReferenceEqualityComparer.Instance);
+                foreach (var ray in pointRays[k].Rays)
+                    if (completions[k].TryGetValue(ray, out var options))
+                    {
+                        groupOf[ray] = groups.Count;
+                        groups.Add(new SwitchGroup(null, options));
+                    }
+                foreach (var (index, options) in direct)
+                {
+                    groupOf[point.Rays[index]] = groups.Count;
+                    groups.Add(new SwitchGroup(point.Rays[index], options));
+                }
+                var inSpider = new HashSet<Ray>(point.Rays, ReferenceEqualityComparer.Instance);
+
+                // a switched direct ray's switch comes after the point's own rays, as its alternative did before
+                IEnumerable<Ray> Assemble(int[] choice)
+                {
+                    foreach (var ray in pointRays[k].Rays)
+                    {
+                        if (!groupOf.TryGetValue(ray, out int g))
+                        {
+                            if (inSpider.Contains(ray))
+                                yield return ray;
+                        }
+                        else if (choice[g] == 0)
+                        {
+                            if (groups[g].Default != null)
+                                yield return ray;
+                        }
+                        else if (groups[g].Default == null)
+                            yield return groups[g].Options[choice[g] - 1];
+                    }
+                    for (int g = 0; g < groups.Count; g++)
+                        if (groups[g].Default != null && choice[g] > 0)
+                            yield return groups[g].Options[choice[g] - 1];
+                }
+
+                var chosen = SwitchesByDeflection(groups, Assemble,
                     r => analyser.Contribution(r, settings, point.StableDepth, offset, points[k].analysisPoint, contourPoint));
-                var rays = point.Rays.Concat(alternatives[k].Select(a => a.candidate))
-                    .Where((_, i) => chosen[i]).ToList();
-                spider[k] = new PointRays(rays, point.AnalysisPoint, point.StableDepth);
+                spider[k] = new PointRays(Assemble(chosen).ToList(), point.AnalysisPoint, point.StableDepth);
             }
 
         Lap("  spider + depth profiles");
@@ -686,13 +727,13 @@ public class ParallelStabilityAnalyser
     /// 1 on a part not that tall, whose fields all reach down to its first layer - but only where the walk went deeper
     /// than the ray already was: a walk that only follows the part's side down to the depth the ray had ends at the
     /// part's outline, and its path would only lead back into the part, to the support the point's other rays
-    /// stand on. Any other ray ends in the top layer: at the depth maximum before its exit - where it crosses a
-    /// support - where the length out to there plus the anchor path distance from there is shortest; at its exit
-    /// the material only runs out. A ray that reaches probe depth itself keeps that connection, however much
-    /// longer it is. Whether a switched ray stays in the spider is decided once its cantilever is known - see
-    /// SwitchesByDeflection.
+    /// stand on. Any other ray ends in the top layer: at every depth maximum before its exit - where it or one of its
+    /// candidate rays crosses a support - with a path from there; at its exit the material only runs out. A ray that
+    /// reaches probe depth itself keeps that connection, however much longer it is. Which of a ray's switches, if any,
+    /// the point takes is decided once their cantilevers are known - see SwitchesByDeflection. Per point, the rays
+    /// with at least one switch, each with all of them.
     /// </summary>
-    private static List<(Ray ray, double at, double depth, double path)>[] FindAnchorPathSwitches(
+    private static List<(Ray ray, List<(double at, double depth, double path)> options)>[] FindAnchorPathSwitches(
         List<PointRays> pointRays, GridRayCaster grid, IReadOnlyList<AnchorPathField.LayerDistances> fields, StabilityAnalysisSettings settings)
     {
         double deepest = grid.DeepestLevelDepth;
@@ -706,15 +747,16 @@ public class ParallelStabilityAnalyser
                     best = field;
             return best;
         }
-        var result = new List<(Ray, double, double, double)>[pointRays.Count];
+        var result = new List<(Ray, List<(double, double, double)>)>[pointRays.Count];
         for (int k = 0; k < pointRays.Count; k++)
         {
-            var switches = result[k] = new List<(Ray, double, double, double)>();
+            var switches = result[k] = new List<(Ray, List<(double, double, double)>)>();
             var origin = pointRays[k].AnalysisPoint;
             foreach (var ray in pointRays[k].Rays)
             {
                 if (ray.ReachedDepth >= deepest - RayGeometry.SliceContactToleranceMm)
                     continue;
+                var options = new List<(double, double, double)>();
                 // completed from its walk's end only where the walk went on down past the ray's own depth: one that
                 // only followed the part's side to the depth it already had ends at the part's outline
                 if (!double.IsNaN(ray.WalkEndDepth) && ray.ReachedDepth > ray.MaxDepth + 1e-9)
@@ -727,43 +769,31 @@ public class ParallelStabilityAnalyser
                     double still = span > 0 ? Math.Clamp(toGo / span, 0, 1) : 0;
                     double distance = endDepth >= minDepth ? field.DistanceNear(ex, ey) : double.PositiveInfinity;
                     if (!double.IsPositiveInfinity(distance))
-                        switches.Add((ray, end, endDepth, end + distance * still));
-                    continue;
+                        options.Add((end, endDepth, end + distance * still));
                 }
-                double bestPath = double.PositiveInfinity, bestAt = 0, bestDepth = 0;
-                var candidates = grid.DepthMaximaAlong(origin, ray.Orientation, ray.ExitDistance, settings.AnchorPathCellMm);
-                if (settings.SwitchCandidateRaysEachSide > 0)
-                    AddSectorCandidates(candidates, grid.SectorSupportDistances(origin, ray.Orientation, ray.ExitDistance,
-                        settings.AnchorPathCellMm, settings.RayCount * settings.FineFanRaysPerSector, settings.SwitchCandidateRaysEachSide),
-                        at => grid.DepthAlong(origin, ray.Orientation, at), settings.AnchorPathCellMm);
-                foreach (var (at, depth) in candidates)
+                else
                 {
-                    if (depth < minDepth)
-                        continue;
-                    double x = (origin.X + Math.Cos(ray.Orientation) * at / Accuracy) * Accuracy;
-                    double y = (origin.Y + Math.Sin(ray.Orientation) * at / Accuracy) * Accuracy;
-                    double path = at + top.DistanceAt(x, y);
-                    if (path < bestPath)
-                        (bestPath, bestAt, bestDepth) = (path, at, depth);
+                    var candidates = grid.DepthMaximaAlong(origin, ray.Orientation, ray.ExitDistance, settings.AnchorPathCellMm);
+                    if (settings.SwitchCandidateRaysEachSide > 0)
+                        AddSectorCandidates(candidates, grid.SectorSupportDistances(origin, ray.Orientation, ray.ExitDistance,
+                            settings.AnchorPathCellMm, settings.RayCount * settings.FineFanRaysPerSector, settings.SwitchCandidateRaysEachSide),
+                            at => grid.DepthAlong(origin, ray.Orientation, at), settings.AnchorPathCellMm);
+                    foreach (var (at, depth) in candidates)
+                    {
+                        if (depth < minDepth)
+                            continue;
+                        double x = (origin.X + Math.Cos(ray.Orientation) * at / Accuracy) * Accuracy;
+                        double y = (origin.Y + Math.Sin(ray.Orientation) * at / Accuracy) * Accuracy;
+                        double path = at + top.DistanceAt(x, y);
+                        if (!double.IsPositiveInfinity(path))
+                            options.Add((at, depth, path));
+                    }
                 }
-                if (!double.IsPositiveInfinity(bestPath))
-                    switches.Add((ray, bestAt, bestDepth, bestPath));
+                if (options.Count > 0)
+                    switches.Add((ray, options));
             }
         }
         return result;
-    }
-
-    // A ray's stiffness against a force at its tip, as a cantilever of this point - see RayCantileverAnalyser.TipStiffness.
-    private static Func<Ray, double> TipStiffnessOf(PointRays spider, Point64 contourPoint, StabilityAnalysisSettings settings)
-    {
-        double nx = spider.AnalysisPoint.X - contourPoint.X, ny = spider.AnalysisPoint.Y - contourPoint.Y;
-        double norm = Math.Sqrt(nx * nx + ny * ny);
-        double contourOffset = norm * Accuracy;
-        return ray =>
-        {
-            double edgeBehind = norm > 0 ? RayCantileverAnalyser.EdgeBehind(ray.Orientation, nx / norm, ny / norm, contourOffset) : 0;
-            return RayCantileverAnalyser.TipStiffness(ray, settings, spider.StableDepth, contourOffset, edgeBehind);
-        };
     }
 
     /// <summary>
@@ -771,27 +801,25 @@ public class ParallelStabilityAnalyser
     /// back before its anchor, something holds it up on the way: a support, a column, a rib reaching down. Every local
     /// depth maximum of the ray - the deepest stretch of each such bump, see GridRayCaster.FindDepthFalls - with at
     /// least AnchorPathMinDepthLips melt-pool lips under it is a candidate: the ray completed by the anchor path from
-    /// the bump's start, as a ray not reaching probe depth is completed - see SwitchToAnchorPath. Of a ray's
-    /// candidates the stiffest against a force at its tip is the ray's alternative, taken or not by the deflection it
-    /// leaves - see SwitchesByDeflection. It keeps the mid region the direct ray had - Ray.MidRegionLimit: the top
+    /// the bump's start, as a ray not reaching probe depth is completed - see SwitchToAnchorPath. Each is one of the
+    /// ray's options, taken or not by the deflection it leaves - see SwitchesByDeflection. It keeps the mid region the direct ray had - Ray.MidRegionLimit: the top
     /// layer between the support and the far anchor is not one with the support, and a thin wall under a long skin does
     /// not turn as the skin beyond it shrinks. Given the whole top layer out to the exit instead, 97mm against 40, a point
-    /// on GMPPU went from 0.006 to 0.026.
+    /// on GMPPU went from 0.006 to 0.026. Returns, for every direct ray with any, its index and its switches.
     /// </summary>
-    private static void SwitchDirectRays(PointRays spider, ISet<Ray> switched, GridRayCaster grid,
-        AnchorPathField.LayerDistances top, Func<Ray, double> stiffness, IReadOnlyList<double>? profileFractions,
-        StabilityAnalysisSettings settings, List<(int index, Ray candidate)> alternatives)
+    private static List<(int index, List<Ray> options)> SwitchDirectRays(PointRays spider, GridRayCaster grid,
+        AnchorPathField.LayerDistances top, IReadOnlyList<double>? profileFractions, StabilityAnalysisSettings settings)
     {
+        var result = new List<(int, List<Ray>)>();
         double probe = grid.DeepestLevelDepth;
         double minDepth = settings.AnchorPathMinDepthLips * settings.ProcessParameters.PowderMeltPoolDepth;
         var origin = spider.AnalysisPoint;
         for (int r = 0; r < spider.Rays.Count; r++)
         {
             var ray = spider.Rays[r];
-            if (ray.DepthSteps is not { } steps || switched.Contains(ray) || ray.ReachedDepth < probe - RayGeometry.SliceContactToleranceMm)
+            if (ray.DepthSteps is not { } steps || ray.ReachedDepth < probe - RayGeometry.SliceContactToleranceMm)
                 continue;
-            Ray? best = null;
-            double bestStiffness = 0;
+            var options = new List<Ray>();
             var candidates = new List<(double at, double depth)>();
             for (int j = 0; j + 1 < steps.Length; j++)
             {
@@ -817,13 +845,12 @@ public class ParallelStabilityAnalyser
                 candidate.MidRegionLimit = Math.Max(0, Math.Min(ray.MidRegionLimit, ray.ExitDistance - ray.CappedAnchorDistance));
                 SwitchToAnchorPath(candidate, at, depth, at + distance, probe);
                 grid.SampleDepthProfiles(new List<PointRays> { new(new List<Ray> { candidate }, origin, spider.StableDepth) }, profileFractions);
-                double candidateStiffness = stiffness(candidate);
-                if (candidateStiffness > bestStiffness)
-                    (best, bestStiffness) = (candidate, candidateStiffness);
+                options.Add(candidate);
             }
-            if (best != null)
-                alternatives.Add((r, best));
+            if (options.Count > 0)
+                result.Add((r, options));
         }
+        return result;
     }
 
     /// <summary>
