@@ -1,4 +1,5 @@
 ﻿using System.Reflection;
+using System.Text.RegularExpressions;
 using StabilityAnalysis;
 
 namespace TestStabilityAnalysis
@@ -82,13 +83,17 @@ namespace TestStabilityAnalysis
                     return cached;
 
                 // All components live as <name>.cli in one folder, so adding one is dropping a file in and
-                // naming it in the table.
+                // naming it in the table. "<name> every 2nd layer" is the same file with only every second layer
+                // kept - the part sliced twice as thick, without a file of its own (see SliceThickness.feature).
+                var thinned = Regex.Match(component, @"^(.+) every (\d+)(?:st|nd|rd|th) layer$");
+                string file = thinned.Success ? thinned.Groups[1].Value : component;
+                int every = thinned.Success ? int.Parse(thinned.Groups[2].Value) : 1;
                 string job = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)!,
-                    "TestData", "Components", component + ".cli");
+                    "TestData", "Components", file + ".cli");
                 if (!File.Exists(job))
                     throw new FileNotFoundException($"component '{component}' has no job at {job}");
 
-                var cli = CliImporter.Import(job);
+                var layers = CliImporter.Import(job).Layers.Where((_, i) => (i + 1) % every == 0).ToList();
                 string exportFolder = Path.Combine(Path.GetTempPath(), "StabilityAnalysisTest",
                     Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(exportFolder);
@@ -96,7 +101,7 @@ namespace TestStabilityAnalysis
                 List<LayerStabilityAnalysisResult> results;
                 try
                 {
-                    results = new ParallelStabilityAnalyser().ComputeStability(cli.Layers, ReferenceSettings(), exportFolder);
+                    results = new ParallelStabilityAnalyser().ComputeStability(layers, ReferenceSettings(), exportFolder);
                 }
                 finally
                 {
@@ -109,7 +114,7 @@ namespace TestStabilityAnalysis
                     var layer = results[layerIndex];
                     if (layer == null)
                         continue;
-                    double z = cli.Layers[layerIndex].Height;
+                    double z = layers[layerIndex].Height;
                     foreach (var segment in layer.Stabilies)
                         flat.Add((segment.Center.X, segment.Center.Y, z, segment.Stability.ZDeformation));
                 }
