@@ -495,7 +495,6 @@ public sealed class EdgeGrid
         int winding = 0;
         for (int cx = CellX(px); cx < _nx; cx++)
         {
-            double cellX0 = _ox + cx * _cell, cellX1 = cellX0 + _cell;
             int c = cy * _nx + cx;
             for (int k = _start[c]; k < _start[c + 1]; k++)
             {
@@ -503,8 +502,11 @@ public sealed class EdgeGrid
                 double y1 = _y1[e], y2 = _y2[e];
                 if ((y1 <= py) == (y2 <= py))
                     continue;
-                double x = _x1[e] + (py - y1) * (_x2[e] - _x1[e]) / (y2 - y1);
-                if (x <= px || x < cellX0 || x >= cellX1)
+                double x = Math.Clamp(_x1[e] + (py - y1) * (_x2[e] - _x1[e]) / (y2 - y1), Math.Min(_x1[e], _x2[e]), Math.Max(_x1[e], _x2[e]));
+                // The cell by CellX, as the edges were filed: bounds taken as _ox + cx * _cell round differently, and
+                // an edge on a cell boundary - the layer's leftmost, which the grid's origin puts on one - fell
+                // outside both cells and was never counted.
+                if (x <= px || CellX(x) != cx)
                     continue;
                 winding += y2 > y1 ? 1 : -1;
             }
