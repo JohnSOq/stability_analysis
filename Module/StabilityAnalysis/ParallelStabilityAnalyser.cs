@@ -407,8 +407,9 @@ public class ParallelStabilityAnalyser
     private const int AnchorPathLayersAhead = 64;
 
     /// <summary>
-    /// The switches a point takes, chosen by the deflection they leave - see StabilityAnalysisSettings.SwitchesByDeflection.
-    /// Which of all the point's rays to keep: they are its own spider - completed rays, which switched, among them -
+    /// The switches a point takes, chosen by the deflection they leave rather than each on its own tip stiffness: two
+    /// connections that are weak each, to supports on either side, hold the point's tilt together and are taken
+    /// together. Which of all the point's rays to keep: they are its own spider - completed rays, which switched, among them -
     /// followed by one switch for each of the direct rays alternatives names, all unfactorized. The factors scale a
     /// cantilever's curl and anchor rotation, not its stiffness; on a straight edge they are about 1, and only the
     /// chosen rays are factorized after. Each choice - a completed ray in or out, a direct ray on
@@ -579,14 +580,13 @@ public class ParallelStabilityAnalyser
                 topLayerRegion.ContourAndHoles));
         grid.WalkDownTiltedWalls(pointRays, contourPaths, ConnectivityLayerDistanceMm);
 
-        // Which rays switch to an anchor path, with the walks done: only recorded in a dry run; otherwise each such
-        // ray becomes a cantilever out to where it switches and on along its path. It curls as far as its own
-        // unidirectional walk would have let it - see WalkTrace.Finish - or out to its exit where it did not walk.
+        // Which rays switch to an anchor path, with the walks done: each such ray becomes a cantilever out to where it
+        // switches and on along its path. It curls as far as its own unidirectional walk would have let it - see
+        // WalkTrace.Finish - or out to its exit where it did not walk.
         Lap("  walk");
         var switches = anchorPaths != null ? FindAnchorPathSwitches(pointRays, grid, anchorPaths, settings) : null;
-        var dryRun = switches?.Select(list => list.Select(w => (w.ray.Orientation * 180 / Math.PI, w.at, w.depth, w.path)).ToList()).ToArray();
         var switched = new HashSet<Ray>();
-        if (switches != null && settings.AnchorPath == AnchorPathMode.SwitchRays)
+        if (switches != null)
             for (int k = 0; k < switches.Length; k++)
                 foreach (var w in switches[k])
                 {
@@ -611,44 +611,30 @@ public class ParallelStabilityAnalyser
         var profileFractions = settings.DepthProfile == DepthProfileResolution.TwoSamples ? ProfileSampleFractions : null;
         grid.SampleDepthProfiles(spider, profileFractions);
 
-        // The stiffness rule's yardstick, the stiffest direct ray of each point, taken before any direct ray switches
-        // to a support under it: a direct ray that does so is only measured against itself.
-        var stiffness = new Func<Ray, double>[spider.Count];
-        var stiffestDirect = new double[spider.Count];
+        var alternatives = new List<(int index, Ray candidate)>[spider.Count];
         for (int k = 0; k < spider.Count; k++)
         {
-            stiffness[k] = TipStiffnessOf(spider[k], contourPoints[points[k].contourPointIndex].contourPoint, settings);
-            var direct = spider[k].Rays.Where(r => !switched.Contains(r)).ToList();
-            stiffestDirect[k] = direct.Count > 0 ? direct.Max(stiffness[k]) : double.NaN;
+            alternatives[k] = new List<(int, Ray)>();
+            if (anchorPaths != null)
+                SwitchDirectRays(spider[k], switched, grid, anchorPaths[^1],
+                    TipStiffnessOf(spider[k], contourPoints[points[k].contourPointIndex].contourPoint, settings),
+                    profileFractions, settings, alternatives[k]);
         }
-        var alternatives = settings.SwitchesByDeflection ? new List<(int index, Ray candidate)>[spider.Count] : null;
-        if (anchorPaths != null)
-            for (int k = 0; k < spider.Count; k++)
-            {
-                if (alternatives != null)
-                    alternatives[k] = new List<(int, Ray)>();
-                foreach (var w in SwitchDirectRays(spider[k], switched, grid, anchorPaths[^1], stiffness[k], profileFractions, settings, alternatives?[k]))
-                    dryRun?[k].Add((w.ray.Orientation * 180 / Math.PI, w.at, w.depth, w.path));
-            }
-
-        if (switched.Count > 0 && alternatives == null)
-            for (int k = 0; k < spider.Count; k++)
-                KeepSwitchedStifferThanDirect(spider[k], switched, stiffestDirect[k], stiffness[k], settings);
 
         // The switches chosen by the deflection they leave, on the cantilevers unfactorized: only the chosen are
         // factorized after.
-        if (alternatives != null)
+        if (anchorPaths != null)
             for (int k = 0; k < spider.Count; k++)
             {
                 var (contourPoint, _) = contourPoints[points[k].contourPointIndex];
                 double offset = Math.Sqrt(Clipper.DistanceSqr(points[k].analysisPoint, contourPoint)) * Accuracy;
                 var point = spider[k];
-                var all = point.Rays.Concat(alternatives[k]?.Select(a => a.candidate) ?? Enumerable.Empty<Ray>())
+                var all = point.Rays.Concat(alternatives[k].Select(a => a.candidate))
                     .Select(r => new FactorizedRay(r, 1)).ToList();
                 var chosen = SwitchesByDeflection(all, point.Rays.Count, point.Rays.Select(switched.Contains).ToArray(),
-                    alternatives[k] ?? new List<(int, Ray)>(),
+                    alternatives[k],
                     r => analyser.Contribution(r, settings, point.StableDepth, offset, points[k].analysisPoint, contourPoint));
-                var rays = point.Rays.Concat(alternatives[k]?.Select(a => a.candidate) ?? Enumerable.Empty<Ray>())
+                var rays = point.Rays.Concat(alternatives[k].Select(a => a.candidate))
                     .Where((_, i) => chosen[i]).ToList();
                 spider[k] = new PointRays(rays, point.AnalysisPoint, point.StableDepth);
             }
@@ -685,8 +671,6 @@ public class ParallelStabilityAnalyser
                 deflection = double.NaN;
             }
             stabilityRegionValues[i] = CreateSegmentStability(contourPoint, inwardNormal, deflection, closestAnchorDistance, 0, 0, topLayerRegion.Index,i);
-            if (dryRun != null)
-                stabilityRegionValues[i].AnchorPathDryRun = dryRun[k];
         }
         Lap("  deflection");
     }
@@ -706,7 +690,7 @@ public class ParallelStabilityAnalyser
     /// support - where the length out to there plus the anchor path distance from there is shortest; at its exit
     /// the material only runs out. A ray that reaches probe depth itself keeps that connection, however much
     /// longer it is. Whether a switched ray stays in the spider is decided once its cantilever is known - see
-    /// KeepSwitchedStifferThanDirect.
+    /// SwitchesByDeflection.
     /// </summary>
     private static List<(Ray ray, double at, double depth, double path)>[] FindAnchorPathSwitches(
         List<PointRays> pointRays, GridRayCaster grid, IReadOnlyList<AnchorPathField.LayerDistances> fields, StabilityAnalysisSettings settings)
@@ -769,22 +753,6 @@ public class ParallelStabilityAnalyser
         return result;
     }
 
-    /// <summary>
-    /// The stiffness rule: drops from the spider every switched ray whose cantilever is not clearly stiffer against a
-    /// force at its tip - AnchorPathStiffnessMargin times - than the stiffest direct ray of the point, one reaching
-    /// probe depth without switching. A path down a 45 degree wall then stays beside a ray over a thin skin; the
-    /// oblique rays of a finger, whose paths only lead back to the support the straight-on ray stands on and so come
-    /// out about as stiff as it, stay out. A spider without direct rays keeps them all.
-    /// </summary>
-    /// <param name="stiffestDirect">The stiffest direct ray's stiffness, before any direct ray switched; NaN for none.</param>
-    private static void KeepSwitchedStifferThanDirect(PointRays spider, HashSet<Ray> switched, double stiffestDirect,
-        Func<Ray, double> stiffness, StabilityAnalysisSettings settings)
-    {
-        if (double.IsNaN(stiffestDirect))
-            return;
-        spider.Rays.RemoveAll(r => switched.Contains(r) && stiffness(r) < settings.AnchorPathStiffnessMargin * stiffestDirect);
-    }
-
     // A ray's stiffness against a force at its tip, as a cantilever of this point - see RayCantileverAnalyser.TipStiffness.
     private static Func<Ray, double> TipStiffnessOf(PointRays spider, Point64 contourPoint, StabilityAnalysisSettings settings)
     {
@@ -804,19 +772,16 @@ public class ParallelStabilityAnalyser
     /// depth maximum of the ray - the deepest stretch of each such bump, see GridRayCaster.FindDepthFalls - with at
     /// least AnchorPathMinDepthLips melt-pool lips under it is a candidate: the ray completed by the anchor path from
     /// the bump's start, as a ray not reaching probe depth is completed - see SwitchToAnchorPath. Of a ray's
-    /// candidates the stiffest against a force at its tip wins, and it replaces the ray where it is
-    /// AnchorPathStiffnessMargin times as stiff as the ray itself; only recorded in a dry run. The candidate is
-    /// measured against its own direct ray, not the point's stiffest: the question is only whether this ray found a
-    /// nearer support. It keeps the mid region the direct ray had - Ray.MidRegionLimit: the top layer between the
-    /// support and the far anchor is not one with the support, and a thin wall under a long skin does not turn as the
-    /// skin beyond it shrinks. Given the whole top layer out to the exit instead, 97mm against 40, a point on GMPPU went
-    /// from 0.006 to 0.026. Returns the switches made, or that a dry run would make.
+    /// candidates the stiffest against a force at its tip is the ray's alternative, taken or not by the deflection it
+    /// leaves - see SwitchesByDeflection. It keeps the mid region the direct ray had - Ray.MidRegionLimit: the top
+    /// layer between the support and the far anchor is not one with the support, and a thin wall under a long skin does
+    /// not turn as the skin beyond it shrinks. Given the whole top layer out to the exit instead, 97mm against 40, a point
+    /// on GMPPU went from 0.006 to 0.026.
     /// </summary>
-    private static List<(Ray ray, double at, double depth, double path)> SwitchDirectRays(PointRays spider, ISet<Ray> switched,
-        GridRayCaster grid, AnchorPathField.LayerDistances top, Func<Ray, double> stiffness, IReadOnlyList<double>? profileFractions,
-        StabilityAnalysisSettings settings, List<(int index, Ray candidate)>? alternatives = null)
+    private static void SwitchDirectRays(PointRays spider, ISet<Ray> switched, GridRayCaster grid,
+        AnchorPathField.LayerDistances top, Func<Ray, double> stiffness, IReadOnlyList<double>? profileFractions,
+        StabilityAnalysisSettings settings, List<(int index, Ray candidate)> alternatives)
     {
-        var made = new List<(Ray, double, double, double)>();
         double probe = grid.DeepestLevelDepth;
         double minDepth = settings.AnchorPathMinDepthLips * settings.ProcessParameters.PowderMeltPoolDepth;
         var origin = spider.AnalysisPoint;
@@ -826,7 +791,7 @@ public class ParallelStabilityAnalyser
             if (ray.DepthSteps is not { } steps || switched.Contains(ray) || ray.ReachedDepth < probe - RayGeometry.SliceContactToleranceMm)
                 continue;
             Ray? best = null;
-            double bestStiffness = 0, bestAt = 0, bestDepth = 0, bestPath = 0;
+            double bestStiffness = 0;
             var candidates = new List<(double at, double depth)>();
             for (int j = 0; j + 1 < steps.Length; j++)
             {
@@ -854,21 +819,11 @@ public class ParallelStabilityAnalyser
                 grid.SampleDepthProfiles(new List<PointRays> { new(new List<Ray> { candidate }, origin, spider.StableDepth) }, profileFractions);
                 double candidateStiffness = stiffness(candidate);
                 if (candidateStiffness > bestStiffness)
-                    (best, bestStiffness, bestAt, bestDepth, bestPath) = (candidate, candidateStiffness, at, depth, at + distance);
+                    (best, bestStiffness) = (candidate, candidateStiffness);
             }
-            if (best != null && alternatives != null)
-            {
-                // the switch is one of the point's alternatives, taken or not by the deflection it leaves
+            if (best != null)
                 alternatives.Add((r, best));
-                continue;
-            }
-            if (best == null || bestStiffness < settings.AnchorPathStiffnessMargin * stiffness(ray))
-                continue;
-            made.Add((ray, bestAt, bestDepth, bestPath));
-            if (settings.AnchorPath == AnchorPathMode.SwitchRays)
-                spider.Rays[r] = best;
         }
-        return made;
     }
 
     /// <summary>
@@ -879,8 +834,8 @@ public class ParallelStabilityAnalyser
     /// switch point, so the weaker one is the one ending shallower, and the cantilever is never taken stiffer than
     /// that. At the path's end it steps down to probe depth: a path ends over material reaching straight down there,
     /// as a stem does. The curling part stays that of the ray's own walk - its cap node, or out to its exit where it
-    /// did not walk. The ray then reaches probe depth and is in the spider until the stiffness rule - see
-    /// KeepSwitchedStifferThanDirect.
+    /// did not walk. The ray then reaches probe depth and is in the spider, taken or not by the deflection it leaves -
+    /// see SwitchesByDeflection.
     /// </summary>
     private static void SwitchToAnchorPath(Ray ray, double at, double depth, double path, double probeDepth)
     {

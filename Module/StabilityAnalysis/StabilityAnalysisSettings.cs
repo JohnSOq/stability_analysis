@@ -18,17 +18,10 @@ public enum AnchorPathMode
     Off,
 
     /// <summary>
-    /// Computed, and every analysed point records which of its rays would switch to an anchor path - see
-    /// SegmentStability.AnchorPathDryRun - but no result changes.
-    /// </summary>
-    DryRun,
-
-    /// <summary>
     /// A ray that does not reach probe depth itself is completed by its anchor path - see
-    /// ParallelStabilityAnalyser.FindAnchorPathSwitches - and stays in the spider where its cantilever is clearly
-    /// stiffer than the stiffest direct one - see AnchorPathStiffnessMargin; every ray reaching probe depth joins the
-    /// spider, switched to a support it crosses on the way where that is clearly stiffer than itself - see
-    /// ParallelStabilityAnalyser.SwitchDirectRays.
+    /// ParallelStabilityAnalyser.FindAnchorPathSwitches; a ray reaching probe depth may switch to a support it crosses
+    /// on the way - see ParallelStabilityAnalyser.SwitchDirectRays. Which of them a point takes is chosen by the
+    /// deflection they leave - see ParallelStabilityAnalyser.SwitchesByDeflection.
     /// </summary>
     SwitchRays
 }
@@ -137,14 +130,6 @@ public class StabilityAnalysisSettings
     /// </summary>
     public int SwitchCandidateRaysEachSide = 2;
 
-    /// <summary>
-    /// Which switches a point takes: the combination of them - each completed ray in or out, each direct ray on its
-    /// connection or its best switch - that leaves the point's deflection lowest, instead of each switch on its own
-    /// tip stiffness against AnchorPathStiffnessMargin. Two connections that are weak each, to supports on either side,
-    /// hold the point's tilt together and are taken together - see ParallelStabilityAnalyser.SwitchesByDeflection.
-    /// </summary>
-    public bool SwitchesByDeflection = true;
-
     /// <summary>Cell size of the depth map the rays are cast on, in mm - see GridRayCaster.</summary>
     public double DepthGridCellMm = 0.05;
 
@@ -166,17 +151,6 @@ public class StabilityAnalysisSettings
     /// maximum right at its start, over the melt pool alone.
     /// </summary>
     public double AnchorPathMinDepthLips = 3;
-
-    /// <summary>
-    /// How much stiffer than the point's stiffest direct ray a switched ray has to be to stay in the spider - see
-    /// ParallelStabilityAnalyser.KeepSwitchedStifferThanDirect. A completion that only leads back to the support a direct
-    /// ray stands on - an oblique ray of a 2mm extrusion, back into the same wedge - comes out about as stiff as that
-    /// ray while it carries far less load: it curls only to its exit and has no mid region. On a near tie it decided by
-    /// a hair whether such copies joined, and with them the 2D set went from 5.5% to 15-18%. Chosen from the measured
-    /// stiffness ratios, not fitted: the 2D copies lie below 1.1, while on GMPPU a quarter of the completions are at
-    /// 1.5 or more.
-    /// </summary>
-    public double AnchorPathStiffnessMargin = 1.5;
 
     /// <summary>Cell size of the anchor path field, in mm - see AnchorPathField.</summary>
     public double AnchorPathCellMm = 0.5;
