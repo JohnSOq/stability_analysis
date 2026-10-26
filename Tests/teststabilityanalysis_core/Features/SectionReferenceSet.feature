@@ -30,6 +30,9 @@ sections here too (W30w, W20a, Dome, T30m104): what the FE has beyond its sectio
 	Tube16           a horizontal tube, bore 16mm and wall 2mm, its axis 5mm above the plate: the inner arch
 	                 closing over the bore, from where it is flatter than 45 degrees - steeper, the model counts
 	                 it self-supporting - every 0.5mm up to the crown on one leg, once on the other (L)
+	Arc5 .. Arc30    one side of a hole: a 10mm stem whose face is a circular arc of radius 5 to 30mm, vertical
+	                 on the plate and 10 degrees from horizontal at the top; points where the edge overhangs at
+	                 40, 30, 25, 20, 15 and 10 degrees, the 10 degree one on the last layer below the top
 	name@z           after the @, the point's build height: every 0.5mm along each overhanging edge, unless said
 
 A section is the part up to the top layer, fixed on the plate, linear elastic in plane stress. A sheet
@@ -533,6 +536,36 @@ Background:
 		| Tube16@12.24  | tube_16mm_bore_y2mm             |     3.403 |     1.000 |  12.24 | 0.0235187   | yes |     10% |
 		| Tube16@12.75  | tube_16mm_bore_y2mm             |     1.984 |     1.000 |  12.75 | 0.0445353   | yes |     14% |
 		| Tube16L@12.24 | tube_16mm_bore_y2mm             |    -3.403 |     1.000 |  12.24 | 0.0235192   | yes |     10% |
+		| Arc5@3.84     | arc_wedge_r5mm_y2mm             |    11.798 |     1.000 |   3.84 | 0.0153457   | yes |    54% |
+		| Arc5@4.32     | arc_wedge_r5mm_y2mm             |    12.483 |     1.000 |   4.32 | 0.0218001   | yes |    40% |
+		| Arc5@4.53     | arc_wedge_r5mm_y2mm             |    12.884 |     1.000 |   4.53 | 0.02678     | yes |    38% |
+		| Arc5@4.71     | arc_wedge_r5mm_y2mm             |    13.322 |     1.000 |   4.71 | 0.0337552   | yes |    33% |
+		| Arc5@4.83     | arc_wedge_r5mm_y2mm             |    13.707 |     1.000 |   4.83 | 0.0418738   | yes |    35% |
+		| Arc5@4.92     | arc_wedge_r5mm_y2mm             |    14.109 |     1.000 |   4.92 | 0.0533435   | yes |    36% |
+		| Arc10@7.65    | arc_wedge_r10mm_y2mm            |    13.560 |     1.000 |   7.65 | 0.0202514   | yes |    50% |
+		| Arc10@8.67    | arc_wedge_r10mm_y2mm            |    15.017 |     1.000 |   8.67 | 0.0306709   | yes |    38% |
+		| Arc10@9.06    | arc_wedge_r10mm_y2mm            |    15.767 |     1.000 |   9.06 | 0.0381719   | yes |    34% |
+		| Arc10@9.39    | arc_wedge_r10mm_y2mm            |    16.561 |     1.000 |   9.39 | 0.0486777   | yes |    27% |
+		| Arc10@9.66    | arc_wedge_r10mm_y2mm            |    17.415 |     1.000 |   9.66 | 0.0646061   | yes |    21% |
+		| Arc10@9.84    | arc_wedge_r10mm_y2mm            |    18.218 |     1.000 |   9.84 | 0.0870098   | yes |    18% |
+		| Arc15@11.49   | arc_wedge_r15mm_y2mm            |    15.357 |     1.000 |  11.49 | 0.0231959   | yes |    47% |
+		| Arc15@12.99   | arc_wedge_r15mm_y2mm            |    17.499 |     1.000 |  12.99 | 0.0358347   | yes |    31% |
+		| Arc15@13.59   | arc_wedge_r15mm_y2mm            |    18.651 |     1.000 |  13.59 | 0.045703    | yes |    24% |
+		| Arc15@14.10   | arc_wedge_r15mm_y2mm            |    19.882 |     1.000 |  14.10 | 0.0602181   | yes |    23% |
+		| Arc15@14.49   | arc_wedge_r15mm_y2mm            |    21.122 |     1.000 |  14.49 | 0.0811777   | yes |    14% |
+		| Arc15@14.76   | arc_wedge_r15mm_y2mm            |    22.327 |     1.000 |  14.76 | 0.113363    | yes |    24% |
+		| Arc20@15.33   | arc_wedge_r20mm_y2mm            |    17.155 |     1.000 |  15.33 | 0.0253563   | yes |    42% |
+		| Arc20@17.31   | arc_wedge_r20mm_y2mm            |    19.982 |     1.000 |  17.31 | 0.0399122   | yes |    29% |
+		| Arc20@18.12   | arc_wedge_r20mm_y2mm            |    21.534 |     1.000 |  18.12 | 0.0516329   | yes |    24% |
+		| Arc20@18.78   | arc_wedge_r20mm_y2mm            |    23.122 |     1.000 |  18.78 | 0.0683225   | yes |    20% |
+		| Arc20@19.32   | arc_wedge_r20mm_y2mm            |    24.829 |     1.000 |  19.32 | 0.095278    | yes |    17% |
+		| Arc20@19.68   | arc_wedge_r20mm_y2mm            |    26.437 |     1.000 |  19.68 | 0.135407    | yes |    16% |
+		| Arc30@22.98   | arc_wedge_r30mm_y2mm            |    20.715 |     1.000 |  22.98 | 0.028527    | yes |    38% |
+		| Arc30@25.98   | arc_wedge_r30mm_y2mm            |    24.999 |     1.000 |  25.98 | 0.0461938   | yes |    25% |
+		| Arc30@27.18   | arc_wedge_r30mm_y2mm            |    27.302 |     1.000 |  27.18 | 0.0607277   | yes |    19% |
+		| Arc30@28.20   | arc_wedge_r30mm_y2mm            |    29.765 |     1.000 |  28.20 | 0.0826759   | yes |    15% |
+		| Arc30@28.98   | arc_wedge_r30mm_y2mm            |    32.244 |     1.000 |  28.98 | 0.116822    | yes |    10% |
+		| Arc30@29.52   | arc_wedge_r30mm_y2mm            |    34.655 |     1.000 |  29.52 | 0.172193    | yes |     6% |
 
 Scenario: Accuracy against the 2D sections of the extruded parts
 	Then the error against the 2D section reference is at most 9%
