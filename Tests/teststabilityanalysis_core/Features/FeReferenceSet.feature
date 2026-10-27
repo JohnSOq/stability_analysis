@@ -46,13 +46,12 @@ Dropping the 100mm cap on a ray's length raised them by 1% at z19.5 and 4.5% at 
 The scenario fits the single scale that best maps computed onto reference over the fitted points, and holds
 every point to its own "max off": how far its scaled value may lie from the reference. A limit is 1.1 times the
 point's deviation plus 3 points, taken when a change last improved the point or moved it past its limit; a change
-that makes a point worse but leaves it inside its limit leaves the limit alone. The last such change took each
-cantilever's stiffness terms from its own depth profile, and the shrinkage moment from the same flexibility, instead
-of one equivalent depth for all of them. That freed the tilt the half cones' thin-tipped rays had held as if deep all
-the way out, which had covered an over-prediction higher up: halfCone10mm.z25.mid +25.3 to +36.4%,
-halfCone20mm.z25.mid +12.6 to +23.0%, halfCone20mm.z15.mid +4.0 to +4.5%, while both z5 points came down from +12 to
-+6-7%. The hollow cones came down about a point, hollowCone4mm@45 from -23.5 to -24.6% and hollowCone8mm@-90 and @180
-from -5.4 and -5.5 to -6.8 and -6.9%. Their limits were set anew. So the size of a
+that makes a point worse but leaves it inside its limit leaves the limit alone. The last such change curled each
+section over its effective depth (RayCantileverAnalyser.EffectiveCurlDepth) instead of its whole depth, the depth
+the sheet's pull reaches from the free edge: the overall error went from 11.9 to 10.5%, the scale from 0.198 to 0.188,
+hollowCone16mm and hollowConeHalf up about 2 points, hollowConeFinger24.mid from -8.9 to -4.7%, while
+hollowConeFinger6.mid went from -0.2 to +5.4% and dome48's z15.75 ends from +7 and +8 to +11 and +12%. Their limits
+were set anew, and the ceiling from 16 to 15%. So the size of a
 limit says how well the model does there - a few per cent where it is good, more where it is known to be off - and
 a point over its limit is one a change has made worse. The overall error is held to a ceiling set the same way. The
 per-point table the scenario prints is the thing to read while working on the model.
@@ -60,88 +59,88 @@ per-point table the scenario prints is the thing to read while working on the mo
 Background:
 	Given the measurement points
 		| name                      | component                        |         x |         y |      z | reference | fit | max off |
-		| dome48.z15.75.mid         | semi_dome_48mm                   |   -44.912 |   -67.545 |  15.75 | 0.005762  | yes |      5% |
+		| dome48.z15.75.mid         | semi_dome_48mm                   |   -44.912 |   -67.545 |  15.75 | 0.005762  | yes |      6% |
 		| dome48.z15.75.endA        | semi_dome_48mm                   |   -32.904 |   -55.537 |  15.75 | 0.0089805 | no  |     12% |
 		| dome48.z15.75.endB        | semi_dome_48mm                   |   -56.920 |   -55.537 |  15.75 | 0.0088666 | no  |     14% |
 		| dome48.z17.5.mid          | semi_dome_48mm                   |   -44.912 |   -63.836 |  17.50 | 0.0090675 | yes |     15% |
-		| dome48.z17.5.endA         | semi_dome_48mm                   |   -36.613 |   -55.537 |  17.50 | 0.014423  | no  |     23% |
-		| dome48.z17.5.endB         | semi_dome_48mm                   |   -53.211 |   -55.537 |  17.50 | 0.013752  | no  |     29% |
-		| dome96.z31.5.mid          | semi_dome_96mm                   |    30.636 |  -111.225 |  31.50 | 0.0091962 | yes |     18% |
-		| dome96.z31.5.endA         | semi_dome_96mm                   |    54.651 |   -87.209 |  31.50 | 0.013491  | no  |      8% |
-		| dome96.z31.5.endB         | semi_dome_96mm                   |     6.620 |   -87.209 |  31.50 | 0.01345   | no  |      8% |
-		| dome96.z34.mid            | semi_dome_96mm                   |    30.636 |  -106.331 |  34.00 | 0.013403  | yes |     16% |
+		| dome48.z17.5.endA         | semi_dome_48mm                   |   -36.613 |   -55.537 |  17.50 | 0.014423  | no  |     27% |
+		| dome48.z17.5.endB         | semi_dome_48mm                   |   -53.211 |   -55.537 |  17.50 | 0.013752  | no  |     33% |
+		| dome96.z31.5.mid          | semi_dome_96mm                   |    30.636 |  -111.225 |  31.50 | 0.0091962 | yes |     14% |
+		| dome96.z31.5.endA         | semi_dome_96mm                   |    54.651 |   -87.209 |  31.50 | 0.013491  | no  |      5% |
+		| dome96.z31.5.endB         | semi_dome_96mm                   |     6.620 |   -87.209 |  31.50 | 0.01345   | no  |      4% |
+		| dome96.z34.mid            | semi_dome_96mm                   |    30.636 |  -106.331 |  34.00 | 0.013403  | yes |     14% |
 		| dome96.z34.endA           | semi_dome_96mm                   |    49.758 |   -87.209 |  34.00 | 0.018851  | no  |      6% |
 		| dome96.z34.endB           | semi_dome_96mm                   |    11.514 |   -87.209 |  34.00 | 0.018799  | no  |      6% |
-		| hollowCone2mm@-90         | hollow_cone_30deg_2mm            |   220.126 |  -266.567 |   9.51 | 0.01539   | yes |     14% |
-		| hollowCone2mm@180         | hollow_cone_30deg_2mm            |   151.693 |  -198.134 |   9.51 | 0.01559   | yes |     15% |
+		| hollowCone2mm@-90         | hollow_cone_30deg_2mm            |   220.126 |  -266.567 |   9.51 | 0.01539   | yes |     12% |
+		| hollowCone2mm@180         | hollow_cone_30deg_2mm            |   151.693 |  -198.134 |   9.51 | 0.01559   | yes |     13% |
 		| hollowCone2mm@0           | hollow_cone_30deg_2mm            |   288.559 |  -198.134 |   9.51 | 0.01366   | yes |      6% |
 		| hollowCone2mm@90          | hollow_cone_30deg_2mm            |   220.126 |  -129.701 |   9.51 | 0.01348   | yes |      7% |
-		| hollowCone2mm@-45         | hollow_cone_30deg_2mm            |   268.515 |  -246.523 |   9.51 | 0.020254  | no  |     38% |
-		| hollowCone2mm@45          | hollow_cone_30deg_2mm            |   268.515 |  -149.745 |   9.51 | 0.020509  | no  |     39% |
-		| hollowCone4mm@-90         | hollow_cone_30deg_4mm            |   209.166 |   -57.447 |   9.51 | 0.014364  | yes |      7% |
-		| hollowCone4mm@180         | hollow_cone_30deg_4mm            |   140.733 |    10.986 |   9.51 | 0.014353  | yes |      7% |
+		| hollowCone2mm@-45         | hollow_cone_30deg_2mm            |   268.515 |  -246.523 |   9.51 | 0.020254  | no  |     36% |
+		| hollowCone2mm@45          | hollow_cone_30deg_2mm            |   268.515 |  -149.745 |   9.51 | 0.020509  | no  |     37% |
+		| hollowCone4mm@-90         | hollow_cone_30deg_4mm            |   209.166 |   -57.447 |   9.51 | 0.014364  | yes |      4% |
+		| hollowCone4mm@180         | hollow_cone_30deg_4mm            |   140.733 |    10.986 |   9.51 | 0.014353  | yes |      4% |
 		| hollowCone4mm@0           | hollow_cone_30deg_4mm            |   277.599 |    10.986 |   9.51 | 0.013472  | yes |      7% |
 		| hollowCone4mm@90          | hollow_cone_30deg_4mm            |   209.166 |    79.419 |   9.51 | 0.013485  | yes |      7% |
-		| hollowCone4mm@-45         | hollow_cone_30deg_4mm            |   257.555 |   -37.403 |   9.51 | 0.018147  | no  |     29% |
-		| hollowCone4mm@45          | hollow_cone_30deg_4mm            |   257.555 |    59.375 |   9.51 | 0.018264  | no  |     30% |
-		| hollowCone8mm@-90         | hollow_cone_30deg_8mm            |   198.207 |   151.672 |   9.51 | 0.014715  | yes |     10% |
-		| hollowCone8mm@180         | hollow_cone_30deg_8mm            |   129.774 |   220.105 |   9.51 | 0.01471   | yes |     11% |
+		| hollowCone4mm@-45         | hollow_cone_30deg_4mm            |   257.555 |   -37.403 |   9.51 | 0.018147  | no  |     27% |
+		| hollowCone4mm@45          | hollow_cone_30deg_4mm            |   257.555 |    59.375 |   9.51 | 0.018264  | no  |     28% |
+		| hollowCone8mm@-90         | hollow_cone_30deg_8mm            |   198.207 |   151.672 |   9.51 | 0.014715  | yes |      7% |
+		| hollowCone8mm@180         | hollow_cone_30deg_8mm            |   129.774 |   220.105 |   9.51 | 0.01471   | yes |      8% |
 		| hollowCone8mm@0           | hollow_cone_30deg_8mm            |   266.640 |   220.105 |   9.51 | 0.013827  | yes |      4% |
 		| hollowCone8mm@90          | hollow_cone_30deg_8mm            |   198.207 |   288.538 |   9.51 | 0.013836  | yes |      4% |
-		| hollowCone8mm@-45         | hollow_cone_30deg_8mm            |   246.596 |   171.716 |   9.51 | 0.017156  | no  |     21% |
-		| hollowCone8mm@45          | hollow_cone_30deg_8mm            |   246.596 |   268.494 |   9.51 | 0.017288  | no  |     25% |
+		| hollowCone8mm@-45         | hollow_cone_30deg_8mm            |   246.596 |   171.716 |   9.51 | 0.017156  | no  |     22% |
+		| hollowCone8mm@45          | hollow_cone_30deg_8mm            |   246.596 |   268.494 |   9.51 | 0.017288  | no  |     23% |
 		| hollowCone16mm@-90        | hollow_cone_30deg_16mm           |     0.000 |   -68.433 |   9.51 | 0.017053  | yes |     22% |
 		| hollowCone16mm@180        | hollow_cone_30deg_16mm           |   -68.433 |     0.000 |   9.51 | 0.017049  | yes |     22% |
-		| hollowCone16mm@0          | hollow_cone_30deg_16mm           |    68.433 |     0.000 |   9.51 | 0.016172  | yes |     19% |
-		| hollowCone16mm@90         | hollow_cone_30deg_16mm           |     0.000 |    68.433 |   9.51 | 0.016177  | yes |     19% |
+		| hollowCone16mm@0          | hollow_cone_30deg_16mm           |    68.433 |     0.000 |   9.51 | 0.016172  | yes |     17% |
+		| hollowCone16mm@90         | hollow_cone_30deg_16mm           |     0.000 |    68.433 |   9.51 | 0.016177  | yes |     17% |
 		| hollowCone16mm@-45        | hollow_cone_30deg_16mm           |    48.389 |   -48.389 |   9.51 | 0.019176  | no  |     32% |
 		| hollowCone16mm@45         | hollow_cone_30deg_16mm           |    48.389 |    48.389 |   9.51 | 0.019309  | no  |     33% |
-		| hollowConeSolid@-90       | hollow_cone_30deg_solid          |  -220.033 |   129.753 |   9.51 | 0.01954   | yes |     23% |
-		| hollowConeSolid@180       | hollow_cone_30deg_solid          |  -288.466 |   198.186 |   9.51 | 0.019536  | yes |     24% |
-		| hollowConeSolid@0         | hollow_cone_30deg_solid          |  -151.600 |   198.186 |   9.51 | 0.018648  | yes |     19% |
-		| hollowConeSolid@90        | hollow_cone_30deg_solid          |  -220.033 |   266.619 |   9.51 | 0.018655  | yes |     19% |
-		| hollowConeSolid@-45       | hollow_cone_30deg_solid          |  -171.644 |   149.797 |   9.51 | 0.021658  | no  |     32% |
-		| hollowConeSolid@45        | hollow_cone_30deg_solid          |  -171.644 |   246.575 |   9.51 | 0.021787  | no  |     33% |
-		| hollowConeSolid.z19.5@-90 | hollow_cone_30deg_solid          |  -220.033 |   112.432 |  19.51 | 0.023872  | no  |     25% |
-		| hollowConeSolid.z19.5@180 | hollow_cone_30deg_solid          |  -305.787 |   198.186 |  19.51 | 0.023866  | no  |     24% |
-		| hollowConeSolid.z19.5@0   | hollow_cone_30deg_solid          |  -134.279 |   198.186 |  19.51 | 0.024190  | no  |     26% |
-		| hollowConeSolid.z19.5@90  | hollow_cone_30deg_solid          |  -220.033 |   283.940 |  19.51 | 0.024197  | no  |     26% |
-		| hollowConeSolid.z19.5@-45 | hollow_cone_30deg_solid          |  -159.396 |   137.549 |  19.51 | 0.026705  | no  |     34% |
-		| hollowConeSolid.z19.5@45  | hollow_cone_30deg_solid          |  -159.396 |   258.823 |  19.51 | 0.027474  | no  |     36% |
-		| hollowConeSolid.z29.5@-90 | hollow_cone_30deg_solid          |  -220.033 |    95.112 |  29.51 | 0.026551  | no  |     30% |
-		| hollowConeSolid.z29.5@180 | hollow_cone_30deg_solid          |  -323.107 |   198.186 |  29.51 | 0.026543  | no  |     30% |
-		| hollowConeSolid.z29.5@0   | hollow_cone_30deg_solid          |  -116.959 |   198.186 |  29.51 | 0.027682  | no  |     33% |
-		| hollowConeSolid.z29.5@90  | hollow_cone_30deg_solid          |  -220.033 |   301.260 |  29.51 | 0.027689  | no  |     33% |
-		| hollowConeSolid.z29.5@-45 | hollow_cone_30deg_solid          |  -147.149 |   125.302 |  29.51 | 0.030406  | no  |     40% |
-		| hollowConeSolid.z29.5@45  | hollow_cone_30deg_solid          |  -147.149 |   271.070 |  29.51 | 0.030297  | no  |     40% |
-		| hollowConeHalf@0          | hollow_cone_30deg_8mm_half       |  -247.582 |     4.659 |   9.51 | 0.014621  | yes |      9% |
-		| hollowConeHalf@45         | hollow_cone_30deg_8mm_half       |  -267.626 |    53.048 |   9.51 | 0.017127  | no  |     24% |
-		| hollowConeHalf@-45        | hollow_cone_30deg_8mm_half       |  -267.626 |   -43.730 |   9.51 | 0.017569  | no  |     23% |
-		| hollowConeQuarter@45      | hollow_cone_30deg_8mm_quarter    |   -66.047 |  -128.024 |   9.51 | 0.016593  | no  |     21% |
+		| hollowConeSolid@-90       | hollow_cone_30deg_solid          |  -220.033 |   129.753 |   9.51 | 0.01954   | yes |     22% |
+		| hollowConeSolid@180       | hollow_cone_30deg_solid          |  -288.466 |   198.186 |   9.51 | 0.019536  | yes |     22% |
+		| hollowConeSolid@0         | hollow_cone_30deg_solid          |  -151.600 |   198.186 |   9.51 | 0.018648  | yes |     18% |
+		| hollowConeSolid@90        | hollow_cone_30deg_solid          |  -220.033 |   266.619 |   9.51 | 0.018655  | yes |     18% |
+		| hollowConeSolid@-45       | hollow_cone_30deg_solid          |  -171.644 |   149.797 |   9.51 | 0.021658  | no  |     31% |
+		| hollowConeSolid@45        | hollow_cone_30deg_solid          |  -171.644 |   246.575 |   9.51 | 0.021787  | no  |     31% |
+		| hollowConeSolid.z19.5@-90 | hollow_cone_30deg_solid          |  -220.033 |   112.432 |  19.51 | 0.023872  | no  |     23% |
+		| hollowConeSolid.z19.5@180 | hollow_cone_30deg_solid          |  -305.787 |   198.186 |  19.51 | 0.023866  | no  |     23% |
+		| hollowConeSolid.z19.5@0   | hollow_cone_30deg_solid          |  -134.279 |   198.186 |  19.51 | 0.024190  | no  |     24% |
+		| hollowConeSolid.z19.5@90  | hollow_cone_30deg_solid          |  -220.033 |   283.940 |  19.51 | 0.024197  | no  |     24% |
+		| hollowConeSolid.z19.5@-45 | hollow_cone_30deg_solid          |  -159.396 |   137.549 |  19.51 | 0.026705  | no  |     32% |
+		| hollowConeSolid.z19.5@45  | hollow_cone_30deg_solid          |  -159.396 |   258.823 |  19.51 | 0.027474  | no  |     35% |
+		| hollowConeSolid.z29.5@-90 | hollow_cone_30deg_solid          |  -220.033 |    95.112 |  29.51 | 0.026551  | no  |     28% |
+		| hollowConeSolid.z29.5@180 | hollow_cone_30deg_solid          |  -323.107 |   198.186 |  29.51 | 0.026543  | no  |     28% |
+		| hollowConeSolid.z29.5@0   | hollow_cone_30deg_solid          |  -116.959 |   198.186 |  29.51 | 0.027682  | no  |     32% |
+		| hollowConeSolid.z29.5@90  | hollow_cone_30deg_solid          |  -220.033 |   301.260 |  29.51 | 0.027689  | no  |     32% |
+		| hollowConeSolid.z29.5@-45 | hollow_cone_30deg_solid          |  -147.149 |   125.302 |  29.51 | 0.030406  | no  |     39% |
+		| hollowConeSolid.z29.5@45  | hollow_cone_30deg_solid          |  -147.149 |   271.070 |  29.51 | 0.030297  | no  |     39% |
+		| hollowConeHalf@0          | hollow_cone_30deg_8mm_half       |  -247.582 |     4.659 |   9.51 | 0.014621  | yes |      7% |
+		| hollowConeHalf@45         | hollow_cone_30deg_8mm_half       |  -267.626 |    53.048 |   9.51 | 0.017127  | no  |     22% |
+		| hollowConeHalf@-45        | hollow_cone_30deg_8mm_half       |  -267.626 |   -43.730 |   9.51 | 0.017569  | no  |     25% |
+		| hollowConeQuarter@45      | hollow_cone_30deg_8mm_quarter    |   -66.047 |  -128.024 |   9.51 | 0.016593  | no  |     19% |
 		| hollowConeQuarter@22.5    | hollow_cone_30deg_8mm_quarter    |   -51.212 |  -150.225 |   9.51 | 0.01387   | yes |      4% |
 		| hollowConeQuarter@67.5    | hollow_cone_30deg_8mm_quarter    |   -88.248 |  -113.189 |   9.51 | 0.013825  | yes |      4% |
-		| hollowConeFinger6.mid     | hollow_cone_30deg_8mm_finger6mm  |    -5.399 |     0.001 |   9.51 | 0.008102  | yes |      4% |
-		| hollowConeFinger24.mid    | hollow_cone_30deg_8mm_finger24mm |    89.035 |    97.771 |   9.51 | 0.010187  | yes |     12% |
-		| hollowConeFinger48.mid    | hollow_cone_30deg_8mm_finger48mm |  -139.204 |    46.633 |   9.51 | 0.012407  | yes |     14% |
-		| halfCone10mm.z5.mid       | half_cone_20deg_10mm             |    47.397 |    83.687 |   5.00 | 0.027828  | yes |     16% |
+		| hollowConeFinger6.mid     | hollow_cone_30deg_8mm_finger6mm  |    -5.399 |     0.001 |   9.51 | 0.008102  | yes |      9% |
+		| hollowConeFinger24.mid    | hollow_cone_30deg_8mm_finger24mm |    89.035 |    97.771 |   9.51 | 0.010187  | yes |      9% |
+		| hollowConeFinger48.mid    | hollow_cone_30deg_8mm_finger48mm |  -139.204 |    46.633 |   9.51 | 0.012407  | yes |      4% |
+		| halfCone10mm.z5.mid       | half_cone_20deg_10mm             |    47.397 |    83.687 |   5.00 | 0.027828  | yes |      9% |
 		| halfCone10mm.z5.endA      | half_cone_20deg_10mm             |   -18.838 |    17.452 |   5.00 | 0.034415  | no  |      5% |
 		| halfCone10mm.z5.endB      | half_cone_20deg_10mm             |   113.632 |    17.452 |   5.00 | 0.033678  | no  |      4% |
 		| halfCone10mm.z15.mid      | half_cone_20deg_10mm             |    47.397 |    56.240 |  15.00 | 0.027139  | yes |      6% |
-		| halfCone10mm.z15.endA     | half_cone_20deg_10mm             |     8.609 |    17.452 |  15.00 | 0.039745  | no  |     11% |
-		| halfCone10mm.z15.endB     | half_cone_20deg_10mm             |    86.184 |    17.452 |  15.00 | 0.040278  | no  |      9% |
-		| halfCone10mm.z25.mid      | half_cone_20deg_10mm             |    47.397 |    28.793 |  25.00 | 0.01773   | yes |     43% |
-		| halfCone10mm.z25.endA     | half_cone_20deg_10mm             |    36.056 |    17.452 |  25.00 | 0.02981   | no  |     33% |
-		| halfCone10mm.z25.endB     | half_cone_20deg_10mm             |    58.737 |    17.452 |  25.00 | 0.032465  | no  |     22% |
-		| halfCone20mm.z5.mid       | half_cone_20deg_20mm             |   -64.867 |  -114.145 |   5.00 | 0.027969  | yes |     16% |
-		| halfCone20mm.z5.endA      | half_cone_20deg_20mm             |  -131.102 |  -180.381 |   5.00 | 0.033974  | no  |      4% |
-		| halfCone20mm.z5.endB      | half_cone_20deg_20mm             |     1.368 |  -180.381 |   5.00 | 0.033166  | no  |      4% |
-		| halfCone20mm.z15.mid      | half_cone_20deg_20mm             |   -64.867 |  -141.593 |  15.00 | 0.036903  | yes |      8% |
+		| halfCone10mm.z15.endA     | half_cone_20deg_10mm             |     8.609 |    17.452 |  15.00 | 0.039745  | no  |      6% |
+		| halfCone10mm.z15.endB     | half_cone_20deg_10mm             |    86.184 |    17.452 |  15.00 | 0.040278  | no  |      4% |
+		| halfCone10mm.z25.mid      | half_cone_20deg_10mm             |    47.397 |    28.793 |  25.00 | 0.01773   | yes |     36% |
+		| halfCone10mm.z25.endA     | half_cone_20deg_10mm             |    36.056 |    17.452 |  25.00 | 0.02981   | no  |     31% |
+		| halfCone10mm.z25.endB     | half_cone_20deg_10mm             |    58.737 |    17.452 |  25.00 | 0.032465  | no  |     20% |
+		| halfCone20mm.z5.mid       | half_cone_20deg_20mm             |   -64.867 |  -114.145 |   5.00 | 0.027969  | yes |      9% |
+		| halfCone20mm.z5.endA      | half_cone_20deg_20mm             |  -131.102 |  -180.381 |   5.00 | 0.033974  | no  |      5% |
+		| halfCone20mm.z5.endB      | half_cone_20deg_20mm             |     1.368 |  -180.381 |   5.00 | 0.033166  | no  |      5% |
+		| halfCone20mm.z15.mid      | half_cone_20deg_20mm             |   -64.867 |  -141.593 |  15.00 | 0.036903  | yes |      6% |
 		| halfCone20mm.z15.endA     | half_cone_20deg_20mm             |  -103.654 |  -180.381 |  15.00 | 0.047274  | no  |      4% |
 		| halfCone20mm.z15.endB     | half_cone_20deg_20mm             |   -26.079 |  -180.381 |  15.00 | 0.049839  | no  |     10% |
-		| halfCone20mm.z25.mid      | half_cone_20deg_20mm             |   -64.867 |  -169.040 |  25.00 | 0.025728  | yes |     28% |
-		| halfCone20mm.z25.endA     | half_cone_20deg_20mm             |   -76.207 |  -180.381 |  25.00 | 0.039638  | no  |     16% |
-		| halfCone20mm.z25.endB     | half_cone_20deg_20mm             |   -53.526 |  -180.381 |  25.00 | 0.042544  | no  |      4% |
+		| halfCone20mm.z25.mid      | half_cone_20deg_20mm             |   -64.867 |  -169.040 |  25.00 | 0.025728  | yes |     22% |
+		| halfCone20mm.z25.endA     | half_cone_20deg_20mm             |   -76.207 |  -180.381 |  25.00 | 0.039638  | no  |     13% |
+		| halfCone20mm.z25.endB     | half_cone_20deg_20mm             |   -53.526 |  -180.381 |  25.00 | 0.042544  | no  |      5% |
 
 @Integration-Test @Expensive
 Scenario: Accuracy against the whole FE reference set
-	Then the error against the FE reference is at most 16%
+	Then the error against the FE reference is at most 15%

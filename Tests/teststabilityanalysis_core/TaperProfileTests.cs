@@ -7,7 +7,8 @@ namespace TestStabilityAnalysis
     /// <summary>
     /// RayCantileverAnalyser.ProfileFlexibility: the flexibility integrals of a cantilever over a piecewise linear
     /// depth profile, which the cantilever of a ray with a sampled depth profile is built from;
-    /// RayCantileverAnalyser.FreeCurlDeflection, how far the shrinking sheet curls such a cantilever; and the cap
+    /// RayCantileverAnalyser.FreeCurlDeflection, how far the shrinking sheet curls such a cantilever over its effective
+    /// depth (RayCantileverAnalyser.EffectiveCurlDepth); and the cap
     /// node, where a walked cantilever stops curling.
     /// </summary>
     [TestFixture]
@@ -121,17 +122,16 @@ namespace TestStabilityAnalysis
         private const double Sheet = 0.1, Shrinkage = 0.013;
 
         [Test]
-        public void APrismaticBeamCurlsAsFarAsTheSheetsMomentBendsIt()
+        public void ASectionCurlsWithItsWholeDepthAwayFromTheEdgeAndWithTheReachNearIt()
         {
-            // The sheet's force eps ts at its eccentricity (h - ts) / 2 from the neutral axis, as a tip moment: M L^2 / 2I.
-            double l = 7.0, h = 1.3, i = h * h * h / 12, m = Shrinkage * Sheet * (h - Sheet) / 2;
-            Assert.That(RayCantileverAnalyser.FreeCurlDeflection(new[] { (0.0, h), (l, h) }, Sheet, Shrinkage),
-                Is.EqualTo(m * l * l / (2 * i)).Within(1e-9).Percent);
+            Assert.That(RayCantileverAnalyser.EffectiveCurlDepth(20, 1.3), Is.EqualTo(1.3).Within(0.1).Percent);
+            Assert.That(RayCantileverAnalyser.EffectiveCurlDepth(0, 30), Is.EqualTo(0.2068).Within(0.1).Percent);
         }
 
         [Test]
         public void TheCurlOfATaperMatchesDirectIntegration()
         {
+            AssertCurlMatchesDirectIntegration(new[] { (0.0, 1.3), (7.0, 1.3) });
             AssertCurlMatchesDirectIntegration(new[] { (0.0, 0.3), (5.5, 2.3) });
             // the dome's radial profile with a nearly prismatic stretch (the Gauss branch) and one getting thinner
             AssertCurlMatchesDirectIntegration(new[] { (0.0, 0.3), (3.8, 1.8), (7.6, 4.8), (9.0, 4.9), (10.0, 4.2), (11.3, 9.05) });
@@ -158,12 +158,13 @@ namespace TestStabilityAnalysis
                 for (int j = 0; j <= n; j++)
                 {
                     double weight = (j == 0 || j == n ? 1 : j % 2 == 1 ? 4 : 2) * step / 3;
-                    double s = s0 + j * step, h = h0 + (h1 - h0) * j / n;
+                    double s = s0 + j * step, h = RayCantileverAnalyser.EffectiveCurlDepth(s, h0 + (h1 - h0) * j / n);
                     if (h > Sheet)
                         w += weight * 6 * Shrinkage * Sheet * (h - Sheet) / (h * h * h) * s;
                 }
             }
-            Assert.That(RayCantileverAnalyser.FreeCurlDeflection(nodes, Sheet, Shrinkage), Is.EqualTo(w).Within(1e-5).Percent);
+            // Gauss points step over the kink where the effective depth crosses the sheet's: 0.007% on the sharp tip
+            Assert.That(RayCantileverAnalyser.FreeCurlDeflection(nodes, Sheet, Shrinkage), Is.EqualTo(w).Within(0.02).Percent);
         }
 
         private static void AssertMatchesDirectIntegration((double s, double h)[] nodes)

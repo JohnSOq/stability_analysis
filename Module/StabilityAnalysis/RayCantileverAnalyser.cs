@@ -460,8 +460,15 @@ public class RayCantileverAnalyser
     /// powder layer thickness - re-scanning a layer with no new powder adds no thickness and still curls the part.
     ///
     /// The thin tip curls most, so the profile matters. One moment taken from the profile's mean depth, as before,
-    /// curled every taper from the melt pool only 0.68 times as far as this integral; a 2D plane-stress FE section
-    /// of the same profile agrees with the integral to within 3%. On a prismatic beam the two are the same.
+    /// curled every taper from the melt pool only 0.68 times as far as this integral. On a prismatic beam the two are
+    /// the same.
+    ///
+    /// h is the section's effective depth, not its whole depth - see EffectiveCurlDepth. Over the whole depth the
+    /// integral is beam theory, and a clamped 2D plane-stress section of the same cantilever (SingleCantileverTests)
+    /// curls further wherever the cantilever is deep for how near it lies to the free edge: a 45 degree taper 0.71 of
+    /// the section, a prismatic beam as long as it is deep 0.50, the arc wedges' 40 degree hole sides 0.61-0.65 and
+    /// the ball sides as little as 0.18. With the effective depth: tapers 0.90-1.04, prismatic beams 0.85-1.15, hole
+    /// sides 0.85-0.92 and ball sides 0.99-1.13.
     /// </summary>
     /// <param name="nodes">Distance from the tip and section depth, the tip first; linear in between.</param>
     public static double FreeCurlDeflection(IReadOnlyList<(double s, double h)> nodes, double ts, double eps)
@@ -476,27 +483,43 @@ public class RayCantileverAnalyser
             // only the part deeper than the sheet curls
             if (h0 < ts) { s0 += (ts - h0) / (h1 - h0) * (s1 - s0); h0 = ts; }
             else if (h1 < ts) { s1 = s0 + (ts - h0) / (h1 - h0) * (s1 - s0); h1 = ts; }
-            double length = s1 - s0;
-
-            if (Math.Abs(h1 - h0) < NearlyUniformSegment * Math.Min(h0, h1))
+            double slope = Math.Abs(h1 - h0) / (s1 - s0);
+            // five Gauss points on pieces no longer than a quarter of their distance from the edge, over which the
+            // effective depth's reach changes by less than a quarter, nor than a quarter of the depth over its slope
+            for (double a = s0; a < s1;)
             {
-                // Nearly prismatic: as in ProfileFlexibility, five Gauss points where the closed form cancels.
+                double h = h0 + (h1 - h0) * (a - s0) / (s1 - s0);
+                double b = Math.Min(s1, a + Math.Max(ShortestCurlPiece, 0.25 * Math.Min(a, h / slope)));
                 for (int q = 0; q < GaussNodes.Length; q++)
                 {
-                    double t = 0.5 * (1 + GaussNodes[q]);
-                    double sq = s0 + t * length, hq = h0 + t * (h1 - h0);
-                    w += 0.5 * GaussWeights[q] * length * (hq - ts) / (hq * hq * hq) * sq;
+                    double sq = a + 0.5 * (1 + GaussNodes[q]) * (b - a);
+                    double hq = EffectiveCurlDepth(sq, h0 + (h1 - h0) * (sq - s0) / (s1 - s0));
+                    if (hq > ts)
+                        w += 0.5 * GaussWeights[q] * (b - a) * (hq - ts) / (hq * hq * hq) * sq;
                 }
-                continue;
+                a = b;
             }
-
-            // h = alpha + beta s; (h - ts) s / h^3 ds integrates in u = h to (ln u + (ts + alpha) / u - ts alpha / 2u^2) / beta^2.
-            double beta = (h1 - h0) / length;
-            double alpha = h0 - beta * s0;
-            w += (Math.Log(h1 / h0) + (ts + alpha) * (1 / h1 - 1 / h0) - 0.5 * ts * alpha * (1 / (h1 * h1) - 1 / (h0 * h0))) / (beta * beta);
         }
         return 6 * eps * ts * w;
     }
+
+    /// <summary>
+    /// The depth of a section that the sheet's curl bends, s from the free edge: the whole depth h far from the edge,
+    /// but no more than the reach r = CurlReachAtEdge + CurlReachPerDistance s near it, h (1 + (h / r)^n)^(-1/n).
+    /// The sheet pulls on the top of the section; that pull spreads down into it only over about the distance it has
+    /// come from the edge, and material deeper than that does not resist the curl yet. Fitted to the clamped 2D
+    /// sections of SingleCantileverTests' linear tapers and prismatic beams; the hole and ball sides were left out
+    /// and land as above. The hole sides stay low because their underside steepens towards the root: the sections
+    /// there curl more than beam theory although they lie far enough from the edge for the reach not to bind.
+    /// </summary>
+    public static double EffectiveCurlDepth(double s, double h)
+    {
+        double reach = CurlReachAtEdge + CurlReachPerDistance * s;
+        return h / Math.Pow(1 + Math.Pow(h / reach, CurlReachSharpness), 1 / CurlReachSharpness);
+    }
+
+    private const double CurlReachAtEdge = 0.2068, CurlReachPerDistance = 1.8309, CurlReachSharpness = 2.2393;
+    private const double ShortestCurlPiece = 0.02;
 
     private const double NearlyUniformSegment = 0.05;
     private static readonly double[] GaussNodes = { -0.9061798459386640, -0.5384693101056831, 0.0, 0.5384693101056831, 0.9061798459386640 };

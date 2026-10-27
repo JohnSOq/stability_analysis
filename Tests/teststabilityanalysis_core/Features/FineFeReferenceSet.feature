@@ -28,135 +28,138 @@ one coarsening step, whose values lie about a third lower; it stays until this s
 Cut ends and the 45 degree points are held to their own limit but take no part in the scale or the overall error.
 The solid 30 degree cone of FeReferenceSet, the 16mm cone above z 9.5, dome96 and the half cones would take more than
 2M elements on this mesh and are not here. A limit is 1.1 times the point's deviation plus 3 points, from the model
-without the walk factor; the ceiling 1.1 times the overall error plus a point.
+without the walk factor; the ceiling 1.1 times the overall error plus a point. Curling each section over its effective
+depth (RayCantileverAnalyser.EffectiveCurlDepth) took the overall error from 13.2 to 12.9%: F30 and the fingers came
+up 5-7 points, the 10-16mm rings 3-4, while ring2 and ring4 went from +3 and +2 to +8 and +6%. The limits of the
+points it improved or took past their limit were set anew.
 
 Background:
 	Given the measurement points
 		| name                      | component                            |         x |         y |      z | reference  | fit | max off |
-		| fine.F30.z2               | family_F_30deg                       |    13.464 |     3.000 |   2.00 | 0.010908   | yes |     29% |
-		| fine.F30.z5               | family_F_30deg                       |    18.660 |     3.000 |   5.00 | 0.010445   | yes |     25% |
-		| fine.F30.z10              | family_F_30deg                       |    27.320 |     3.000 |  10.00 | 0.010314   | yes |     26% |
-		| fine.F30.z20              | family_F_30deg                       |    44.641 |     3.000 |  20.00 | 0.010142   | yes |     26% |
-		| fine.F30.z30              | family_F_30deg                       |    61.962 |     3.000 |  30.00 | 0.0089907  | yes |     15% |
-		| fine.F20.z2               | family_F_20deg                       |    15.495 |     3.000 |   2.00 | 0.024017   | yes |     23% |
-		| fine.F20.z5               | family_F_20deg                       |    23.737 |     3.000 |   5.00 | 0.021309   | yes |     13% |
-		| fine.F20.z10              | family_F_20deg                       |    37.475 |     3.000 |  10.00 | 0.022047   | yes |     18% |
-		| fine.F20.z20              | family_F_20deg                       |    64.950 |     3.000 |  20.00 | 0.021942   | yes |     17% |
+		| fine.F30.z2               | family_F_30deg                       |    13.464 |     3.000 |   2.00 | 0.010908   | yes |     23% |
+		| fine.F30.z5               | family_F_30deg                       |    18.660 |     3.000 |   5.00 | 0.010445   | yes |     17% |
+		| fine.F30.z10              | family_F_30deg                       |    27.320 |     3.000 |  10.00 | 0.010314   | yes |     18% |
+		| fine.F30.z20              | family_F_30deg                       |    44.641 |     3.000 |  20.00 | 0.010142   | yes |     18% |
+		| fine.F30.z30              | family_F_30deg                       |    61.962 |     3.000 |  30.00 | 0.0089907  | yes |      6% |
+		| fine.F20.z2               | family_F_20deg                       |    15.495 |     3.000 |   2.00 | 0.024017   | yes |     22% |
+		| fine.F20.z5               | family_F_20deg                       |    23.737 |     3.000 |   5.00 | 0.021309   | yes |     11% |
+		| fine.F20.z10              | family_F_20deg                       |    37.475 |     3.000 |  10.00 | 0.022047   | yes |     16% |
+		| fine.F20.z20              | family_F_20deg                       |    64.950 |     3.000 |  20.00 | 0.021942   | yes |     15% |
 		| fine.F20.z30              | family_F_20deg                       |    92.424 |     3.000 |  30.00 | 0.01921    | yes |      4% |
 		| fine.F15.z2               | family_F_15deg                       |    17.464 |     3.000 |   2.00 | 0.039026   | yes |     15% |
 		| fine.F15.z5               | family_F_15deg                       |    28.660 |     3.000 |   5.00 | 0.036993   | yes |      9% |
 		| fine.F15.z10              | family_F_15deg                       |    47.321 |     3.000 |  10.00 | 0.036698   | yes |      9% |
 		| fine.F15.z20              | family_F_15deg                       |    84.641 |     3.000 |  20.00 | 0.036423   | yes |      9% |
-		| fine.F15.z30              | family_F_15deg                       |   121.962 |     3.000 |  30.00 | 0.03008    | yes |     21% |
-		| fine.W30.z2               | family_W_30deg                       |    13.464 |     3.000 |   2.00 | 0.012364   | yes |     23% |
-		| fine.W30.z5               | family_W_30deg                       |    18.660 |     3.000 |   5.00 | 0.016368   | yes |     18% |
-		| fine.W30.z10              | family_W_30deg                       |    27.320 |     3.000 |  10.00 | 0.019314   | yes |     13% |
-		| fine.W30.z20              | family_W_30deg                       |    44.641 |     3.000 |  20.00 | 0.02203    | yes |      3% |
-		| fine.W30.z30              | family_W_30deg                       |    61.962 |     3.000 |  30.00 | 0.021628   | yes |     18% |
-		| fine.W20.z2               | family_W_20deg                       |    15.495 |     3.000 |   2.00 | 0.026088   | yes |     19% |
+		| fine.F15.z30              | family_F_15deg                       |   121.962 |     3.000 |  30.00 | 0.03008    | yes |     20% |
+		| fine.W30.z2               | family_W_30deg                       |    13.464 |     3.000 |   2.00 | 0.012364   | yes |     18% |
+		| fine.W30.z5               | family_W_30deg                       |    18.660 |     3.000 |   5.00 | 0.016368   | yes |     12% |
+		| fine.W30.z10              | family_W_30deg                       |    27.320 |     3.000 |  10.00 | 0.019314   | yes |      7% |
+		| fine.W30.z20              | family_W_30deg                       |    44.641 |     3.000 |  20.00 | 0.02203    | yes |     10% |
+		| fine.W30.z30              | family_W_30deg                       |    61.962 |     3.000 |  30.00 | 0.021628   | yes |     25% |
+		| fine.W20.z2               | family_W_20deg                       |    15.495 |     3.000 |   2.00 | 0.026088   | yes |     18% |
 		| fine.W20.z5               | family_W_20deg                       |    23.737 |     3.000 |   5.00 | 0.034195   | yes |      4% |
 		| fine.W20.z10              | family_W_20deg                       |    37.475 |     3.000 |  10.00 | 0.042825   | yes |      7% |
 		| fine.W20.z20              | family_W_20deg                       |    64.950 |     3.000 |  20.00 | 0.049706   | yes |     15% |
 		| fine.W20.z30              | family_W_20deg                       |    92.424 |     3.000 |  30.00 | 0.051279   | yes |     25% |
 		| fine.W15.z2               | family_W_15deg                       |    17.464 |     3.000 |   2.00 | 0.040865   | yes |      9% |
 		| fine.W15.z5               | family_W_15deg                       |    28.660 |     3.000 |   5.00 | 0.060699   | yes |      5% |
-		| fine.W15.z10              | family_W_15deg                       |    47.321 |     3.000 |  10.00 | 0.073972   | yes |     14% |
-		| fine.W15.z20              | family_W_15deg                       |    84.641 |     3.000 |  20.00 | 0.086144   | yes |     22% |
-		| fine.W15.z30              | family_W_15deg                       |   121.962 |     3.000 |  30.00 | 0.092419   | yes |     28% |
-		| fine.CD30.z2              | family_CD_30deg                      |    13.464 |     0.000 |   2.00 | 0.014809   | yes |     24% |
-		| fine.CD30.z5              | family_CD_30deg                      |    18.660 |     0.000 |   5.00 | 0.020271   | yes |     33% |
-		| fine.CD30.z10             | family_CD_30deg                      |    27.320 |     0.000 |  10.00 | 0.022407   | yes |     23% |
-		| fine.CD30.z20             | family_CD_30deg                      |    44.641 |     0.000 |  20.00 | 0.023305   | yes |      8% |
-		| fine.CU30.z2              | family_CU_30deg                      |    41.177 |     0.000 |   2.00 | 0.013836   | yes |     16% |
-		| fine.CU30.z5              | family_CU_30deg                      |    35.981 |     0.000 |   5.00 | 0.017069   | yes |     16% |
-		| fine.CU30.z10             | family_CU_30deg                      |    27.320 |     0.000 |  10.00 | 0.012652   | yes |     10% |
-		| fine.CU30.z20             | family_CU_30deg                      |    10.000 |     0.000 |  20.00 | 0.010176   | yes |      5% |
-		| fine.CD20.z2              | family_CD_20deg                      |    15.495 |     0.000 |   2.00 | 0.032647   | yes |     24% |
-		| fine.CD20.z5              | family_CD_20deg                      |    23.737 |     0.000 |   5.00 | 0.044274   | yes |     28% |
-		| fine.CD20.z10             | family_CD_20deg                      |    37.475 |     0.000 |  10.00 | 0.050662   | yes |     18% |
+		| fine.W15.z10              | family_W_15deg                       |    47.321 |     3.000 |  10.00 | 0.073972   | yes |     12% |
+		| fine.W15.z20              | family_W_15deg                       |    84.641 |     3.000 |  20.00 | 0.086144   | yes |     21% |
+		| fine.W15.z30              | family_W_15deg                       |   121.962 |     3.000 |  30.00 | 0.092419   | yes |     26% |
+		| fine.CD30.z2              | family_CD_30deg                      |    13.464 |     0.000 |   2.00 | 0.014809   | yes |     20% |
+		| fine.CD30.z5              | family_CD_30deg                      |    18.660 |     0.000 |   5.00 | 0.020271   | yes |     29% |
+		| fine.CD30.z10             | family_CD_30deg                      |    27.320 |     0.000 |  10.00 | 0.022407   | yes |     18% |
+		| fine.CD30.z20             | family_CD_30deg                      |    44.641 |     0.000 |  20.00 | 0.023305   | yes |      5% |
+		| fine.CU30.z2              | family_CU_30deg                      |    41.177 |     0.000 |   2.00 | 0.013836   | yes |     12% |
+		| fine.CU30.z5              | family_CU_30deg                      |    35.981 |     0.000 |   5.00 | 0.017069   | yes |     12% |
+		| fine.CU30.z10             | family_CU_30deg                      |    27.320 |     0.000 |  10.00 | 0.012652   | yes |     15% |
+		| fine.CU30.z20             | family_CU_30deg                      |    10.000 |     0.000 |  20.00 | 0.010176   | yes |     11% |
+		| fine.CD20.z2              | family_CD_20deg                      |    15.495 |     0.000 |   2.00 | 0.032647   | yes |     23% |
+		| fine.CD20.z5              | family_CD_20deg                      |    23.737 |     0.000 |   5.00 | 0.044274   | yes |     27% |
+		| fine.CD20.z10             | family_CD_20deg                      |    37.475 |     0.000 |  10.00 | 0.050662   | yes |     17% |
 		| fine.CD20.z20             | family_CD_20deg                      |    64.950 |     0.000 |  20.00 | 0.051511   | yes |     16% |
 		| fine.CS15.z2              | family_CS_15deg                      |    17.464 |     0.000 |   2.00 | 0.053219   | yes |     14% |
 		| fine.CS15.z5              | family_CS_15deg                      |    28.660 |     0.000 |   5.00 | 0.081537   | yes |     19% |
 		| fine.CS15.z10             | family_CS_15deg                      |    47.321 |     0.000 |  10.00 | 0.09973    | yes |     17% |
 		| fine.CU20.z2              | family_CU_20deg                      |    59.455 |     0.000 |   2.00 | 0.030294   | yes |     10% |
 		| fine.CU20.z5              | family_CU_20deg                      |    51.212 |     0.000 |   5.00 | 0.03768    | yes |     12% |
-		| fine.CU20.z10             | family_CU_20deg                      |    37.475 |     0.000 |  10.00 | 0.028916   | yes |     15% |
+		| fine.CU20.z10             | family_CU_20deg                      |    37.475 |     0.000 |  10.00 | 0.028916   | yes |     14% |
 		| fine.CU20.z20             | family_CU_20deg                      |    10.000 |     0.000 |  20.00 | 0.019794   | yes |     19% |
 		| fine.CD15.z2              | family_CD_15deg                      |    17.464 |     0.000 |   2.00 | 0.053219   | yes |     14% |
 		| fine.CD15.z5              | family_CD_15deg                      |    28.660 |     0.000 |   5.00 | 0.079825   | yes |     25% |
 		| fine.CD15.z10             | family_CD_15deg                      |    47.321 |     0.000 |  10.00 | 0.089184   | yes |     13% |
-		| fine.CD15.z20             | family_CD_15deg                      |    84.641 |     0.000 |  20.00 | 0.087483   | yes |     19% |
+		| fine.CD15.z20             | family_CD_15deg                      |    84.641 |     0.000 |  20.00 | 0.087483   | yes |     17% |
 		| fine.CS20.z2              | family_CS_20deg                      |    15.495 |     0.000 |   2.00 | 0.032649   | yes |     24% |
 		| fine.CS20.z5              | family_CS_20deg                      |    23.737 |     0.000 |   5.00 | 0.045682   | yes |     20% |
 		| fine.CS20.z10             | family_CS_20deg                      |    37.475 |     0.000 |  10.00 | 0.056862   | yes |     20% |
 		| fine.CS20.z20             | family_CS_20deg                      |    64.950 |     0.000 |  20.00 | 0.063378   | yes |      6% |
-		| fine.CU15.z2              | family_CU_15deg                      |    77.177 |     0.000 |   2.00 | 0.049749   | yes |      5% |
+		| fine.CU15.z2              | family_CU_15deg                      |    77.177 |     0.000 |   2.00 | 0.049749   | yes |      4% |
 		| fine.CU15.z5              | family_CU_15deg                      |    65.981 |     0.000 |   5.00 | 0.067431   | yes |     12% |
-		| fine.CU15.z10             | family_CU_15deg                      |    47.321 |     0.000 |  10.00 | 0.049675   | yes |     20% |
-		| fine.CU15.z20             | family_CU_15deg                      |    10.000 |     0.000 |  20.00 | 0.03378    | yes |     17% |
-		| fine.CS30.z2              | family_CS_30deg                      |    13.464 |     0.000 |   2.00 | 0.014847   | yes |     23% |
-		| fine.CS30.z5              | family_CS_30deg                      |    18.660 |     0.000 |   5.00 | 0.021248   | yes |     24% |
-		| fine.CS30.z10             | family_CS_30deg                      |    27.320 |     0.000 |  10.00 | 0.025269   | yes |     21% |
-		| fine.CS30.z20             | family_CS_30deg                      |    44.641 |     0.000 |  20.00 | 0.029131   | yes |     20% |
-		| fine.CS30.z30             | family_CS_30deg                      |    61.962 |     0.000 |  30.00 | 0.02916    | yes |     10% |
-		| fine.finger6.z9.5.mid     | hollow_cone_30deg_8mm_finger6mm      |    -5.399 |     0.001 |   9.50 | 0.014313   | yes |     19% |
-		| fine.finger6.z19.5.mid    | hollow_cone_30deg_8mm_finger6mm      |    11.903 |     0.001 |  19.50 | 0.013754   | yes |     17% |
-		| fine.finger6.z29.5.mid    | hollow_cone_30deg_8mm_finger6mm      |    29.207 |     0.001 |  29.50 | 0.014052   | yes |     19% |
+		| fine.CU15.z10             | family_CU_15deg                      |    47.321 |     0.000 |  10.00 | 0.049675   | yes |     18% |
+		| fine.CU15.z20             | family_CU_15deg                      |    10.000 |     0.000 |  20.00 | 0.03378    | yes |     16% |
+		| fine.CS30.z2              | family_CS_30deg                      |    13.464 |     0.000 |   2.00 | 0.014847   | yes |     19% |
+		| fine.CS30.z5              | family_CS_30deg                      |    18.660 |     0.000 |   5.00 | 0.021248   | yes |     20% |
+		| fine.CS30.z10             | family_CS_30deg                      |    27.320 |     0.000 |  10.00 | 0.025269   | yes |     17% |
+		| fine.CS30.z20             | family_CS_30deg                      |    44.641 |     0.000 |  20.00 | 0.029131   | yes |     16% |
+		| fine.CS30.z30             | family_CS_30deg                      |    61.962 |     0.000 |  30.00 | 0.02916    | yes |      5% |
+		| fine.finger6.z9.5.mid     | hollow_cone_30deg_8mm_finger6mm      |    -5.399 |     0.001 |   9.50 | 0.014313   | yes |     12% |
+		| fine.finger6.z19.5.mid    | hollow_cone_30deg_8mm_finger6mm      |    11.903 |     0.001 |  19.50 | 0.013754   | yes |     10% |
+		| fine.finger6.z29.5.mid    | hollow_cone_30deg_8mm_finger6mm      |    29.207 |     0.001 |  29.50 | 0.014052   | yes |     12% |
 		| fine.ring2.z9.5@0         | hollow_cone_30deg_2mm_z30            |   288.559 |  -198.134 |   9.50 | 0.021612   | yes |      6% |
 		| fine.ring2.z9.5@90        | hollow_cone_30deg_2mm_z30            |   220.126 |  -129.701 |   9.50 | 0.021611   | yes |      6% |
-		| fine.ring2.z9.5@45        | hollow_cone_30deg_2mm_z30            |   268.515 |  -149.745 |   9.50 | 0.024084   | no  |     18% |
-		| fine.ring2.z19.5@0        | hollow_cone_30deg_2mm_z30            |   305.880 |  -198.134 |  19.50 | 0.023576   | yes |     15% |
-		| fine.ring2.z19.5@90       | hollow_cone_30deg_2mm_z30            |   220.126 |  -112.380 |  19.50 | 0.023576   | yes |     15% |
-		| fine.ring2.z19.5@45       | hollow_cone_30deg_2mm_z30            |   280.763 |  -137.497 |  19.50 | 0.026032   | no  |      4% |
-		| fine.ring2.z29.5@0        | hollow_cone_30deg_2mm_z30            |   323.200 |  -198.134 |  29.50 | 0.024988   | yes |     15% |
-		| fine.ring2.z29.5@90       | hollow_cone_30deg_2mm_z30            |   220.126 |   -95.060 |  29.50 | 0.024988   | yes |     15% |
-		| fine.ring2.z29.5@45       | hollow_cone_30deg_2mm_z30            |   293.010 |  -125.250 |  29.50 | 0.027201   | no  |      5% |
-		| fine.finger24.z9.5.mid    | hollow_cone_30deg_8mm_finger24mm     |    89.035 |    97.771 |   9.50 | 0.016823   | yes |     21% |
-		| fine.finger24.z19.5.mid   | hollow_cone_30deg_8mm_finger24mm     |   106.338 |    97.771 |  19.50 | 0.016035   | yes |     22% |
-		| fine.finger24.z29.5.mid   | hollow_cone_30deg_8mm_finger24mm     |   123.642 |    97.771 |  29.50 | 0.015884   | yes |     25% |
-		| fine.ring8.z9.5@0         | hollow_cone_30deg_8mm                |   266.640 |   220.105 |   9.50 | 0.0218     | yes |      8% |
+		| fine.ring2.z9.5@45        | hollow_cone_30deg_2mm_z30            |   268.515 |  -149.745 |   9.50 | 0.024084   | no  |     13% |
+		| fine.ring2.z19.5@0        | hollow_cone_30deg_2mm_z30            |   305.880 |  -198.134 |  19.50 | 0.023576   | yes |     20% |
+		| fine.ring2.z19.5@90       | hollow_cone_30deg_2mm_z30            |   220.126 |  -112.380 |  19.50 | 0.023576   | yes |     20% |
+		| fine.ring2.z19.5@45       | hollow_cone_30deg_2mm_z30            |   280.763 |  -137.497 |  19.50 | 0.026032   | no  |      9% |
+		| fine.ring2.z29.5@0        | hollow_cone_30deg_2mm_z30            |   323.200 |  -198.134 |  29.50 | 0.024988   | yes |     20% |
+		| fine.ring2.z29.5@90       | hollow_cone_30deg_2mm_z30            |   220.126 |   -95.060 |  29.50 | 0.024988   | yes |     21% |
+		| fine.ring2.z29.5@45       | hollow_cone_30deg_2mm_z30            |   293.010 |  -125.250 |  29.50 | 0.027201   | no  |     10% |
+		| fine.finger24.z9.5.mid    | hollow_cone_30deg_8mm_finger24mm     |    89.035 |    97.771 |   9.50 | 0.016823   | yes |     15% |
+		| fine.finger24.z19.5.mid   | hollow_cone_30deg_8mm_finger24mm     |   106.338 |    97.771 |  19.50 | 0.016035   | yes |     16% |
+		| fine.finger24.z29.5.mid   | hollow_cone_30deg_8mm_finger24mm     |   123.642 |    97.771 |  29.50 | 0.015884   | yes |     18% |
+		| fine.ring8.z9.5@0         | hollow_cone_30deg_8mm                |   266.640 |   220.105 |   9.50 | 0.0218     | yes |      4% |
 		| fine.ring8.z9.5@90        | hollow_cone_30deg_8mm                |   198.207 |   288.538 |   9.50 | 0.021251   | yes |      5% |
-		| fine.ring8.z9.5@45        | hollow_cone_30deg_8mm                |   246.596 |   268.494 |   9.50 | 0.023084   | no  |     14% |
+		| fine.ring8.z9.5@45        | hollow_cone_30deg_8mm                |   246.596 |   268.494 |   9.50 | 0.023084   | no  |      9% |
 		| fine.half8.z9.5@0         | hollow_cone_30deg_8mm_half           |  -247.582 |     4.659 |   9.50 | 0.021239   | yes |      5% |
-		| fine.half8.z9.5@45        | hollow_cone_30deg_8mm_half           |  -267.626 |    53.048 |   9.50 | 0.022393   | no  |     10% |
-		| fine.half8.z9.5@90        | hollow_cone_30deg_8mm_half           |  -316.015 |    73.092 |   9.50 | 0.021435   | no  |      9% |
-		| fine.quarter8.z9.5@22.5   | hollow_cone_30deg_8mm_quarter        |   -51.212 |  -150.225 |   9.50 | 0.020394   | yes |      8% |
-		| fine.quarter8.z9.5@67.5   | hollow_cone_30deg_8mm_quarter        |   -88.248 |  -113.189 |   9.50 | 0.020394   | yes |      8% |
-		| fine.quarter8.z9.5@45     | hollow_cone_30deg_8mm_quarter        |   -66.047 |  -128.024 |   9.50 | 0.02217    | no  |      9% |
-		| fine.quarter8.z9.5@0      | hollow_cone_30deg_8mm_quarter        |   -46.003 |  -176.413 |   9.50 | 0.021421   | no  |      8% |
-		| fine.quarter8.z9.5@90     | hollow_cone_30deg_8mm_quarter        |  -114.436 |  -107.980 |   9.50 | 0.021431   | no  |      8% |
+		| fine.half8.z9.5@45        | hollow_cone_30deg_8mm_half           |  -267.626 |    53.048 |   9.50 | 0.022393   | no  |      6% |
+		| fine.half8.z9.5@90        | hollow_cone_30deg_8mm_half           |  -316.015 |    73.092 |   9.50 | 0.021435   | no  |     13% |
+		| fine.quarter8.z9.5@22.5   | hollow_cone_30deg_8mm_quarter        |   -51.212 |  -150.225 |   9.50 | 0.020394   | yes |     13% |
+		| fine.quarter8.z9.5@67.5   | hollow_cone_30deg_8mm_quarter        |   -88.248 |  -113.189 |   9.50 | 0.020394   | yes |     13% |
+		| fine.quarter8.z9.5@45     | hollow_cone_30deg_8mm_quarter        |   -66.047 |  -128.024 |   9.50 | 0.02217    | no  |      4% |
+		| fine.quarter8.z9.5@0      | hollow_cone_30deg_8mm_quarter        |   -46.003 |  -176.413 |   9.50 | 0.021421   | no  |      4% |
+		| fine.quarter8.z9.5@90     | hollow_cone_30deg_8mm_quarter        |  -114.436 |  -107.980 |   9.50 | 0.021431   | no  |      4% |
 		| fine.ring10.z9.5@0        | hollow_cone_30deg_10mm               |    68.433 |     0.000 |   9.50 | 0.021584   | yes |      5% |
-		| fine.ring10.z9.5@90       | hollow_cone_30deg_10mm               |     0.000 |    68.433 |   9.50 | 0.021204   | yes |      4% |
-		| fine.ring10.z9.5@45       | hollow_cone_30deg_10mm               |    48.389 |    48.389 |   9.50 | 0.022591   | no  |     10% |
-		| fine.dome48.z15.8.mid     | semi_dome_48mm                       |   -44.912 |   -67.439 |  15.80 | 0.011008   | yes |     29% |
-		| fine.dome48.z15.8.endA    | semi_dome_48mm                       |   -33.010 |   -55.537 |  15.80 | 0.01439    | no  |      5% |
-		| fine.dome48.z15.8.endB    | semi_dome_48mm                       |   -56.814 |   -55.537 |  15.80 | 0.014352   | no  |      5% |
-		| fine.dome48.z17.5.mid     | semi_dome_48mm                       |   -44.912 |   -63.836 |  17.50 | 0.019776   | yes |     28% |
+		| fine.ring10.z9.5@90       | hollow_cone_30deg_10mm               |     0.000 |    68.433 |   9.50 | 0.021204   | yes |      9% |
+		| fine.ring10.z9.5@45       | hollow_cone_30deg_10mm               |    48.389 |    48.389 |   9.50 | 0.022591   | no  |      5% |
+		| fine.dome48.z15.8.mid     | semi_dome_48mm                       |   -44.912 |   -67.439 |  15.80 | 0.011008   | yes |     23% |
+		| fine.dome48.z15.8.endA    | semi_dome_48mm                       |   -33.010 |   -55.537 |  15.80 | 0.01439    | no  |     11% |
+		| fine.dome48.z15.8.endB    | semi_dome_48mm                       |   -56.814 |   -55.537 |  15.80 | 0.014352   | no  |     11% |
+		| fine.dome48.z17.5.mid     | semi_dome_48mm                       |   -44.912 |   -63.836 |  17.50 | 0.019776   | yes |     26% |
 		| fine.dome48.z17.5.endA    | semi_dome_48mm                       |   -36.613 |   -55.537 |  17.50 | 0.02482    | no  |     11% |
 		| fine.dome48.z17.5.endB    | semi_dome_48mm                       |   -53.211 |   -55.537 |  17.50 | 0.024943   | no  |     11% |
 		| fine.ring4.z9.5@0         | hollow_cone_30deg_4mm_z30            |   277.599 |    10.986 |   9.50 | 0.021596   | yes |      5% |
-		| fine.ring4.z9.5@90        | hollow_cone_30deg_4mm_z30            |   209.166 |    79.419 |   9.50 | 0.02174    | yes |      6% |
-		| fine.ring4.z9.5@45        | hollow_cone_30deg_4mm_z30            |   257.555 |    59.375 |   9.50 | 0.023085   | no  |     12% |
-		| fine.ring4.z19.5@0        | hollow_cone_30deg_4mm_z30            |   294.920 |    10.986 |  19.50 | 0.023815   | yes |     14% |
-		| fine.ring4.z19.5@45       | hollow_cone_30deg_4mm_z30            |   269.803 |    71.623 |  19.50 | 0.025944   | no  |      4% |
-		| fine.ring4.z29.5@0        | hollow_cone_30deg_4mm_z30            |   312.240 |    10.986 |  29.50 | 0.02483    | yes |     15% |
-		| fine.ring4.z29.5@45       | hollow_cone_30deg_4mm_z30            |   282.050 |    83.870 |  29.50 | 0.027052   | no  |      5% |
-		| fine.ring12.z9.5@0        | hollow_cone_30deg_12mm               |    68.433 |     0.000 |   9.50 | 0.022092   | yes |      8% |
+		| fine.ring4.z9.5@90        | hollow_cone_30deg_4mm_z30            |   209.166 |    79.419 |   9.50 | 0.02174    | yes |      5% |
+		| fine.ring4.z9.5@45        | hollow_cone_30deg_4mm_z30            |   257.555 |    59.375 |   9.50 | 0.023085   | no  |      8% |
+		| fine.ring4.z19.5@0        | hollow_cone_30deg_4mm_z30            |   294.920 |    10.986 |  19.50 | 0.023815   | yes |     19% |
+		| fine.ring4.z19.5@45       | hollow_cone_30deg_4mm_z30            |   269.803 |    71.623 |  19.50 | 0.025944   | no  |      9% |
+		| fine.ring4.z29.5@0        | hollow_cone_30deg_4mm_z30            |   312.240 |    10.986 |  29.50 | 0.02483    | yes |     21% |
+		| fine.ring4.z29.5@45       | hollow_cone_30deg_4mm_z30            |   282.050 |    83.870 |  29.50 | 0.027052   | no  |     11% |
+		| fine.ring12.z9.5@0        | hollow_cone_30deg_12mm               |    68.433 |     0.000 |   9.50 | 0.022092   | yes |      3% |
 		| fine.ring12.z9.5@90       | hollow_cone_30deg_12mm               |     0.000 |    68.433 |   9.50 | 0.021713   | yes |      6% |
-		| fine.ring12.z9.5@45       | hollow_cone_30deg_12mm               |    48.389 |    48.389 |   9.50 | 0.023102   | no  |     12% |
-		| fine.ring14.z9.5@0        | hollow_cone_30deg_14mm               |    68.433 |     0.000 |   9.50 | 0.022688   | yes |     11% |
-		| fine.ring14.z9.5@90       | hollow_cone_30deg_14mm               |     0.000 |    68.433 |   9.50 | 0.02231    | yes |      9% |
-		| fine.ring14.z9.5@45       | hollow_cone_30deg_14mm               |    48.389 |    48.389 |   9.50 | 0.023695   | no  |     15% |
-		| fine.finger48.z9.5.mid    | hollow_cone_30deg_8mm_finger48mm_z30 |  -139.204 |    46.633 |   9.50 | 0.019582   | yes |     13% |
-		| fine.finger48.z19.5.mid   | hollow_cone_30deg_8mm_finger48mm_z30 |  -121.901 |    46.633 |  19.50 | 0.019776   | yes |     25% |
-		| fine.finger48.z29.5.mid   | hollow_cone_30deg_8mm_finger48mm_z30 |  -104.598 |    46.633 |  29.50 | 0.019306   | yes |     29% |
-		| fine.ring16.z9.5@0        | hollow_cone_30deg_16mm               |    68.433 |     0.000 |   9.50 | 0.023368   | yes |     15% |
-		| fine.ring16.z9.5@90       | hollow_cone_30deg_16mm               |     0.000 |    68.433 |   9.50 | 0.023183   | yes |     14% |
-		| fine.ring16.z9.5@45       | hollow_cone_30deg_16mm               |    48.389 |    48.389 |   9.50 | 0.024628   | no  |     20% |
-		| fine.teeLean.z12          | tee_30deg_leaning_body_w20mm         |    14.238 |    10.000 |  12.00 | 0.014204   | yes |      24% |
-		| fine.teeLean.z14          | tee_30deg_leaning_body_w20mm         |    17.719 |    10.000 |  14.00 | 0.016972   | yes |      16% |
-		| fine.teeVert.z12          | tee_30deg_vertical_body_w20mm        |    14.238 |    10.000 |  12.00 | 0.014426   | yes |      15% |
-		| fine.teeVert.z14          | tee_30deg_vertical_body_w20mm        |    17.719 |    10.000 |  14.00 | 0.017410   | yes |       9% |
+		| fine.ring12.z9.5@45       | hollow_cone_30deg_12mm               |    48.389 |    48.389 |   9.50 | 0.023102   | no  |      8% |
+		| fine.ring14.z9.5@0        | hollow_cone_30deg_14mm               |    68.433 |     0.000 |   9.50 | 0.022688   | yes |      6% |
+		| fine.ring14.z9.5@90       | hollow_cone_30deg_14mm               |     0.000 |    68.433 |   9.50 | 0.02231    | yes |      4% |
+		| fine.ring14.z9.5@45       | hollow_cone_30deg_14mm               |    48.389 |    48.389 |   9.50 | 0.023695   | no  |     10% |
+		| fine.finger48.z9.5.mid    | hollow_cone_30deg_8mm_finger48mm_z30 |  -139.204 |    46.633 |   9.50 | 0.019582   | yes |      8% |
+		| fine.finger48.z19.5.mid   | hollow_cone_30deg_8mm_finger48mm_z30 |  -121.901 |    46.633 |  19.50 | 0.019776   | yes |     19% |
+		| fine.finger48.z29.5.mid   | hollow_cone_30deg_8mm_finger48mm_z30 |  -104.598 |    46.633 |  29.50 | 0.019306   | yes |     24% |
+		| fine.ring16.z9.5@0        | hollow_cone_30deg_16mm               |    68.433 |     0.000 |   9.50 | 0.023368   | yes |     11% |
+		| fine.ring16.z9.5@90       | hollow_cone_30deg_16mm               |     0.000 |    68.433 |   9.50 | 0.023183   | yes |     10% |
+		| fine.ring16.z9.5@45       | hollow_cone_30deg_16mm               |    48.389 |    48.389 |   9.50 | 0.024628   | no  |     16% |
+		| fine.teeLean.z12          | tee_30deg_leaning_body_w20mm         |    14.238 |    10.000 |  12.00 | 0.014204   | yes |      16% |
+		| fine.teeLean.z14          | tee_30deg_leaning_body_w20mm         |    17.719 |    10.000 |  14.00 | 0.016972   | yes |       9% |
+		| fine.teeVert.z12          | tee_30deg_vertical_body_w20mm        |    14.238 |    10.000 |  12.00 | 0.014426   | yes |      12% |
+		| fine.teeVert.z14          | tee_30deg_vertical_body_w20mm        |    17.719 |    10.000 |  14.00 | 0.017410   | yes |       5% |
 
 Scenario: Accuracy against the fine-mesh FE reference set
 	Then the error against the FE reference is at most 16%
