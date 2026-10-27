@@ -410,9 +410,10 @@ public class ParallelStabilityAnalyser
     /// One choice of a point between switches that exclude each other: a ray short of probe depth left out (Default
     /// null) or completed to one of the supports it can switch to, or a direct ray (Default) on its own connection or
     /// switched to one of the supports it crosses. Every valid support is an option; which one, if any, is up to the
-    /// deflection it leaves - see SwitchesByDeflection.
+    /// deflection it leaves - see SwitchesByDeflection. A Required ray short of probe depth is not left out, only its
+    /// support is chosen - see CompletionChoice.
     /// </summary>
-    private sealed record SwitchGroup(Ray? Default, List<Ray> Options);
+    private sealed record SwitchGroup(Ray? Default, List<Ray> Options, bool Required = false);
 
     /// <summary>
     /// The switches a point takes, chosen by the deflection they leave rather than each on its own tip stiffness: two
@@ -424,8 +425,8 @@ public class ParallelStabilityAnalyser
     /// each group on its option that alone - every other group on its default - leaves the lowest deflection, and from
     /// every group on its default, each step makes the one change that lowers the deflection most, until none does;
     /// the lower of the two ends wins. Starting with every group switched, two switches that only hold the point
-    /// together - to supports on either side - stay together. Returns each group's choice: 0 its default, j its
-    /// option j - 1.
+    /// together - to supports on either side - stay together. A Required group never takes its default, and starts the
+    /// descent from defaults on its best option alone. Returns each group's choice: 0 its default, j its option j - 1.
     /// </summary>
     /// <param name="assemble">The point's rays for a set of choices, in the order the deflection sums them.</param>
     private static int[] SwitchesByDeflection(IReadOnlyList<SwitchGroup> groups, Func<int[], IEnumerable<Ray>> assemble,
@@ -463,7 +464,7 @@ public class ParallelStabilityAnalyser
                     int was = choice[g];
                     for (int j = 0; j <= groups[g].Options.Count; j++)
                     {
-                        if (j == was)
+                        if (j == was || (j == 0 && groups[g].Required))
                             continue;
                         choice[g] = j;
                         double w = Deflection(choice);
@@ -492,7 +493,8 @@ public class ParallelStabilityAnalyser
             chosen[g] = 0;
         }
         var fromSwitched = Descend(switchedStart);
-        var fromDefaults = Descend(new int[groups.Count]);
+        // a group that has to be completed starts on its own best support, as it does from switched
+        var fromDefaults = Descend(groups.Select((group, g) => group.Required ? switchedStart[g] : 0).ToArray());
         return fromSwitched.deflection <= fromDefaults.deflection ? fromSwitched.choice : fromDefaults.choice;
     }
 
@@ -589,6 +591,8 @@ public class ParallelStabilityAnalyser
         // unidirectional walk would have let it - see WalkTrace.Finish - or out to its exit where it did not walk.
         Lap("  walk");
         var switches = anchorPaths != null ? FindAnchorPathSwitches(pointRays, grid, anchorPaths, settings) : null;
+        var contourBounds = RayGeometry.ContourBounds(pointRays, contourPaths, Accuracy);
+        double ContourBound(int k, double orientation) => contourPaths[k] == null ? 0 : contourBounds(k, orientation);
         var completions = new Dictionary<Ray, List<Ray>>[pointRays.Count];
         var switched = new HashSet<Ray>();
         for (int k = 0; k < pointRays.Count; k++)
@@ -598,7 +602,7 @@ public class ParallelStabilityAnalyser
                 completions[k][ray] = options.Select(w =>
                 {
                     var completed = ray.Copy();
-                    SwitchToAnchorPath(completed, w.at, w.depth, w.path, grid.DeepestLevelDepth);
+                    SwitchToAnchorPath(completed, w.at, w.depth, w.path, grid.DeepestLevelDepth, ContourBound(k, ray.Orientation));
                     switched.Add(completed);
                     return completed;
                 }).ToList();
@@ -634,16 +638,19 @@ public class ParallelStabilityAnalyser
                 var (contourPoint, _) = contourPoints[points[k].contourPointIndex];
                 double offset = Math.Sqrt(Clipper.DistanceSqr(points[k].analysisPoint, contourPoint)) * Accuracy;
                 var point = spider[k];
-                var direct = SwitchDirectRays(point, grid, anchorPaths[^1], profileFractions, settings);
+                var direct = SwitchDirectRays(point, grid, anchorPaths[^1], profileFractions, settings, o => ContourBound(k, o));
 
-                // the completions in the order of the point's rays, then the direct rays' switches
+                // the completions in the order of the point's rays, then the direct rays' switches; with completions,
+                // the spider so far holds only the direct rays
+                bool completionsKept = settings.Completions == CompletionChoice.Kept
+                                       || (settings.Completions == CompletionChoice.KeptWhereNoDirectRay && point.Rays.Count == 0);
                 var groups = new List<SwitchGroup>();
                 var groupOf = new Dictionary<Ray, int>(ReferenceEqualityComparer.Instance);
                 foreach (var ray in pointRays[k].Rays)
                     if (completions[k].TryGetValue(ray, out var options))
                     {
                         groupOf[ray] = groups.Count;
-                        groups.Add(new SwitchGroup(null, options));
+                        groups.Add(new SwitchGroup(null, options, completionsKept));
                     }
                 foreach (var (index, options) in direct)
                 {
@@ -808,7 +815,8 @@ public class ParallelStabilityAnalyser
     /// on GMPPU went from 0.006 to 0.026. Returns, for every direct ray with any, its index and its switches.
     /// </summary>
     private static List<(int index, List<Ray> options)> SwitchDirectRays(PointRays spider, GridRayCaster grid,
-        AnchorPathField.LayerDistances top, IReadOnlyList<double>? profileFractions, StabilityAnalysisSettings settings)
+        AnchorPathField.LayerDistances top, IReadOnlyList<double>? profileFractions, StabilityAnalysisSettings settings,
+        Func<double, double> contourBound)
     {
         var result = new List<(int, List<Ray>)>();
         double probe = grid.DeepestLevelDepth;
@@ -843,7 +851,7 @@ public class ParallelStabilityAnalyser
                     continue;
                 var candidate = ray.Copy();
                 candidate.MidRegionLimit = Math.Max(0, Math.Min(ray.MidRegionLimit, ray.ExitDistance - ray.CappedAnchorDistance));
-                SwitchToAnchorPath(candidate, at, depth, at + distance, probe);
+                SwitchToAnchorPath(candidate, at, depth, at + distance, probe, contourBound(ray.Orientation));
                 grid.SampleDepthProfiles(new List<PointRays> { new(new List<Ray> { candidate }, origin, spider.StableDepth) }, profileFractions);
                 options.Add(candidate);
             }
@@ -864,12 +872,12 @@ public class ParallelStabilityAnalyser
     /// did not walk. The ray then reaches probe depth and is in the spider, taken or not by the deflection it leaves -
     /// see SwitchesByDeflection.
     /// </summary>
-    private static void SwitchToAnchorPath(Ray ray, double at, double depth, double path, double probeDepth)
+    private static void SwitchToAnchorPath(Ray ray, double at, double depth, double path, double probeDepth, double contourBound)
     {
         double slope = at > 0 ? depth / at : 0;
         double end = Math.Min(probeDepth, depth + Math.Max(slope, 0) * (path - at));
         if (double.IsPositiveInfinity(ray.CapDistance))
-            ray.CapDistance = ray.ExitDistance;
+            ray.CapDistance = Math.Max(Math.Min(path, contourBound), ray.ExitDistance);
         if (!double.IsNaN(ray.WalkEndDepth) && at >= ray.AnchorDistance)
         {
             // from the end of its walk: the walk stays as it was, the path follows

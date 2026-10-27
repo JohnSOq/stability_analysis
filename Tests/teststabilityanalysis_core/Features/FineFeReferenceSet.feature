@@ -18,6 +18,12 @@ one coarsening step, whose values lie about a third lower; it stays until this s
 	finger6, 24, 48      fingers 6, 24 and 48mm wide cut from the 8mm cone, the middle of the edge at z 9.5, 19.5
 	                     and 29.5
 	dome48               the half dome, its middle and both cut ends at z 15.8 and 17.5
+	teeLean, teeVert     a T 20mm wide: a body 5mm wide up to z 10 under a top that widens by a 30 degree overhang
+	                     on both sides up to z 16; teeLean's body leans at 60 degrees, from x 0-5 on the plate to
+	                     5.77-10.77 at z 10, teeVert's stands straight under the top at 5.77-10.77. The middle of the
+	                     right edge at z 12 and 14. Over the leaning body no ray of the edge reaches the plate
+	                     directly - every one is completed by an anchor path; the FE puts the two within 2.5%.
+	                     Generated, not sliced: the STL and CLI from the same section, extruded along y.
 
 Cut ends and the 45 degree points are held to their own limit but take no part in the scale or the overall error.
 The solid 30 degree cone of FeReferenceSet, the 16mm cone above z 9.5, dome96 and the half cones would take more than
@@ -147,6 +153,10 @@ Background:
 		| fine.ring16.z9.5@0        | hollow_cone_30deg_16mm               |    68.433 |     0.000 |   9.50 | 0.023368   | yes |     15% |
 		| fine.ring16.z9.5@90       | hollow_cone_30deg_16mm               |     0.000 |    68.433 |   9.50 | 0.023183   | yes |     14% |
 		| fine.ring16.z9.5@45       | hollow_cone_30deg_16mm               |    48.389 |    48.389 |   9.50 | 0.024628   | no  |     20% |
+		| fine.teeLean.z12          | tee_30deg_leaning_body_w20mm         |    14.238 |    10.000 |  12.00 | 0.014204   | yes |      24% |
+		| fine.teeLean.z14          | tee_30deg_leaning_body_w20mm         |    17.719 |    10.000 |  14.00 | 0.016972   | yes |      16% |
+		| fine.teeVert.z12          | tee_30deg_vertical_body_w20mm        |    14.238 |    10.000 |  12.00 | 0.014426   | yes |      15% |
+		| fine.teeVert.z14          | tee_30deg_vertical_body_w20mm        |    17.719 |    10.000 |  14.00 | 0.017410   | yes |       9% |
 
 Scenario: Accuracy against the fine-mesh FE reference set
 	Then the error against the FE reference is at most 16%
