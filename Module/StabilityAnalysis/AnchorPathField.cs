@@ -26,7 +26,7 @@ public sealed class AnchorPathField
 
     // The layers from the bottom of the window up, the newest last.
     private readonly List<Slice> _slices = new();
-    private readonly bool _track;
+    private readonly bool _track, _touched;
     private readonly double _bottomStepMm;
 
     /// <param name="minXmm">The grid's corner and extent, in mm: everything the layers will cover.</param>
@@ -42,11 +42,16 @@ public sealed class AnchorPathField
     /// Whether to keep every layer's distances up to date; without, it only keeps the window's layers, for
     /// SearchAt.
     /// </param>
+    /// <param name="touchedCells">
+    /// Whether a cell is material where the layer touches it, rather than only where the layer covers its centre - see
+    /// StabilityAnalysisSettings.AnchorPathTouchedCells.
+    /// </param>
     public AnchorPathField(double minXmm, double minYmm, double maxXmm, double maxYmm, double cellMm, double mmPerUnit, double probeDepthMm,
-        double bottomStepMm = 0, bool trackDistances = true)
+        double bottomStepMm = 0, bool trackDistances = true, bool touchedCells = false)
     {
         _bottomStepMm = bottomStepMm;
         _track = trackDistances;
+        _touched = touchedCells;
         _cell = cellMm;
         _x0 = minXmm - cellMm;
         _y0 = minYmm - cellMm;
@@ -550,7 +555,68 @@ public sealed class AnchorPathField
                     row.Add((c0, c1));
             }
         }
+        if (_touched)
+            AddEdgeCells(layer, rows);
         return new SliceCells(rows);
+    }
+
+    // Adds every cell an edge of the layer passes through: with the cells whose centres lie inside, every cell the
+    // layer touches. Walks each edge cell by cell, crossing one cell boundary at a time.
+    private void AddEdgeCells(Paths64 layer, List<(int x0, int x1)>[] rows)
+    {
+        var extra = new List<int>?[_ny];
+        void Mark(int ix, int iy)
+        {
+            if (ix >= 0 && ix < _nx && iy >= 0 && iy < _ny)
+                (extra[iy] ??= new List<int>()).Add(ix);
+        }
+        foreach (var path in layer)
+            for (int k = 0; k < path.Count; k++)
+            {
+                var a = path[k];
+                var b = path[(k + 1) % path.Count];
+                double gx1 = (a.X * _mmPerUnit - _x0) / _cell, gy1 = (a.Y * _mmPerUnit - _y0) / _cell;
+                double gx2 = (b.X * _mmPerUnit - _x0) / _cell, gy2 = (b.Y * _mmPerUnit - _y0) / _cell;
+                int ix = (int)Math.Floor(gx1), iy = (int)Math.Floor(gy1);
+                int ex = (int)Math.Floor(gx2), ey = (int)Math.Floor(gy2);
+                double dx = gx2 - gx1, dy = gy2 - gy1;
+                int sx = Math.Sign(dx), sy = Math.Sign(dy);
+                double tx = sx == 0 ? double.PositiveInfinity : ((sx > 0 ? ix + 1 : ix) - gx1) / dx;
+                double ty = sy == 0 ? double.PositiveInfinity : ((sy > 0 ? iy + 1 : iy) - gy1) / dy;
+                double stepX = sx == 0 ? double.PositiveInfinity : Math.Abs(1 / dx);
+                double stepY = sy == 0 ? double.PositiveInfinity : Math.Abs(1 / dy);
+                Mark(ix, iy);
+                for (int guard = Math.Abs(ex - ix) + Math.Abs(ey - iy); guard > 0 && (ix != ex || iy != ey); guard--)
+                {
+                    if (tx < ty)
+                    {
+                        ix += sx;
+                        tx += stepX;
+                    }
+                    else
+                    {
+                        iy += sy;
+                        ty += stepY;
+                    }
+                    Mark(ix, iy);
+                }
+            }
+        for (int iy = 0; iy < _ny; iy++)
+        {
+            if (extra[iy] == null)
+                continue;
+            var stretches = new List<(int x0, int x1)>(rows[iy] ?? new List<(int, int)>());
+            foreach (int ix in extra[iy]!)
+                stretches.Add((ix, ix));
+            stretches.Sort((p, q) => p.x0.CompareTo(q.x0));
+            var merged = new List<(int x0, int x1)>();
+            foreach (var (c0, c1) in stretches)
+                if (merged.Count > 0 && merged[^1].x1 >= c0 - 1)
+                    merged[^1] = (merged[^1].x0, Math.Max(merged[^1].x1, c1));
+                else
+                    merged.Add((c0, c1));
+            rows[iy] = merged;
+        }
     }
 
     /// <summary>

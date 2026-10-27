@@ -185,6 +185,16 @@ public class StabilityAnalysisSettings
     /// <summary>Cell size of the anchor path field, in mm - see AnchorPathField.</summary>
     public double AnchorPathCellMm = 0.5;
 
+    /// <summary>
+    /// Whether a cell of the anchor path field is material where the layer touches it, rather than only where it covers
+    /// the cell's centre. A pin thinner than the cell's diagonal falls between centres in some layers, and one layer
+    /// without it cuts every path down it: pins 0.6mm across, 2mm apart and leaning 45 degrees left a part standing on
+    /// them free floating, with no switch option for any of its rays. Touched, pins 0.15 and 0.6mm across, leaning 15 or
+    /// 45 degrees, read alike. Of the 2D and FE sets only the leaning T moves, by 0.5%; on the DAP demo print 1.7% of the
+    /// points change, four in five down, at about 5% more run time. Off is the default until 2026-10-27.
+    /// </summary>
+    public bool AnchorPathTouchedCells = true;
+
     public StabilityAnalysisSettings(double midDeformationScale, ProcessParameters processParameters,
         double anchorDistanceCapMm, double analysisLayerHeightMm, double probeWindowMm)
     {

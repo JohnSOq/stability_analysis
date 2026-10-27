@@ -918,7 +918,7 @@ public class ParallelStabilityAnalyser
                 break;
             }
         return new AnchorPathField(minX * Accuracy, minY * Accuracy, maxX * Accuracy, maxY * Accuracy, settings.AnchorPathCellMm,
-            Accuracy, settings.ProbeWindowMm, bottomStep);
+            Accuracy, settings.ProbeWindowMm, bottomStep, touchedCells: settings.AnchorPathTouchedCells);
     }
 
 
