@@ -853,7 +853,9 @@ public sealed class GridRayCaster
     /// Where along a ray, from its origin to its exit, its depth in the top layer peaks: every stretch where the
     /// depth - the deepest ladder level the column under the ray reaches - stops rising and then falls before the
     /// ray exits; at the start of that stretch, with its depth. Read every stepMm off the cells. Depth still rising
-    /// at the exit is no peak: the material runs out there, it does not reach down.
+    /// at the exit is no peak: the material runs out there, it does not reach down. Only a real peak counts: the
+    /// depth at the origin itself is no rise, the ray has to rise into it; and a fall to no material at all is the
+    /// material running out, not a shallower stretch behind a support.
     /// </summary>
     /// <param name="onMaterial">
     /// None past where the ray first leaves the material: for a ray that only looks for supports for another, the
@@ -871,14 +873,15 @@ public sealed class GridRayCaster
             double depth = DepthNear(origin.X + dx * t / _mmPerUnit, origin.Y + dy * t / _mmPerUnit);
             if (onMaterial && depth <= 0 && t > 0)
                 break;
-            if (depth > previous + 1e-9)
+            if (t > 0 && depth > previous + 1e-9)
             {
-                plateauStart = t > 0 ? EnteredAt(t - stepMm, t, depth) : t;
+                plateauStart = EnteredAt(t - stepMm, t, depth);
                 rising = true;
             }
             else if (depth < previous - 1e-9 && rising)
             {
-                maxima.Add((plateauStart, previous));
+                if (depth > 0)
+                    maxima.Add((plateauStart, previous));
                 rising = false;
             }
             previous = depth;
@@ -917,6 +920,9 @@ public sealed class GridRayCaster
         var (dx, dy, _, _) = RayDirection(orientation);
         return DepthNear(origin.X + dx * distanceMm / _mmPerUnit, origin.Y + dy * distanceMm / _mmPerUnit);
     }
+
+    /// <summary>The depth of the column at a point of the top layer, in mm - see DepthMaximaAlong.</summary>
+    internal double DepthAt(double xMm, double yMm) => DepthNear(xMm / _mmPerUnit, yMm / _mmPerUnit);
 
     /// <summary>
     /// Where the candidate rays of a ray's sector cross a support: the distances of their depth maxima - see
@@ -1196,6 +1202,16 @@ public sealed class GridRayCaster
         }
 
         return results;
+    }
+
+    /// <summary>Where a ray from origin at angle leaves the top layer, mm, as CastRays finds it; 0 from outside it.</summary>
+    public double ExitAlong(Point64 origin, double angle, LayerRegion region)
+    {
+        var edgeGrid = EdgeGridOf(region);
+        if (!edgeGrid.Inside(origin.X, origin.Y))
+            return 0;
+        var (dx, dy, _, _) = RayDirection(angle);
+        return edgeGrid.FirstCrossing(origin.X, origin.Y, dx, dy, RayBoundMm / _mmPerUnit) * _mmPerUnit;
     }
 
     // How finely a level's fall or return along a ray is placed, by bisection on the layers' own boundaries: one

@@ -20,8 +20,9 @@ public enum AnchorPathMode
     /// <summary>
     /// A ray that does not reach probe depth itself is completed by its anchor path - see
     /// ParallelStabilityAnalyser.FindAnchorPathSwitches; a ray reaching probe depth may switch to a support it crosses
-    /// on the way - see ParallelStabilityAnalyser.SwitchDirectRays. Which of them a point takes is chosen by the
-    /// deflection they leave - see ParallelStabilityAnalyser.SwitchesByDeflection.
+    /// on the way - see ParallelStabilityAnalyser.SwitchDirectRays. A switch whose path runs on down a shell is aimed
+    /// at its path anchor, one into a pin or round a body keeps its ray - see ParallelStabilityAnalyser.Reaims. Which
+    /// of them a point takes is chosen by the deflection they leave - see ParallelStabilityAnalyser.SwitchesByDeflection.
     /// </summary>
     SwitchRays
 }
@@ -38,33 +39,6 @@ public enum DepthProfileResolution
 
     /// <summary>At the levels nearest a third and two thirds of the ray's ramp depth. Cheaper, kept for debugging.</summary>
     TwoSamples
-}
-
-/// <summary>
-/// Whether the switch choice may leave out a ray that does not reach probe depth itself but is completed by its anchor
-/// path - see ParallelStabilityAnalyser.SwitchesByDeflection. A direct ray is never left out, so where no ray of a point
-/// is direct, leaving completions out keeps only the ray that alone deflects least: a 30 degree point with a fan of
-/// completed rays read below a 32 degree finger whose direct fan it cannot thin. A 30 degree T on a body leaning at 60
-/// degrees, no ray of its edge direct, against the same T on a body standing straight: the FE puts the two within 2.5%,
-/// Droppable at 0.75-0.80 of the straight one, KeptWhereNoDirectRay at 0.90-0.91.
-/// </summary>
-public enum CompletionChoice
-{
-    /// <summary>Left out or completed, whichever leaves the lower deflection. The default until 2026-10-27.</summary>
-    Droppable,
-
-    /// <summary>
-    /// Completed, on whichever of its supports leaves the lower deflection, where the point has no direct ray; droppable
-    /// otherwise. Changes no point of the 2D set or the old FE set, which have no point without a direct ray.
-    /// </summary>
-    KeptWhereNoDirectRay,
-
-    /// <summary>
-    /// Always completed, on whichever of its supports leaves the lower deflection. Not used: beside a direct fan it adds
-    /// the completions of rays leaving a thin finger's sides - a 20 degree finger 15mm wide read 1.57 times the 2mm one,
-    /// the FE 1.20 - and took 35 points of the old FE set past their limits.
-    /// </summary>
-    Kept
 }
 
 public class StabilityAnalysisSettings
@@ -171,16 +145,6 @@ public class StabilityAnalysisSettings
 
     /// <summary>Whether the anchor path distance takes part - see AnchorPathMode.</summary>
     public AnchorPathMode AnchorPath = AnchorPathMode.SwitchRays;
-
-    /// <summary>Whether the switch choice may leave out a completed ray - see CompletionChoice.</summary>
-    public CompletionChoice Completions = CompletionChoice.KeptWhereNoDirectRay;
-
-    /// <summary>
-    /// A ray's depth maximum only counts as a place to switch from with at least this many melt-pool lips
-    /// (ProcessParameters.PowderMeltPoolDepth) of material under it: a ray pointing back out of the part has its
-    /// maximum right at its start, over the melt pool alone.
-    /// </summary>
-    public double AnchorPathMinDepthLips = 3;
 
     /// <summary>Cell size of the anchor path field, in mm - see AnchorPathField.</summary>
     public double AnchorPathCellMm = 0.5;

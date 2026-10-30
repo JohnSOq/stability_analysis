@@ -12,7 +12,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 
-public class ParallelStabilityAnalyser
+public partial class ParallelStabilityAnalyser
 {
     public static readonly double Accuracy = 0.001;
 
@@ -411,7 +411,7 @@ public class ParallelStabilityAnalyser
     /// null) or completed to one of the supports it can switch to, or a direct ray (Default) on its own connection or
     /// switched to one of the supports it crosses. Every valid support is an option; which one, if any, is up to the
     /// deflection it leaves - see SwitchesByDeflection. A Required ray short of probe depth is not left out, only its
-    /// support is chosen - see CompletionChoice.
+    /// support is chosen - see SwitchAiming.Aim.
     /// </summary>
     private sealed record SwitchGroup(Ray? Default, List<Ray> Options, bool Required = false);
 
@@ -603,6 +603,7 @@ public class ParallelStabilityAnalyser
                 {
                     var completed = ray.Copy();
                     SwitchToAnchorPath(completed, w.at, w.depth, w.path, grid.DeepestLevelDepth, ContourBound(k, ray.Orientation));
+                    AimAtPathAnchor(completed, pointRays[k].AnalysisPoint, ray.Orientation, w.at, w.field, settings.AnchorPathCellMm);
                     switched.Add(completed);
                     return completed;
                 }).ToList();
@@ -631,32 +632,35 @@ public class ParallelStabilityAnalyser
             pointRays[k].AnalysisPoint, pointRays[k].StableDepth)).ToList(), profileFractions);
 
         // The switches chosen by the deflection they leave, on the cantilevers unfactorized: only the chosen are
-        // factorized after.
+        // factorized after. Each is aimed at its path anchor first, where its path runs on down a shell.
         if (anchorPaths != null)
+        {
+            var aiming = new SwitchAiming(grid, anchorPaths, topLayerRegion, settings);
             for (int k = 0; k < spider.Count; k++)
             {
                 var (contourPoint, _) = contourPoints[points[k].contourPointIndex];
                 double offset = Math.Sqrt(Clipper.DistanceSqr(points[k].analysisPoint, contourPoint)) * Accuracy;
                 var point = spider[k];
                 var direct = SwitchDirectRays(point, grid, anchorPaths[^1], profileFractions, settings, o => ContourBound(k, o));
+                (double[] stiffness, double[] load) Contribution(FactorizedRay r) =>
+                    analyser.Contribution(r, settings, point.StableDepth, offset, points[k].analysisPoint, contourPoint);
 
                 // the completions in the order of the point's rays, then the direct rays' switches; with completions,
                 // the spider so far holds only the direct rays
-                bool completionsKept = settings.Completions == CompletionChoice.Kept
-                                       || (settings.Completions == CompletionChoice.KeptWhereNoDirectRay && point.Rays.Count == 0);
                 var groups = new List<SwitchGroup>();
                 var groupOf = new Dictionary<Ray, int>(ReferenceEqualityComparer.Instance);
                 foreach (var ray in pointRays[k].Rays)
                     if (completions[k].TryGetValue(ray, out var options))
                     {
                         groupOf[ray] = groups.Count;
-                        groups.Add(new SwitchGroup(null, options, completionsKept));
+                        groups.Add(new SwitchGroup(null, options));
                     }
                 foreach (var (index, options) in direct)
                 {
                     groupOf[point.Rays[index]] = groups.Count;
                     groups.Add(new SwitchGroup(point.Rays[index], options));
                 }
+                groups = aiming.Aim(groups, groupOf, pointRays[k].Rays, point, o => ContourBound(k, o), Contribution);
                 var inSpider = new HashSet<Ray>(point.Rays, ReferenceEqualityComparer.Instance);
 
                 // a switched direct ray's switch comes after the point's own rays, as its alternative did before
@@ -682,10 +686,10 @@ public class ParallelStabilityAnalyser
                             yield return groups[g].Options[choice[g] - 1];
                 }
 
-                var chosen = SwitchesByDeflection(groups, Assemble,
-                    r => analyser.Contribution(r, settings, point.StableDepth, offset, points[k].analysisPoint, contourPoint));
+                var chosen = SwitchesByDeflection(groups, Assemble, Contribution);
                 spider[k] = new PointRays(Assemble(chosen).ToList(), point.AnalysisPoint, point.StableDepth);
             }
+        }
 
         Lap("  spider + depth profiles");
         var edgePoints = points.Select(p => contourPoints[p.contourPointIndex].contourPoint).ToList();
@@ -725,26 +729,25 @@ public class ParallelStabilityAnalyser
 
     /// <summary>
     /// For every ray of every point that does not reach probe depth itself - in the top layer or by its walk - the
-    /// anchor path that completes it, from where the ray ends, with at least AnchorPathMinDepthLips melt-pool lips
-    /// under it - a ray pointing back out of the part ends right at its start, over the melt pool alone. A walked ray
-    /// ends where its walk did - at its first bend, or where the wall ran out - at depth D below the top layer: the
-    /// path starts there, in the field of the layer at that height. That field was taken when its layer was the
-    /// newest, so it reaches probe depth below that layer, up to D deeper than the top layer's: its distance is scaled
-    /// by the share of its depth still to go down to the top layer's probe depth - (P - D) / P, half at D = P / 2, but
-    /// 1 on a part not that tall, whose fields all reach down to its first layer - but only where the walk went deeper
-    /// than the ray already was: a walk that only follows the part's side down to the depth the ray had ends at the
-    /// part's outline, and its path would only lead back into the part, to the support the point's other rays
-    /// stand on. Any other ray ends in the top layer: at every depth maximum before its exit - where it or one of its
-    /// candidate rays crosses a support - with a path from there; at its exit the material only runs out. A ray that
+    /// anchor path that completes it, from where the ray ends. A walked ray ends where its walk did - at its first
+    /// bend, or where the wall ran out - at depth D below the top layer: the path starts there, in the field of the
+    /// layer at that height. That field was taken when its layer was the newest, so it reaches probe depth below that
+    /// layer, up to D deeper than the top layer's: its distance is scaled by the share of its depth still to go down to
+    /// the top layer's probe depth - (P - D) / P, half at D = P / 2, but 1 on a part not that tall, whose fields all
+    /// reach down to its first layer - but only where the walk went deeper than the ray already was: a walk that only
+    /// follows the part's side down to the depth the ray had ends at the part's outline, and its path would only lead
+    /// back into the part, to the support the point's other rays stand on. Any other ray ends in the top layer: at
+    /// every depth maximum before its exit - where it or one of its candidate rays crosses a support, see
+    /// GridRayCaster.DepthMaximaAlong - with a path from there; at its exit the material only runs out, and a ray
+    /// pointing back out of the part is deepest right at its start, which it does not rise into: no maximum. A ray that
     /// reaches probe depth itself keeps that connection, however much longer it is. Which of a ray's switches, if any,
-    /// the point takes is decided once their cantilevers are known - see SwitchesByDeflection. Per point, the rays
-    /// with at least one switch, each with all of them.
+    /// the point takes is decided once their cantilevers are known - see SwitchesByDeflection. Per point, the rays with
+    /// at least one switch, each with all of them and the field its path starts in.
     /// </summary>
-    private static List<(Ray ray, List<(double at, double depth, double path)> options)>[] FindAnchorPathSwitches(
+    private static List<(Ray ray, List<(double at, double depth, double path, AnchorPathField.LayerDistances field)> options)>[] FindAnchorPathSwitches(
         List<PointRays> pointRays, GridRayCaster grid, IReadOnlyList<AnchorPathField.LayerDistances> fields, StabilityAnalysisSettings settings)
     {
         double deepest = grid.DeepestLevelDepth;
-        double minDepth = settings.AnchorPathMinDepthLips * settings.ProcessParameters.PowderMeltPoolDepth;
         var top = fields[^1];
         AnchorPathField.LayerDistances FieldAt(double height)
         {
@@ -754,16 +757,16 @@ public class ParallelStabilityAnalyser
                     best = field;
             return best;
         }
-        var result = new List<(Ray, List<(double, double, double)>)>[pointRays.Count];
+        var result = new List<(Ray, List<(double, double, double, AnchorPathField.LayerDistances)>)>[pointRays.Count];
         for (int k = 0; k < pointRays.Count; k++)
         {
-            var switches = result[k] = new List<(Ray, List<(double, double, double)>)>();
+            var switches = result[k] = new List<(Ray, List<(double, double, double, AnchorPathField.LayerDistances)>)>();
             var origin = pointRays[k].AnalysisPoint;
             foreach (var ray in pointRays[k].Rays)
             {
                 if (ray.ReachedDepth >= deepest - RayGeometry.SliceContactToleranceMm)
                     continue;
-                var options = new List<(double, double, double)>();
+                var options = new List<(double, double, double, AnchorPathField.LayerDistances)>();
                 // completed from its walk's end only where the walk went on down past the ray's own depth: one that
                 // only followed the part's side to the depth it already had ends at the part's outline
                 if (!double.IsNaN(ray.WalkEndDepth) && ray.ReachedDepth > ray.MaxDepth + 1e-9)
@@ -774,9 +777,9 @@ public class ParallelStabilityAnalyser
                     var field = FieldAt(top.Height - endDepth);
                     double span = field.Height - field.BottomHeight, toGo = field.Height - (top.Height - deepest);
                     double still = span > 0 ? Math.Clamp(toGo / span, 0, 1) : 0;
-                    double distance = endDepth >= minDepth ? field.DistanceNear(ex, ey) : double.PositiveInfinity;
+                    double distance = field.DistanceNear(ex, ey);
                     if (!double.IsPositiveInfinity(distance))
-                        options.Add((end, endDepth, end + distance * still));
+                        options.Add((end, endDepth, end + distance * still, field));
                 }
                 else
                 {
@@ -787,13 +790,13 @@ public class ParallelStabilityAnalyser
                             at => grid.DepthAlong(origin, ray.Orientation, at), settings.AnchorPathCellMm);
                     foreach (var (at, depth) in candidates)
                     {
-                        if (depth < minDepth)
+                        if (depth <= 0)
                             continue;
                         double x = (origin.X + Math.Cos(ray.Orientation) * at / Accuracy) * Accuracy;
                         double y = (origin.Y + Math.Sin(ray.Orientation) * at / Accuracy) * Accuracy;
                         double path = at + top.DistanceAt(x, y);
                         if (!double.IsPositiveInfinity(path))
-                            options.Add((at, depth, path));
+                            options.Add((at, depth, path, top));
                     }
                 }
                 if (options.Count > 0)
@@ -806,8 +809,8 @@ public class ParallelStabilityAnalyser
     /// <summary>
     /// Switches for direct rays. A direct ray keeps its connection, however long - but where the depth under it falls
     /// back before its anchor, something holds it up on the way: a support, a column, a rib reaching down. Every local
-    /// depth maximum of the ray - the deepest stretch of each such bump, see GridRayCaster.FindDepthFalls - with at
-    /// least AnchorPathMinDepthLips melt-pool lips under it is a candidate: the ray completed by the anchor path from
+    /// depth maximum of the ray - the deepest stretch of each such bump, risen into along the ray and fallen from to
+    /// material still there, see GridRayCaster.FindDepthFalls - is a candidate: the ray completed by the anchor path from
     /// the bump's start, as a ray not reaching probe depth is completed - see SwitchToAnchorPath. Each is one of the
     /// ray's options, taken or not by the deflection it leaves - see SwitchesByDeflection. It keeps the mid region the direct ray had - Ray.MidRegionLimit: the top
     /// layer between the support and the far anchor is not one with the support, and a thin wall under a long skin does
@@ -820,7 +823,6 @@ public class ParallelStabilityAnalyser
     {
         var result = new List<(int, List<Ray>)>();
         double probe = grid.DeepestLevelDepth;
-        double minDepth = settings.AnchorPathMinDepthLips * settings.ProcessParameters.PowderMeltPoolDepth;
         var origin = spider.AnalysisPoint;
         for (int r = 0; r < spider.Rays.Count; r++)
         {
@@ -829,20 +831,17 @@ public class ParallelStabilityAnalyser
                 continue;
             var options = new List<Ray>();
             var candidates = new List<(double at, double depth)>();
-            for (int j = 0; j + 1 < steps.Length; j++)
-            {
-                // a local maximum: risen into, and fallen from at the next step
-                bool risen = j == 0 || steps[j - 1].Level > steps[j].Level;
-                if (risen && steps[j + 1].Level > steps[j].Level)
+            // a local maximum: risen into along the ray, and fallen from at the next step to material still there
+            for (int j = 1; j + 1 < steps.Length; j++)
+                if (steps[j - 1].Level > steps[j].Level && steps[j + 1].Level > steps[j].Level && grid.LevelDepth(steps[j + 1].Level) > 0)
                     candidates.Add((steps[j].Distance, grid.LevelDepth(steps[j].Level)));
-            }
             if (settings.SwitchCandidateRaysEachSide > 0)
                 AddSectorCandidates(candidates, grid.SectorSupportDistances(origin, ray.Orientation, ray.AnchorDistance,
                     settings.AnchorPathCellMm, settings.RayCount * settings.FineFanRaysPerSector, settings.SwitchCandidateRaysEachSide),
                     at => grid.DepthAlong(origin, ray.Orientation, at), settings.AnchorPathCellMm);
             foreach (var (at, depth) in candidates)
             {
-                if (at <= 0 || at >= ray.AnchorDistance || depth < minDepth)
+                if (at <= 0 || at >= ray.AnchorDistance || depth <= 0)
                     continue;
                 double x = (origin.X + Math.Cos(ray.Orientation) * at / Accuracy) * Accuracy;
                 double y = (origin.Y + Math.Sin(ray.Orientation) * at / Accuracy) * Accuracy;
@@ -852,6 +851,7 @@ public class ParallelStabilityAnalyser
                 var candidate = ray.Copy();
                 candidate.MidRegionLimit = Math.Max(0, Math.Min(ray.MidRegionLimit, ray.ExitDistance - ray.CappedAnchorDistance));
                 SwitchToAnchorPath(candidate, at, depth, at + distance, probe, contourBound(ray.Orientation));
+                AimAtPathAnchor(candidate, origin, ray.Orientation, at, top, settings.AnchorPathCellMm);
                 grid.SampleDepthProfiles(new List<PointRays> { new(new List<Ray> { candidate }, origin, spider.StableDepth) }, profileFractions);
                 options.Add(candidate);
             }

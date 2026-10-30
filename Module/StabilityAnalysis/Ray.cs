@@ -143,6 +143,13 @@ public class Ray
     /// </summary>
     public double MidRegionLimit = double.PositiveInfinity;
 
+    /// <summary>
+    /// For a ray switched to an anchor path: how far along the ray it switches, mm, and where its path reaches the
+    /// window's bottom - its path anchor, the centre of that anchor path field cell, mm. NaN on a ray that does not
+    /// switch, and the anchor NaN where it is not known - see ParallelStabilityAnalyser.AimAtPathAnchor.
+    /// </summary>
+    public double SwitchAt = double.NaN, PathAnchorX = double.NaN, PathAnchorY = double.NaN;
+
     /// <summary>A copy of the ray, its arrays shared: what a candidate switch is completed on - see
     /// ParallelStabilityAnalyser.SwitchDirectRays.</summary>
     internal Ray Copy() => (Ray)MemberwiseClone();
