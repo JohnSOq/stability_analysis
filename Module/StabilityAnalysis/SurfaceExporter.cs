@@ -26,8 +26,8 @@ public static class SurfaceExporter
     {
         NoData = 0,       // no analysed contour point beside it, or the surface faces straight up or down
         Analysed = 1,     // Deflection holds the deflection; 0 on a fully stable point
-        Unsupported = 2,  // the region does not reach the plate yet (the analysis reports -1)
-        NotEvaluated = 3, // no cantilever reached a stable depth (the analysis reports NaN)
+        Unsupported = 2,  // the region does not reach the plate yet; Deflection -1, as the analysis reports it
+        NotEvaluated = 3, // no cantilever reached a stable depth; Deflection NaN, as the analysis reports it
         Internal = 4,     // a face inside the part, where two shells of the STL touch; Deflection is the nearest analysed point's
     }
 
@@ -627,13 +627,15 @@ public static class SurfaceExporter
                 int around = -1;
                 for (double reach = spacing; around < 0; reach *= 2)
                     around = Nearest(nearest, x, y, 0, 0, reach);
-                if (StatusOf(samples[around]) == Status.Analysed)
+                if (StatusOf(samples[around]) != Status.NotEvaluated)
                     deflection[v] = (float)samples[around].Deflection;
                 return;
             }
 
             var nearer = found.MinBy(f => f.dz);
             status[v] = StatusOf(samples[nearer.sample]);
+            if (status[v] == Status.Unsupported)
+                deflection[v] = (float)samples[nearer.sample].Deflection;
             if (status[v] != Status.Analysed)
                 return;
             if (found.Count == 2 && found.All(f => StatusOf(samples[f.sample]) == Status.Analysed))
