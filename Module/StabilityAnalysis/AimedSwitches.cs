@@ -50,9 +50,13 @@ public partial class ParallelStabilityAnalyser
         /// The point's switch groups with their options aimed - see Aimed - and of options whose cantilevers take
         /// the same direction, within half the fan's step, only one: the same support seen from two rays, which would
         /// otherwise count twice. Of two such options of different rays, the one that alone leaves the lower
-        /// deflection stays, of two alike the one turned least from its own ray; an option within half a step of a
-        /// direct ray other than its own goes, that direction having its cantilever already. A ray short of probe
-        /// depth with an option left is completed on one of them, never left out.
+        /// deflection stays, of two alike the one turned least from its own ray. An option within half a step of a
+        /// direct ray other than its own goes where that ray alone leaves no higher deflection, the direction having
+        /// its cantilever already; where the option is the better one, both stay. A direct ray running along a thin
+        /// wall's flared top, over skin alone, otherwise stood for its direction while the switches beside it went down
+        /// the wall: on the DAP demo print a point on such a fin read 13.2 instead of 0.047. Leaving the ray out instead
+        /// took the solid and hollow cones' low points 2-5 points further from the FE. A ray short of probe depth with an
+        /// option left is completed on one of them, never left out.
         /// </summary>
         /// <param name="rays">The point's rays, in the order their groups are aimed.</param>
         /// <param name="contribution">A cantilever's share of the point's system - see SwitchesByDeflection.</param>
@@ -99,8 +103,11 @@ public partial class ParallelStabilityAnalyser
                         break;
                     }
                 }
+            var aloneDirect = new Dictionary<Ray, double>(ReferenceEqualityComparer.Instance);
+            double AloneDirect(Ray d) => aloneDirect.TryGetValue(d, out double w) ? w : aloneDirect[d] = Alone(d);
             foreach (var (g1, r1) in all)
-                if (point.Rays.Any(d => !ReferenceEquals(d, groups[g1].Default) && Off(r1.Orientation, d.Orientation) < halfStep))
+                if (point.Rays.Any(d => !ReferenceEquals(d, groups[g1].Default) && Off(r1.Orientation, d.Orientation) < halfStep
+                                        && !(alone[r1] < AloneDirect(d))))
                     drop.Add(r1);
 
             return groups.Select((group, g) => new SwitchGroup(group.Default,
