@@ -478,7 +478,7 @@ public partial class ParallelStabilityAnalyser
             }
             chosen[g] = 0;
         }
-        var fromSwitched = Descend(switchedStart);
+        var fromSwitched = Descend(switchedStart.ToArray());
         // a group that has to be completed starts on its own best support, as it does from switched
         var fromDefaults = Descend(groups.Select((group, g) => group.Required ? switchedStart[g] : 0).ToArray());
         return fromSwitched.deflection <= fromDefaults.deflection ? fromSwitched.choice : fromDefaults.choice;
@@ -1231,7 +1231,7 @@ public partial class ParallelStabilityAnalyser
             List<Point64> points = new List<Point64>();
             foreach (var point in layerPolyline.Points)
             {
-                points.Add(new Point64((long)(point.X / Accuracy), (long)(point.Y / Accuracy)));
+                points.Add(new Point64(point.X / Accuracy, point.Y / Accuracy));
             }
 
             paths.Add(new Path64(points));

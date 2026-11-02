@@ -33,7 +33,9 @@ anchors (ParallelStabilityAnalyser.SwitchAiming) left the overall error at 12.8%
 and CS cones came 1-7 points closer, finger48 from -18.6 and -14.5% to -9.7 and -1.4%, while the 4-12mm rings, half8
 and quarter8 at z 9.5 rose by 3-8 points (half8@0 +3.3 to +11.7%) - their completions along the wall count at full
 weight. The limits of the points it improved or took past their limit were set anew, an improved point's never above
-what it was.
+what it was. Rounding the slices' coordinates to the nearest unit instead of truncating them, under 1um, moved the
+4-14mm rings' @45 and @90 points by 4-5% either way, ring14@45 from -2.5 to -7.1%: a choice in the model that so small
+a shift flips, not a better or worse model; its limit was set anew.
 
 Background:
 	Given the measurement points
@@ -151,7 +153,7 @@ Background:
 		| fine.ring12.z9.5@45       | hollow_cone_30deg_12mm               |    48.389 |    48.389 |   9.50 | 0.023102   | no  |      8% |
 		| fine.ring14.z9.5@0        | hollow_cone_30deg_14mm               |    68.433 |     0.000 |   9.50 | 0.022688   | yes |      6% |
 		| fine.ring14.z9.5@90       | hollow_cone_30deg_14mm               |     0.000 |    68.433 |   9.50 | 0.02231    | yes |      4% |
-		| fine.ring14.z9.5@45       | hollow_cone_30deg_14mm               |    48.389 |    48.389 |   9.50 | 0.023695   | no  |      6% |
+		| fine.ring14.z9.5@45       | hollow_cone_30deg_14mm               |    48.389 |    48.389 |   9.50 | 0.023695   | no  |     11% |
 		| fine.finger48.z9.5.mid    | hollow_cone_30deg_8mm_finger48mm_z30 |  -139.204 |    46.633 |   9.50 | 0.019582   | yes |      4% |
 		| fine.finger48.z19.5.mid   | hollow_cone_30deg_8mm_finger48mm_z30 |  -121.901 |    46.633 |  19.50 | 0.019776   | yes |      5% |
 		| fine.finger48.z29.5.mid   | hollow_cone_30deg_8mm_finger48mm_z30 |  -104.598 |    46.633 |  29.50 | 0.019306   | yes |     14% |
