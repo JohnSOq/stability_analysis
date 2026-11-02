@@ -48,5 +48,4 @@ public class StabilityValues
     public bool FullyStablePoint { get; }
     public bool TooThin { get; }
     public bool Unsupported { get; }
-    public int StableRank;
 }

@@ -4,17 +4,11 @@ namespace StabilityAnalysis;
 
 public sealed class CliFile
 {
-    public string SourcePath { get; init; } = string.Empty;
-    public double Units { get; init; }
-    public int? DeclaredLayerCount { get; init; }
     public IReadOnlyList<PolylineLayer> Layers { get; init; } = Array.Empty<PolylineLayer>();
-
-    public int PolylineCount => Layers.Sum(layer => layer.Polylines.Count);
 }
 
 public sealed class PolylineLayer
 {
-    public int RawHeight { get; init; }
     public double Height { get; init; }
     public IReadOnlyList<Polyline2D> Polylines { get; init; } = Array.Empty<Polyline2D>();
 }
@@ -35,7 +29,6 @@ public static class CliImporter
         }
 
         var units = 1.0;
-        int? declaredLayerCount = null;
         var layers = new Dictionary<int, List<Polyline2D>>();
         int? currentLayerRawHeight = null;
 
@@ -55,7 +48,7 @@ public static class CliImporter
 
             if (trimmed.StartsWith("$$LAYERS/", StringComparison.Ordinal))
             {
-                declaredLayerCount = ParseInt(trimmed.AsSpan("$$LAYERS/".Length), "declared layer count");
+                ParseInt(trimmed.AsSpan("$$LAYERS/".Length), "declared layer count");
                 continue;
             }
 
@@ -86,19 +79,12 @@ public static class CliImporter
             .OrderBy(entry => entry.Key)
             .Select(entry => new PolylineLayer
             {
-                RawHeight = entry.Key,
                 Height = entry.Key * units,
                 Polylines = entry.Value
             })
             .ToList();
 
-        return new CliFile
-        {
-            SourcePath = filePath,
-            Units = units,
-            DeclaredLayerCount = declaredLayerCount,
-            Layers = orderedLayers
-        };
+        return new CliFile { Layers = orderedLayers };
     }
 
     private static Polyline2D ParsePolyline(ReadOnlySpan<char> payload, double units)
@@ -109,8 +95,8 @@ public static class CliImporter
             throw new FormatException($"Invalid $$POLYLINE record: {payload.ToString()}");
         }
 
-        var id = ParseInt(tokens[0], "polyline id");
-        var direction = ParseInt(tokens[1], "polyline direction");
+        ParseInt(tokens[0], "polyline id");
+        ParseInt(tokens[1], "polyline direction");
         var pointCount = ParseInt(tokens[2], "polyline point count");
 
         var expectedCoordinateTokenCount = pointCount * 2;
@@ -130,12 +116,7 @@ public static class CliImporter
             points.Add(new Point2D(rawX * units, rawY * units));
         }
 
-        return new Polyline2D
-        {
-            Id = id,
-            Direction = direction,
-            Points = points
-        };
+        return new Polyline2D { Points = points };
     }
 
     private static int ParseInt(ReadOnlySpan<char> value, string fieldName)

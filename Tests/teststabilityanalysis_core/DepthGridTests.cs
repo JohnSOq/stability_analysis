@@ -22,7 +22,6 @@ namespace TestStabilityAnalysis
             return new StabilityAnalysisSettings(midDeformationScale: 1, process, anchorDistanceCapMm: 1000.0, 0.1, 30)
             {
                 RayCount = 40,
-                SanitizeLayerGeometry = false,
                 AnchorPath = AnchorPathMode.Off
             };
         }
@@ -210,11 +209,9 @@ namespace TestStabilityAnalysis
                 for (int j = 0; j + 1 < xs.Count; j += 2)
                     polylines.Add(new Polyline2D
                     {
-                        Id = 1,
-                        Direction = 1,
                         Points = new[] { new Point2D(xs[j], 0), new Point2D(xs[j + 1], 0), new Point2D(xs[j + 1], WidthMm), new Point2D(xs[j], WidthMm), new Point2D(xs[j], 0) }
                     });
-                layers.Add(new PolylineLayer { RawHeight = (int)Math.Round(k * LayerMm * 10000), Height = k * LayerMm, Polylines = polylines });
+                layers.Add(new PolylineLayer { Height = k * LayerMm, Polylines = polylines });
             }
             return layers;
         }

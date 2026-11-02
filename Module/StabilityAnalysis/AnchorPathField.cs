@@ -31,7 +31,7 @@ public sealed class AnchorPathField
 
     // The layers from the bottom of the window up, the newest last.
     private readonly List<Slice> _slices = new();
-    private readonly bool _track, _touched;
+    private readonly bool _touched;
     private readonly double _bottomStepMm;
 
     /// <param name="minXmm">The grid's corner and extent, in mm: everything the layers will cover.</param>
@@ -43,19 +43,14 @@ public sealed class AnchorPathField
     /// costly part - on GMPPU every move changed 5 to 15 million cells - so it is done that much less often, and the
     /// probe depth is at most one step deeper. 0 moves it with every layer.
     /// </param>
-    /// <param name="trackDistances">
-    /// Whether to keep every layer's distances up to date; without, it only keeps the window's layers, for
-    /// SearchAt.
-    /// </param>
     /// <param name="touchedCells">
     /// Whether a cell is material where the layer touches it, rather than only where the layer covers its centre - see
     /// StabilityAnalysisSettings.AnchorPathTouchedCells.
     /// </param>
     public AnchorPathField(double minXmm, double minYmm, double maxXmm, double maxYmm, double cellMm, double mmPerUnit, double probeDepthMm,
-        double bottomStepMm = 0, bool trackDistances = true, bool touchedCells = false)
+        double bottomStepMm = 0, bool touchedCells = false)
     {
         _bottomStepMm = bottomStepMm;
-        _track = trackDistances;
         _touched = touchedCells;
         _cell = cellMm;
         _x0 = minXmm - cellMm;
@@ -71,24 +66,21 @@ public sealed class AnchorPathField
 
     private IDisposable? Measure(string stage) => Profile?.Measure(stage);
 
-    /// <summary>How many layers the window holds now.</summary>
-    public int WindowLayers => _slices.Count;
-
     /// <summary>
     /// Adds the next analysed layer at its height in mm, moves the window's bottom up with it, and computes the new
-    /// layer's anchor path distances. Returns how many cells' distances the bottom's move changed.
+    /// layer's anchor path distances.
     /// </summary>
-    public int Add(Paths64 layer, double heightMm)
+    public void Add(Paths64 layer, double heightMm)
     {
         Slice slice;
         using (Measure("  field: rasterize"))
-            slice = new Slice(Rasterize(layer), heightMm, _track);
+            slice = new Slice(Rasterize(layer), heightMm);
         _slices.Add(slice);
         _searchBest = null; // sized for the window as it was
-        if (_slices.Count == 1 && _track)
+        if (_slices.Count == 1)
         {
             SelfAnchors(slice); // on the plate
-            return 0;
+            return;
         }
 
         // The bottom of the window: the newest layer at least the probe depth below the new one, or the first
@@ -100,22 +92,19 @@ public sealed class AnchorPathField
                 bottom = k;
                 break;
             }
-        int changed = 0;
         if (bottom > 0 && _slices[bottom].Height >= _slices[0].Height + _bottomStepMm - 1e-9)
         {
             _slices.RemoveRange(0, bottom);
-            if (_track)
-                using (Measure("  field: bottom move"))
-                    changed = DropToZero(_slices[0]);
+            using (Measure("  field: bottom move"))
+                DropToZero(_slices[0]);
         }
-        if (!_track || _slices.Count == 1)
-            return changed;
+        if (_slices.Count == 1)
+            return;
 
         using (Measure("  field: seed"))
             Seed(slice, _slices[^2]);
         using (Measure("  field: spread"))
             Spread(slice, Enumerable.Range(0, slice.Cells.Count).Where(s => !float.IsPositiveInfinity(DistanceOf(slice.Path[s]))));
-        return changed;
     }
 
     /// <summary>The newest layer's anchor path distance at a point, in mm; infinity off material or free floating.</summary>
@@ -248,10 +237,10 @@ public sealed class AnchorPathField
         /// anchor being known to its cell only; of paths as long, the one leaving next to an edge. It is at the edge
         /// toward the anchor where the layer ends straight from its centre toward the anchor, past its own half and
         /// within the one cell more the anchor is known to - read every half cell, so no cell on the way is skipped;
-        /// where the anchor lies straight under the departure cell, where any cell around it is off the layer. Returns
-        /// the departure cell's centre, its distance and that; null where no path of this layer reaches the anchor.
+        /// where the anchor lies straight under the departure cell, where any cell around it is off the layer. Null
+        /// where no path of this layer reaches the anchor.
         /// </summary>
-        public (double x, double y, float distance, bool atEdge)? DepartureFor(double xMm, double yMm)
+        public bool? DepartsAtEdge(double xMm, double yMm)
         {
             var departures = Departures();
             int ax = _field.CellX(xMm), ay = _field.CellY(yMm);
@@ -277,7 +266,7 @@ public sealed class AnchorPathField
                     atEdge = _cells.Slot(_field.CellX(cx + ux / ul * t), _field.CellY(cy + uy / ul * t)) < 0;
                 }
             }
-            return (cx, cy, _distance[found], atEdge);
+            return atEdge;
         }
 
         /// <summary>
@@ -401,11 +390,11 @@ public sealed class AnchorPathField
         // Each cell's anchor path distance and path anchor in one - see Pack.
         public readonly long[] Path;
 
-        public Slice(SliceCells cells, double height, bool track)
+        public Slice(SliceCells cells, double height)
         {
             Cells = cells;
             Height = height;
-            Path = new long[track ? cells.Count : 0];
+            Path = new long[cells.Count];
             Array.Fill(Path, Unreached);
         }
     }
@@ -568,8 +557,8 @@ public sealed class AnchorPathField
     }
 
     // The window's bottom moved up to this layer: all of it is now the bottom, and every path that reaches it is
-    // done. Carries the decrease up through the window; returns how many cells it changed.
-    private int DropToZero(Slice bottom)
+    // done. Carries the decrease up through the window.
+    private void DropToZero(Slice bottom)
     {
         var lowered = new List<int>();
         for (int s = 0; s < bottom.Cells.Count; s++)
@@ -582,7 +571,6 @@ public sealed class AnchorPathField
                 lowered.Add(s);
             }
         }
-        int changed = lowered.Count;
         // up to the layer below the newest, which takes its distances from that one afterwards
         for (int k = 1; k < _slices.Count - 1 && lowered.Count > 0; k++)
         {
@@ -610,9 +598,7 @@ public sealed class AnchorPathField
                 },
                 local => from.Add(local));
             lowered = Spread(slice, from.SelectMany(l => l).ToList());
-            changed += lowered.Count;
         }
-        return changed;
     }
 
     // Straight, diagonal and knight's moves to material, through material: into the buffer, how many.

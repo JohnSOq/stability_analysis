@@ -33,7 +33,6 @@ if (args.Length <2)
     return;
 }
 
-//StabilityAnalyser analyser = new StabilityAnalyser();
 ParallelStabilityAnalyser analyser = new ParallelStabilityAnalyser();
 var profile = analyser.Profile;
 CliFile cliFile;

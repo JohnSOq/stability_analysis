@@ -1,6 +1,4 @@
-﻿using System.Diagnostics;
-using System.Linq;
-using Clipper2ZLib;
+﻿using Clipper2ZLib;
 
 namespace StabilityAnalysis;
 
@@ -246,7 +244,7 @@ public class RayCantileverAnalyser
         // dropping it takes the error from 29.2% to 25.2% of reference RMS - the test's own 13 points from
         // 2.54% to 1.97% - and lifts the half-dome curve centres by 65-73%, the direction the FE wants.
         double m_eff = FreeCurlDeflection(CurlingPart(nodes, ray, edgeBehind), process.SolidMeltPoolDepths, process.totalShrinkage) / flex.Fs
-                       * OverhangFactorOf(ray, settings);
+                       * ray.OverhangFactor;
 
         //compute rotation at cantilever base
         // The mid region starts where the cantilever ends, not at the anchor. Measuring it from the anchor
@@ -372,14 +370,6 @@ public class RayCantileverAnalyser
         double hBend = Math.Cbrt(4.0 * lever * lever * lever / flex.Fss);
         return new Section(lever, hBend, nodes, endDistance);
     }
-
-    // The share of its shrinkage moment a cantilever keeps where the top layer around its middle reaches further
-    // to the tip's side than to the anchor's - see FactorizedRay.OverhangFactor.
-    // The shares a cantilever keeps of what the mid region and its own overhang drive - see
-    // FactorizedRay.MidFactor and OverhangFactor.
-
-    private static double OverhangFactorOf(FactorizedRay ray, StabilityAnalysisSettings settings) =>
-        settings.UseOverhangFactor ? ray.OverhangFactor : 1.0;
 
     // The depth of a piecewise linear profile at a distance; where the profile steps down at that distance, the
     // deepest of the step.
@@ -542,7 +532,7 @@ public class RayCantileverAnalyser
         return rootDepth / Math.Cbrt(3.0 * J);
     }
 
-    static double RectTorsionConstant(double h, double t = 1.0)
+    static double RectTorsionConstant(double h, double t)
     {
         double aSide = Math.Max(h, t), bSide = Math.Min(h, t);
         return aSide * bSide * bSide * bSide *

@@ -1,16 +1,5 @@
 ﻿using Clipper2ZLib;
 using StabilityAnalysis;
-using System;
-using System.Collections.Generic;
-using System.Collections.Concurrent;
-using System.Collections.Specialized;
-using System.ComponentModel.DataAnnotations;
-using System.ComponentModel.Design;
-using System.Diagnostics;
-using System.Linq;
-using System.Reflection;
-using System.Text;
-using System.Threading.Tasks;
 
 public partial class ParallelStabilityAnalyser
 {
@@ -28,9 +17,6 @@ public partial class ParallelStabilityAnalyser
     // Finer costs more Clipper passes; coarser risks breaking the contact chain on a steeply tilted thin
     // wall, where the wall shifts sideways by more than its own thickness between probed slices.
     private const double ConnectivityLayerDistanceMm = 0.1;
-    // Where between tip and anchor each cantilever's depth profile is sampled with DepthProfileResolution.TwoSamples,
-    // as fractions of its ramp depth; see GridRayCaster.SampleDepthProfiles.
-    private static readonly double[] ProfileSampleFractions = { 1.0 / 3.0, 2.0 / 3.0 };
 
     // A contour point needs no stability analysis at all when the material below it falls away no steeper
     // than this angle, measured from horizontal - the classic self-supporting limit. The probe depth only
@@ -49,7 +35,7 @@ public partial class ParallelStabilityAnalyser
     public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings, string folder)
     {
 
-        List<Paths64> ClipperLayers = layers.Select(l => CreateClipperPaths(l, settings.SanitizeLayerGeometry)).ToList();
+        List<Paths64> ClipperLayers = layers.Select(CreateClipperPaths).ToList();
 
         // Layer thickness comes from the slices themselves rather than a process setting: it is the gap to
         // the layer below, and for the first layer its own height above the plate. Taking it per layer means
@@ -83,7 +69,7 @@ public partial class ParallelStabilityAnalyser
         {
             ParaViewExporter exporter = new ParaViewExporter();
             foreach (int i in analysedLayers)
-                exporter.ExportToCSV(stabilityResults[i], allLayersFile, layers[i].Height, i, true);
+                exporter.ExportToCSV(stabilityResults[i], allLayersFile, layers[i].Height, i);
         }
         return stabilityResults.ToList();
     }
@@ -167,7 +153,7 @@ public partial class ParallelStabilityAnalyser
             Parallel.For(0, prepared.Length, b =>
             {
                 long started = System.Diagnostics.Stopwatch.GetTimestamp();
-                prepared[b] = PrepareLayer(ladderBuilder.BuildProbeLevels(analysedLayers[start + b], FullyStableProbeDepthMm), true);
+                prepared[b] = PrepareLayer(ladderBuilder.BuildProbeLevels(analysedLayers[start + b], FullyStableProbeDepthMm));
                 Profile.AddThreadTime("prepare layer (ahead)", started);
             });
             return prepared;
@@ -249,8 +235,8 @@ public partial class ParallelStabilityAnalyser
 
     /// <summary>
     /// What a layer's analysis needs from the layer alone, before the map is read: per region its contour points,
-    /// which of them are fully stable, and the analysis points of the rest; with buildRegionGrids also the edge grid
-    /// of every region with points to analyse, for the grid caster.
+    /// which of them are fully stable, and the analysis points of the rest; and the edge grid of every region with
+    /// points to analyse, for the grid caster.
     /// </summary>
     private sealed class PreparedLayer
     {
@@ -263,7 +249,7 @@ public partial class ParallelStabilityAnalyser
     }
 
     // Phase 1 of a layer's analysis: everything that reads only the layer's own depth ladder.
-    private PreparedLayer PrepareLayer(List<(double, Paths64)> depthLadder, bool buildRegionGrids)
+    private PreparedLayer PrepareLayer(List<(double, Paths64)> depthLadder)
     {
         var topLayerRegions = LayerRegion.CreateConnectionRegions(depthLadder.Last().Item2);
 
@@ -279,7 +265,7 @@ public partial class ParallelStabilityAnalyser
             foreach (var path in topLayerRegion.ContourAndHoles)
             {
                 //sample the whole contour at a fixed spacing, keeping every sharp corner
-                SampleContour(path, out var contourSamples, 0, AnalysisPointSpacingMm, CornerPointThresholdDeg, DirectionChangeThresholdDeg);
+                SampleContour(path, out var contourSamples, AnalysisPointSpacingMm, CornerPointThresholdDeg, DirectionChangeThresholdDeg);
                 contourPoints.AddRange(contourSamples);
             }
 
@@ -297,7 +283,7 @@ public partial class ParallelStabilityAnalyser
                 if (fullyStablePoint)
                 {
                     // at its contour point, as every analysed point is, and marked: a wall steep enough to hold itself
-                    stabilityRegionValues[i] = CreateSegmentStability(contourPoint, inwardNormal, 0, 0, 0, 0, topLayerRegion.Index, i, fullyStable: true);
+                    stabilityRegionValues[i] = CreateSegmentStability(contourPoint, inwardNormal, 0, 0, topLayerRegion.Index, i, fullyStable: true);
                 }
                 else
                 {
@@ -305,7 +291,7 @@ public partial class ParallelStabilityAnalyser
                 }
             }
 
-            if (buildRegionGrids && analysisPoints.Count > 0)
+            if (analysisPoints.Count > 0)
                 prepared.RegionGrids[topLayerRegion.Index] = new EdgeGrid(topLayerRegion.ContourAndHoles);
             perRegion.Add((topLayerRegion, contourPoints, stabilityRegionValues, analysisPoints, tooThin));
         }
@@ -511,38 +497,6 @@ public partial class ParallelStabilityAnalyser
                 candidates.Add((at, depthAt(at)));
     }
 
-    /// <summary>
-    /// The factorization of the fine fan, shared per sector: the rays of each sector of the RayCount fan take the
-    /// factors of the one nearest the sector's centre, factorized as a RayCount fan. Each ray adds its stiffness and
-    /// load to the point's system, so the fine fan's deflection is that of RayCount rays each averaged over its
-    /// sector; only the factorization, whose cost grows with the square of the ray count, is not done per ray. Against
-    /// factorizing all 160 rays: median change 0.00%, at most 9% at a point, factorization 8.4 -> 0.9 s.
-    /// </summary>
-    private static List<FactorizedPointRays> FactorizeSharedPerSector(GridRayCaster grid, List<PointRays> spider, LayerRegion region,
-        int rayCount, IReadOnlyList<Point64> edgePoints)
-    {
-        double step = 2 * Math.PI / rayCount;
-        int SectorOf(Ray r) => ((int)Math.Round(r.Orientation / step) % rayCount + rayCount) % rayCount;
-        double OffCentre(Ray r) => Math.Abs(Math.IEEERemainder(r.Orientation, step));
-        var central = spider.Select(p => new PointRays(
-            p.Rays.GroupBy(SectorOf).Select(g => g.MinBy(OffCentre)!).ToList(), p.AnalysisPoint, p.StableDepth)).ToList();
-        var factorized = grid.Factorize(central, region, rayCount, 0, edgePoints);
-        var result = new List<FactorizedPointRays>(spider.Count);
-        for (int k = 0; k < spider.Count; k++)
-        {
-            var bySector = new Dictionary<int, FactorizedRay>();
-            for (int i = 0; i < central[k].Rays.Count; i++)
-                bySector[SectorOf(central[k].Rays[i])] = factorized[k].Rays[i];
-            var rays = spider[k].Rays.Select(r =>
-            {
-                var f = bySector[SectorOf(r)];
-                return new FactorizedRay(r, f.MidFactor, f.OverhangFactor);
-            }).ToList();
-            result.Add(new FactorizedPointRays(rays, spider[k].AnalysisPoint, spider[k].StableDepth));
-        }
-        return result;
-    }
-
     // Analysis points per parallel work item; see the Phase 2 comment for the batching/parallelism tradeoff.
     // Tuned by sweeping the full 208-layer benchmark; on GMPPU smaller partitions gained 1% for a quarter more
     // work, more calls each paying the batch's own costs.
@@ -566,7 +520,7 @@ public partial class ParallelStabilityAnalyser
             time = System.Diagnostics.Stopwatch.GetTimestamp();
         }
         var analysisPointList = points.Select(t => t.analysisPoint).ToList();
-        var pointRays = grid.CastRays(analysisPointList, topLayerRegion, settings.RayCount * settings.FineFanRaysPerSector);
+        var pointRays = grid.CastRays(analysisPointList, topLayerRegion, settings.RayCount);
         // Cap the lever here, before the factorization or the cantilever model look at these rays, so all
         // three agree on where the cantilever ends.
         foreach (var result in pointRays)
@@ -626,10 +580,9 @@ public partial class ParallelStabilityAnalyser
         // Where the depth under a cantilever falls back before its anchor - over a support or a rib under it - and
         // then its depth profile between tip and anchor, where the underside is curved rather than flat.
         grid.FindDepthFalls(spider, switched);
-        var profileFractions = settings.DepthProfile == DepthProfileResolution.TwoSamples ? ProfileSampleFractions : null;
-        grid.SampleDepthProfiles(spider, profileFractions);
+        grid.SampleDepthProfiles(spider);
         grid.SampleDepthProfiles(completions.Select((c, k) => new PointRays(c.Values.SelectMany(o => o).ToList(),
-            pointRays[k].AnalysisPoint, pointRays[k].StableDepth)).ToList(), profileFractions);
+            pointRays[k].AnalysisPoint, pointRays[k].StableDepth)).ToList());
 
         // The switches chosen by the deflection they leave, on the cantilevers unfactorized: only the chosen are
         // factorized after. Each is aimed at its path anchor first, where its path runs on down a shell.
@@ -641,7 +594,7 @@ public partial class ParallelStabilityAnalyser
                 var (contourPoint, _) = contourPoints[points[k].contourPointIndex];
                 double offset = Math.Sqrt(Clipper.DistanceSqr(points[k].analysisPoint, contourPoint)) * Accuracy;
                 var point = spider[k];
-                var direct = SwitchDirectRays(point, grid, anchorPaths[^1], profileFractions, settings, o => ContourBound(k, o));
+                var direct = SwitchDirectRays(point, grid, anchorPaths[^1], settings, o => ContourBound(k, o));
                 (double[] stiffness, double[] load) Contribution(FactorizedRay r) =>
                     analyser.Contribution(r, settings, point.StableDepth, offset, points[k].analysisPoint, contourPoint);
 
@@ -693,9 +646,7 @@ public partial class ParallelStabilityAnalyser
 
         Lap("  spider + depth profiles");
         var edgePoints = points.Select(p => contourPoints[p.contourPointIndex].contourPoint).ToList();
-        var factorizedPointRays = settings.FineFanRaysPerSector == 1
-            ? grid.Factorize(spider, topLayerRegion, settings.RayCount, 0, edgePoints)
-            : FactorizeSharedPerSector(grid, spider, topLayerRegion, settings.RayCount, edgePoints);
+        var factorizedPointRays = grid.Factorize(spider, topLayerRegion, settings.RayCount, edgePoints);
 
         Lap("  factorize");
         for (int k = 0; k < points.Count; k++)
@@ -722,7 +673,7 @@ public partial class ParallelStabilityAnalyser
                 closestAnchorDistance = double.NaN;
                 deflection = double.NaN;
             }
-            stabilityRegionValues[i] = CreateSegmentStability(contourPoint, inwardNormal, deflection, closestAnchorDistance, 0, 0, topLayerRegion.Index,i);
+            stabilityRegionValues[i] = CreateSegmentStability(contourPoint, inwardNormal, deflection, closestAnchorDistance, topLayerRegion.Index, i);
         }
         Lap("  deflection");
     }
@@ -786,7 +737,7 @@ public partial class ParallelStabilityAnalyser
                     var candidates = grid.DepthMaximaAlong(origin, ray.Orientation, ray.ExitDistance, settings.AnchorPathCellMm);
                     if (settings.SwitchCandidateRaysEachSide > 0)
                         AddSectorCandidates(candidates, grid.SectorSupportDistances(origin, ray.Orientation, ray.ExitDistance,
-                            settings.AnchorPathCellMm, settings.RayCount * settings.FineFanRaysPerSector, settings.SwitchCandidateRaysEachSide),
+                            settings.AnchorPathCellMm, settings.RayCount, settings.SwitchCandidateRaysEachSide),
                             at => grid.DepthAlong(origin, ray.Orientation, at), settings.AnchorPathCellMm);
                     foreach (var (at, depth) in candidates)
                     {
@@ -818,7 +769,7 @@ public partial class ParallelStabilityAnalyser
     /// on GMPPU went from 0.006 to 0.026. Returns, for every direct ray with any, its index and its switches.
     /// </summary>
     private static List<(int index, List<Ray> options)> SwitchDirectRays(PointRays spider, GridRayCaster grid,
-        AnchorPathField.LayerDistances top, IReadOnlyList<double>? profileFractions, StabilityAnalysisSettings settings,
+        AnchorPathField.LayerDistances top, StabilityAnalysisSettings settings,
         Func<double, double> contourBound)
     {
         var result = new List<(int, List<Ray>)>();
@@ -837,7 +788,7 @@ public partial class ParallelStabilityAnalyser
                     candidates.Add((steps[j].Distance, grid.LevelDepth(steps[j].Level)));
             if (settings.SwitchCandidateRaysEachSide > 0)
                 AddSectorCandidates(candidates, grid.SectorSupportDistances(origin, ray.Orientation, ray.AnchorDistance,
-                    settings.AnchorPathCellMm, settings.RayCount * settings.FineFanRaysPerSector, settings.SwitchCandidateRaysEachSide),
+                    settings.AnchorPathCellMm, settings.RayCount, settings.SwitchCandidateRaysEachSide),
                     at => grid.DepthAlong(origin, ray.Orientation, at), settings.AnchorPathCellMm);
             foreach (var (at, depth) in candidates)
             {
@@ -852,7 +803,7 @@ public partial class ParallelStabilityAnalyser
                 candidate.MidRegionLimit = Math.Max(0, Math.Min(ray.MidRegionLimit, ray.ExitDistance - ray.CappedAnchorDistance));
                 SwitchToAnchorPath(candidate, at, depth, at + distance, probe, contourBound(ray.Orientation));
                 AimAtPathAnchor(candidate, origin, ray.Orientation, at, top, settings.AnchorPathCellMm);
-                grid.SampleDepthProfiles(new List<PointRays> { new(new List<Ray> { candidate }, origin, spider.StableDepth) }, profileFractions);
+                grid.SampleDepthProfiles(new List<PointRays> { new(new List<Ray> { candidate }, origin, spider.StableDepth) });
                 options.Add(candidate);
             }
             if (options.Count > 0)
@@ -995,7 +946,7 @@ public partial class ParallelStabilityAnalyser
         }
 
         //find a point with a small offset which is inside the contour
-        bool pointOutside = true;
+        bool pointOutside;
         int reductionCount = 0;
         do
         {
@@ -1052,13 +1003,13 @@ public partial class ParallelStabilityAnalyser
             { InwardNormal = UnitNormal(inwardNormal) };
     }
 
-    private SegmentStability CreateSegmentStability(Point64 contourPoint, Point64 inwardNormal, double deformation, double shortestDistanceToMid, double distanceToContour, double inwardDistanceToMid, int regionIndex,int pointIndex,
+    private SegmentStability CreateSegmentStability(Point64 contourPoint, Point64 inwardNormal, double deformation, double shortestDistanceToMid, int regionIndex, int pointIndex,
         bool fullyStable = false)
     {
 
         Point2D center = new Point2D() { X = contourPoint.X * Accuracy, Y = contourPoint.Y * Accuracy };
 
-        StabilityValues stabilityValues = new StabilityValues(shortestDistanceToMid, distanceToContour, 0, deformation, inwardDistanceToMid, fullyStable, false, false);
+        StabilityValues stabilityValues = new StabilityValues(shortestDistanceToMid, 0, 0, deformation, 0, fullyStable, false, false);
         return new SegmentStability(center, stabilityValues,regionIndex,pointIndex) { InwardNormal = UnitNormal(inwardNormal) };
     }
 
@@ -1095,7 +1046,6 @@ public partial class ParallelStabilityAnalyser
     /// </summary>
     /// <param name="path">Closed contour; the repeated closing vertex is optional.</param>
     /// <param name="contourPointsAndNormals">Sample points paired with their inward (into-material) unit normal.</param>
-    /// <param name="offset">Inward offset in mm applied to every sample along its own normal.</param>
     /// <param name="spacing">Target distance in mm between successive samples.</param>
     /// <param name="cornerPointThresholdDeg">Interior angle in degrees below which a vertex is always sampled.</param>
     /// <param name="directionChangeThresholdDeg">
@@ -1104,7 +1054,7 @@ public partial class ParallelStabilityAnalyser
     /// the turn is subdivided, so a small rounded feature gets roughly 360/threshold points around it.
     /// </param>
     private static void SampleContour(Path64 path, out List<(Point64, Point64)> contourPointsAndNormals,
-        double offset, double spacing, double cornerPointThresholdDeg, double directionChangeThresholdDeg)
+        double spacing, double cornerPointThresholdDeg, double directionChangeThresholdDeg)
     {
         contourPointsAndNormals = new List<(Point64, Point64)>();
 
@@ -1260,7 +1210,7 @@ public partial class ParallelStabilityAnalyser
                 inwardNormal = segmentNormal[segment];
             }
 
-            contourPointsAndNormals.Add((contourPoint + new Point64(inwardNormal, offset), inwardNormal));
+            contourPointsAndNormals.Add((contourPoint, inwardNormal));
         }
     }
 
@@ -1273,7 +1223,7 @@ public partial class ParallelStabilityAnalyser
         return new Point64(vector, 1.0 / length);
     }
 
-    private Paths64 CreateClipperPaths(PolylineLayer layer, bool sanitize)
+    private Paths64 CreateClipperPaths(PolylineLayer layer)
     {
         List<Path64> paths = new List<Path64>();
         foreach (var layerPolyline in layer.Polylines)
@@ -1287,11 +1237,7 @@ public partial class ParallelStabilityAnalyser
             paths.Add(new Path64(points));
         }
 
-        var layerPaths = new Paths64(paths);
-        // NonZero is what makes this a sanitization rather than a reinterpretation: overlapping outers merge
-        // into one filled region, which is the same convention every Clipper call in the analysis already
-        // uses. It also normalises orientation, so a hole only stays a hole if it is wound against its outer.
-        return sanitize ? Clipper.Union(layerPaths, FillRule.NonZero) : layerPaths;
+        return new Paths64(paths);
     }
 
 }

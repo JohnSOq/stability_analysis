@@ -1,5 +1,4 @@
 ﻿using System.Globalization;
-using System.IO;
 using System.Reflection;
 using System.Text;
 
@@ -7,7 +6,7 @@ namespace StabilityAnalysis
 {
     public class ParaViewExporter
     {
-        public void ExportToCSV(LayerStabilityAnalysisResult result, string file, double height,int layerIndex, bool append=false)
+        public void ExportToCSV(LayerStabilityAnalysisResult result, string file, double height, int layerIndex)
         {
             if (result == null)
             {
@@ -30,7 +29,7 @@ namespace StabilityAnalysis
                 Directory.CreateDirectory(directory);
             }
             bool newFile = !File.Exists(file);
-            using var writer = new StreamWriter(file, append, Encoding.UTF8);
+            using var writer = new StreamWriter(file, true, Encoding.UTF8);
 
             var header = new List<string> { "CenterX", "CenterY","CenterZ" };
             header.AddRange(stabilityProperties.Select(p => p.Name));
@@ -39,7 +38,7 @@ namespace StabilityAnalysis
             header.Add("PointIndex");
             header.Add("InwardNormalX");
             header.Add("InwardNormalY");
-            if(newFile||!append)
+            if (newFile)
                 writer.WriteLine(string.Join(',', header));
 
             foreach (var segment in result.Stabilies)

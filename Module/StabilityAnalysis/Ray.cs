@@ -1,6 +1,4 @@
-﻿using Clipper2ZLib;
-using StabilityAnalysis;
-
+﻿
 /// <summary>
 /// representation of a ray which analyses distance to mid and distance to contour only.
 /// </summary>
@@ -162,12 +160,6 @@ public class Ray
     /// layer contour. For every ray that was not walked this is the whole lever.
     /// </summary>
     public double LengthBeforeExit => Math.Min(EndDistance, ExitDistance);
-
-    /// <summary>
-    /// The part of the lever beyond the top contour, which only the walk down a tilted wall can reach - see
-    /// GridRayCaster.WalkDownTiltedWalls. Zero for every ray that was not walked.
-    /// </summary>
-    public double LengthPastExit => EndDistance - LengthBeforeExit;
 
     public Ray( double orientation, double exitDistance, double maxDepth, double anchorDistance, bool maxDepthReachesExit = false)
     {

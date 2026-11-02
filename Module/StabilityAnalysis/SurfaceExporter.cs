@@ -777,8 +777,5 @@ public static class SurfaceExporter
         return length == 0 || Math.Sqrt(n.X * n.X + n.Y * n.Y) < HorizontalTolerance * length;
     }
 
-    private static double Distance((double x, double y, double z) a, (double x, double y, double z) b) =>
-        Math.Sqrt(Sq(a.x - b.x) + Sq(a.y - b.y) + Sq(a.z - b.z));
-
     private static double Sq(double v) => v * v;
 }

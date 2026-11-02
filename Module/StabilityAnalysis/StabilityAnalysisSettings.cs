@@ -1,17 +1,4 @@
-﻿using Clipper2ZLib;
-using StabilityAnalysis;
-using System;
-using System.Collections.Generic;
-using System.Collections.Specialized;
-using System.ComponentModel.DataAnnotations;
-using System.ComponentModel.Design;
-using System.Diagnostics;
-using System.Linq;
-using System.Reflection;
-using System.Text;
-using System.Threading.Tasks;
-
-/// <summary>Whether the anchor path distance takes part - see AnchorPathField.</summary>
+﻿/// <summary>Whether the anchor path distance takes part - see AnchorPathField.</summary>
 public enum AnchorPathMode
 {
     /// <summary>Not computed.</summary>
@@ -27,33 +14,10 @@ public enum AnchorPathMode
     SwitchRays
 }
 
-/// <summary>Where a cantilever ray's depth profile between tip and anchor is sampled - see GridRayCaster.SampleDepthProfiles.</summary>
-public enum DepthProfileResolution
-{
-    /// <summary>
-    /// At every level of the depth ladder: the profile as finely as the ladder holds it. A few samples snap to
-    /// the nearest level, and on an underside with a shelf in it a sample just above or just below the shelf's
-    /// depth puts the shelf's whole length into the profile or none of it.
-    /// </summary>
-    EveryLevel,
-
-    /// <summary>At the levels nearest a third and two thirds of the ray's ramp depth. Cheaper, kept for debugging.</summary>
-    TwoSamples
-}
-
 public class StabilityAnalysisSettings
 {
     public ProcessParameters ProcessParameters;
     public double MidDeformationScale;
-
-    /// <summary>
-    /// Merge each layer's paths into one correctly oriented set (a NonZero union) before anything else looks
-    /// at them. Off by default - a slicer normally emits clean layers and the union costs a Clipper pass per
-    /// layer. Turn it on for input whose outer contours overlap each other: untouched, every overlapping
-    /// outer becomes its own LayerRegion, so the buried part of each boundary is sampled as though it were
-    /// free surface and the rays inside one region stop at a wall that is not really there.
-    /// </summary>
-    public bool SanitizeLayerGeometry;
 
     /// <summary>
     /// Upper bound on the free length of the outer cantilever, in mm. A ray whose anchor is nearer than this
@@ -114,15 +78,6 @@ public class StabilityAnalysisSettings
     public int RayCount = 40;
 
     /// <summary>
-    /// The fine fan: rays per sector of the RayCount fan, each a cantilever of its own, sharing the sector's
-    /// factorization - see ParallelStabilityAnalyser.FactorizeSharedPerSector. A support 1mm wide 10mm out is crossed
-    /// by two or three of them instead of at most one; the factorization, which grows with the square of the ray count,
-    /// stays at RayCount. 1, off: with 4, rays a few degrees apart through the same 2D section counted it several
-    /// times - the 30 degree knees of the 2D set read 13-15% low - and GMPPU took twice as long.
-    /// </summary>
-    public int FineFanRaysPerSector = 1;
-
-    /// <summary>
     /// Candidate rays on either side of each ray that look for supports for it to switch to. They only read the depth
     /// along them for its maxima: where one crosses a support, the ray evaluates a switch candidate at that distance
     /// along itself - see GridRayCaster.SectorSupportDistances. With 2 the sector's 5 rays are 1.8 degrees apart,
@@ -133,15 +88,6 @@ public class StabilityAnalysisSettings
 
     /// <summary>Cell size of the depth map the rays are cast on, in mm - see GridRayCaster.</summary>
     public double DepthGridCellMm = 0.05;
-
-    /// <summary>How finely each cantilever's depth profile is sampled - see DepthProfileResolution.</summary>
-    public DepthProfileResolution DepthProfile = DepthProfileResolution.EveryLevel;
-
-    /// <summary>
-    /// Whether each cantilever's shrinkage moment is scaled by FactorizedRay.OverhangFactor, the
-    /// balance of top layer material around the middle of the cantilever.
-    /// </summary>
-    public bool UseOverhangFactor = true;
 
     /// <summary>Whether the anchor path distance takes part - see AnchorPathMode.</summary>
     public AnchorPathMode AnchorPath = AnchorPathMode.SwitchRays;
@@ -169,8 +115,3 @@ public class StabilityAnalysisSettings
         ProbeWindowMm = probeWindowMm;
     }
 }
-
-
-
-
-

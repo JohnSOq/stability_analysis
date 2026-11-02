@@ -70,8 +70,7 @@ namespace TestStabilityAnalysis
 
             return new StabilityAnalysisSettings(midDeformationScale: 1, process, anchorDistanceCapMm: 1000.0,0.1,30)
             {
-                RayCount = 40,
-                SanitizeLayerGeometry = false
+                RayCount = 40
             };
         }
 

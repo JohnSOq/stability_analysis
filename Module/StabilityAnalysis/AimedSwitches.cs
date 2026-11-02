@@ -68,7 +68,7 @@ public partial class ParallelStabilityAnalyser
                     own[g] = ray.Orientation;
                 }
 
-            double halfStep = Math.PI / (_settings.RayCount * _settings.FineFanRaysPerSector);
+            double halfStep = Math.PI / _settings.RayCount;
             double Off(double a, double b) => Math.Abs(Math.IEEERemainder(a - b, 2 * Math.PI));
             double Alone(Ray r)
             {
@@ -138,7 +138,7 @@ public partial class ParallelStabilityAnalyser
         /// cells take in what only touches them - read off the depth map at its own resolution. A pin or a wall under an
         /// overhang ends at E without reaching down there, and the path to it curves round. With E outside the top
         /// layer, where its paths leave the top layer at its edge toward E - a shell carrying them on down - and not
-        /// through one spot inside it, a pin's or strut's top - see AnchorPathField.LayerDistances.DepartureFor. A
+        /// through one spot inside it, a pin's or strut's top - see AnchorPathField.LayerDistances.DepartsAtEdge. A
         /// window of one layer has nothing under its top to tell them apart: aimed.
         /// </summary>
         private bool Reaims(Ray option)
@@ -164,7 +164,7 @@ public partial class ParallelStabilityAnalyser
                 }
                 return deepest >= _grid.DeepestLevelDepth - RayGeometry.SliceContactToleranceMm;
             }
-            return top.DepartureFor(ex, ey) is { atEdge: true };
+            return top.DepartsAtEdge(ex, ey) == true;
         }
     }
 
