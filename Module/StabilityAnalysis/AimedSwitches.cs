@@ -52,7 +52,11 @@ public partial class ParallelStabilityAnalyser
         /// The point's switch groups with their options aimed - see Aimed - and of options whose cantilevers take
         /// the same direction, within half the fan's step, only one: the same support seen from two rays, which would
         /// otherwise count twice. Of two such options of different rays, the one that alone leaves the lower
-        /// deflection stays, of two alike the one turned least from its own ray. An option within half a step of a
+        /// deflection stays, of two alike the one turned least from its own ray - each weighed re-read from its switch,
+        /// as it will stand: on their ramps to probe depth at E they are nearly alike, while S-E reads what lies under
+        /// the line from their own switch on. On the DAP demo print the options of a point at the end of a flared fin,
+        /// 2mm beside the fin's own wall, all aimed at one E down the fin, had ramps of 0.039-0.049; the one kept, its
+        /// switch beside the fin, read 0.95 along the flare, where those whose switch lay on the fin read 0.04. An option within half a step of a
         /// direct ray other than its own goes where that ray alone leaves no higher deflection, the direction having
         /// its cantilever already; where the option is the better one, both stay. The option is judged there as it will
         /// stand, re-read from its switch: on its ramp to probe depth at E it came out stiffer than the ray beside it,
@@ -88,6 +92,10 @@ public partial class ParallelStabilityAnalyser
                 return RayCantileverAnalyser.Solve3x3Symmetric(k, f);
             }
             var all = aimed.SelectMany(kv => kv.Value.Select(r => (g: kv.Key, r))).ToList();
+            // options of different rays in the same direction are weighed as they will stand, re-read from their switch
+            foreach (var (g1, r1) in all)
+                if (all.Any(o => o.g != g1 && Off(r1.Orientation, o.r.Orientation) < halfStep))
+                    reread(r1);
             var alone = all.ToDictionary(a => a.r, a => Alone(a.r), ReferenceEqualityComparer.Instance);
             var drop = new HashSet<Ray>(ReferenceEqualityComparer.Instance);
             foreach (var (g1, r1) in all)
@@ -166,6 +174,8 @@ public partial class ParallelStabilityAnalyser
                     option.CapAlongPath = true;
                 }
                 option.PathProfile = WalkedProfile(option, Walked().cells);
+                // the top layer behind its anchor, along A-E: its own ray from A to S may be a fraction of a millimetre
+                option.AnchorSpan = Math.Max(0, _grid.ExitAlong(origin, theta, _topLayer) - fromA);
                 return option;
             }
             // where the top layer ends and the curl stops are not mapped: an option's oblique chord through a ring stays
@@ -173,8 +183,58 @@ public partial class ParallelStabilityAnalyser
             aimed.ExitDistance = _grid.ExitAlong(origin, theta, _topLayer);
             double pathEnd = aimed.WalkProfile is { Length: > 0 } walk ? walk[^1].Distance : aimed.EndDistance;
             aimed.CapDistance = Math.Max(Math.Min(pathEnd, contourBound(theta)), aimed.ExitDistance);
+            double ex = option.PathAnchorX, ey = option.PathAnchorY;
+            aimed.PathProfile = WalkedProfile(aimed, Walked().cells,
+                c => fromA - Math.Sqrt((c.x - ex) * (c.x - ex) + (c.y - ey) * (c.y - ey)));
             return aimed;
         }
+
+        /// <summary>
+        /// How deep the material reaches below the top layer at a cell of a walked path, mm: the bottom of the column
+        /// the path stands in - from the top layer down where the top layer has material there, otherwise the run of
+        /// material the path is in, under powder - see GridRayCaster.WallDepthAt - read across the path's field cell,
+        /// which knows the path to its cell only, and never shallower than the path itself. Where the reads across the
+        /// cell differ by no more than a 45 degree slope between them, or than a step of the ladder they are read on, the
+        /// underside is tilted or curved and their average stands for the cell; where they differ more, a narrow fin
+        /// or wall lies in the cell and its depth, the deepest, carries the path. The path's own depth is not enough:
+        /// across a body and down are as short as down and across, and a path along a fin's flared top stayed in the
+        /// top layer to the fin's root and dropped there.
+        /// </summary>
+        private double ColumnBottom((double depth, double x, double y) cell)
+        {
+            double half = 0.5 * _settings.AnchorPathCellMm;
+            var reads = new List<(double x, double y, double depth)>(9);
+            for (int a = -1; a <= 1; a++)
+                for (int b = -1; b <= 1; b++)
+                {
+                    double x = cell.x + a * half, y = cell.y + b * half;
+                    double top = _grid.DepthAt(x, y);
+                    double read = top > 0 ? top : _grid.WallDepthAt(x, y, cell.depth, ColumnBottomToleranceMm);
+                    if (read > 0)
+                        reads.Add((x, y, read));
+                }
+            if (reads.Count == 0)
+                return cell.depth;
+            var deepest = reads.MaxBy(r => r.depth);
+            var shallowest = reads.MinBy(r => r.depth);
+            double spread = deepest.depth - shallowest.depth;
+            double apart = Math.Sqrt(Math.Pow(deepest.x - shallowest.x, 2) + Math.Pow(deepest.y - shallowest.y, 2));
+            double bottom = spread <= apart || spread <= LadderStepAt(deepest.depth) + 1e-9 ? reads.Average(r => r.depth) : deepest.depth;
+            return Math.Max(cell.depth, bottom);
+        }
+
+        // The step of the ladder up to a level's depth: from the next shallower level, mm.
+        private double LadderStepAt(double depth)
+        {
+            double above = 0;
+            for (int l = 0; _grid.LevelDepth(l) > 0; l++)
+                if (_grid.LevelDepth(l) < depth - 1e-9)
+                    above = Math.Max(above, _grid.LevelDepth(l));
+            return depth - above;
+        }
+
+        // How far from a run of material a path's depth may lie and still be in it: a layer of the field either way.
+        private const double ColumnBottomToleranceMm = 0.1;
 
         /// <summary>
         /// Whether an option's path ends under the top layer with a gap between - a pin or a wall under an overhang, or a
@@ -314,13 +374,16 @@ public partial class ParallelStabilityAnalyser
         /// <summary>
         /// A completion's depth profile past its switch point S along its path as walked, for the re-read from S in place
         /// of the straight line to its anchor - see ParallelStabilityAnalyser.ReadCompletionFromSwitch: per cell where
-        /// along the lever - its length sideways from S, stretched onto the path's own length on the lever - and how
-        /// deep, the path's depth below the top layer but no shallower than the cantilever at S; down to probe depth at
-        /// the path's end. A path out of a wedge's side face back through the wedge to a pin runs as shallow as the wedge
-        /// to the pin's top, where the straight line to the pin's foot crossed only powder, bridged straight down. Null
-        /// where there is no path.
+        /// along the lever and how deep the material reaches there - see ColumnBottom - but no shallower than the
+        /// cantilever at S; down to probe depth at the path's end. The route follows the material: a straight S-E ran
+        /// beside a narrow fin the path goes down, or across powder, and a curved wall bends away from it. A path out of a
+        /// wedge's side face back through the wedge to a pin runs as shallow as the wedge to the pin's top, where the
+        /// straight line to the pin's foot crossed only powder, bridged straight down. Null where there is no path.
         /// </summary>
-        private (double Distance, double Depth)[]? WalkedProfile(Ray option, List<(double depth, double x, double y)> path)
+        /// <param name="at">Where along the lever a cell of the path lies, kept from going back and within S and the path's
+        /// end; null: its length sideways from S, stretched onto the path's own length on the lever.</param>
+        private (double Distance, double Depth)[]? WalkedProfile(Ray option, List<(double depth, double x, double y)> path,
+            Func<(double depth, double x, double y), double>? at = null)
         {
             if (path.Count == 0 || option.WalkProfile is not { Length: > 0 } profile || double.IsNaN(option.SwitchAt))
                 return null;
@@ -329,9 +392,11 @@ public partial class ParallelStabilityAnalyser
             double stretch = sideways[^1] > 0 ? (end - s) / sideways[^1] : 0;
             double atS = double.IsNaN(option.SwitchDepth) ? 0 : option.SwitchDepth;
             var nodes = new List<(double Distance, double Depth)>();
+            double reached = s;
             foreach (var (k, cell) in path.Select((c, k) => (k, c)))
             {
-                var node = (s + sideways[k] * stretch, Math.Min(probe, Math.Max(atS, cell.depth)));
+                double distance = at == null ? s + sideways[k] * stretch : reached = Math.Max(reached, Math.Clamp(at(cell), s, end));
+                var node = (distance, Math.Min(probe, Math.Max(atS, ColumnBottom(cell))));
                 // a run straight down or straight along needs its ends only
                 if (nodes.Count >= 2 && (node.Item1 == nodes[^1].Distance && node.Item1 == nodes[^2].Distance
                                          || node.Item2 == nodes[^1].Depth && node.Item2 == nodes[^2].Depth))

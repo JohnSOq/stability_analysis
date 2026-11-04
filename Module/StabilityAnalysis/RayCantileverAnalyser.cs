@@ -251,7 +251,7 @@ public class RayCantileverAnalyser
         // left the stretch between the capped lever and the anchor in neither, and made the driving load
         // depend on where the anchor happened to land rather than on how much material lies beyond the span
         // being analysed.
-        double span = Math.Min(ray.ExitDistance - endDistance, ray.MidRegionLimit);
+        double span = Math.Min(double.IsNaN(ray.AnchorSpan) ? ray.ExitDistance - endDistance : ray.AnchorSpan, ray.MidRegionLimit);
         // The depth the cantilever attaches over, which is its own base section - not the stable depth read
         // at the tip. The 2D reference the anchor's motion is fitted to has the cantilever's root exactly that
         // deep, on a body taken as unbounded below, so the body's own thickness never enters. Using the
@@ -259,6 +259,13 @@ public class RayCantileverAnalyser
         // analysed: on a uniform bar, two points at different heights got 3.00 and 6.12 for a region that is
         // identical in both cases.
         double rootDepth = nodes[^1].h;
+        // A completion's profile ends in its step down to probe depth at its anchor, which a direct ray's root leaves
+        // out - the depth it holds before the cliff into the body. Its root is the depth a field cell, the resolution
+        // its path is known to, before that end: on the 30 degree knee with a 12mm block a completion aimed at the
+        // block's edge took the whole block, 10mm down to the plate, as its root where the direct ray beside it took
+        // the knee's 7mm, kept half the direct ray's anchor rotation and took the point 3% stiffer.
+        if (!double.IsNaN(ray.SwitchAt))
+            rootDepth = Math.Min(rootDepth, DepthAt(nodes, nodes[^1].s - settings.AnchorPathCellMm));
         double anchorRotation = -GetAnchorRotation(process, span, rootDepth) * ray.MidFactor * settings.MidDeformationScale; //negative rotation = tip goes up
         double localTipForce = -(a * lever - b) * anchorRotation;
         double localTipMoment = -m_eff + (d - b * lever) * anchorRotation;
@@ -390,6 +397,22 @@ public class RayCantileverAnalyser
     /// first bent back or ran on past the point's own contour - see Ray.CapDistance. Beyond it the wall is no
     /// longer one beam with the top layer, so it bends only as the rest of the spider makes it, through the stiffness.
     /// </summary>
+    // The depth of a profile at a distance along it: linear between its nodes, the first of two at one distance - the
+    // depth before a step down there.
+    private static double DepthAt(List<(double s, double h)> nodes, double at)
+    {
+        if (at <= nodes[0].s)
+            return nodes[0].h;
+        for (int i = 1; i < nodes.Count; i++)
+            if (nodes[i].s > at)
+            {
+                var (s0, h0) = nodes[i - 1];
+                var (s1, h1) = nodes[i];
+                return h0 + (h1 - h0) * (at - s0) / (s1 - s0);
+            }
+        return nodes[^1].h;
+    }
+
     private static List<(double s, double h)> CurlingPart(List<(double s, double h)> nodes, Ray ray, double edgeBehind)
     {
         double capAt = edgeBehind + ray.CapDistance;

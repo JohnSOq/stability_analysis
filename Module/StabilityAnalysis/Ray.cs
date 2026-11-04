@@ -118,6 +118,13 @@ public class Ray
     internal bool ReadFromSwitch;
 
     /// <summary>
+    /// How far the top layer runs on behind the anchor, mm, where that is not along the ray's own direction: for a
+    /// completion left along its own ray, along the line from the analysis point through its path anchor E - see
+    /// SwitchAiming.Aimed. NaN: the ray's exit less its lever's end.
+    /// </summary>
+    internal double AnchorSpan = double.NaN;
+
+    /// <summary>
     /// The cantilever's depth profile between the tip and the ray's own end point, instead of a straight taper
     /// between the two - see GridRayCaster.SampleDepthProfiles: where along the ray each depth is reached, in order
     /// along it. Null when not sampled.
@@ -244,6 +251,8 @@ public class FactorizedRay : Ray
         DepthProfileFalls = baseRay.DepthProfileFalls;
         HeldDepth = baseRay.HeldDepth;
         MidRegionLimit = baseRay.MidRegionLimit;
+        SwitchAt = baseRay.SwitchAt;
+        AnchorSpan = baseRay.AnchorSpan;
         MidFactor = midFactor;
         OverhangFactor = overhangFactor;
     }
