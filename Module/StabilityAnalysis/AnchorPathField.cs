@@ -74,7 +74,10 @@ public sealed class AnchorPathField
     {
         Slice slice;
         using (Measure("  field: rasterize"))
-            slice = new Slice(Rasterize(layer), heightMm);
+        {
+            var (cells, edgePoints) = Rasterize(layer);
+            slice = new Slice(cells, heightMm, edgePoints);
+        }
         _slices.Add(slice);
         _searchBest = null; // sized for the window as it was
         if (_slices.Count == 1)
@@ -126,7 +129,7 @@ public sealed class AnchorPathField
         var anchor = new int[slice.Path.Length];
         for (int s = 0; s < slice.Path.Length; s++)
             (distance[s], anchor[s]) = (DistanceOf(slice.Path[s]), AnchorOf(slice.Path[s]));
-        return new LayerDistances(this, slice.Cells, distance, anchor, slice.Height, _slices[0].Height);
+        return new LayerDistances(this, slice.Cells, distance, anchor, slice.Height, _slices[0].Height, _slices[0].EdgePoints);
     }
 
     /// <summary>One layer's anchor path distances, as NewestLayerDistances took them.</summary>
@@ -144,7 +147,12 @@ public sealed class AnchorPathField
 
         private readonly int[] _anchor;
 
-        internal LayerDistances(AnchorPathField field, SliceCells cells, float[] distance, int[] anchor, double height, double bottomHeight)
+        // The window bottom's cells that are material only where the layer touches them, each with a point of the
+        // layer's edge inside it - see Slice.EdgePoints: where such a cell is an anchor, that point is where it is.
+        private readonly IReadOnlyDictionary<int, (double x, double y)>? _bottomEdgePoints;
+
+        internal LayerDistances(AnchorPathField field, SliceCells cells, float[] distance, int[] anchor, double height, double bottomHeight,
+            IReadOnlyDictionary<int, (double x, double y)>? bottomEdgePoints)
         {
             _field = field;
             _cells = cells;
@@ -152,6 +160,7 @@ public sealed class AnchorPathField
             _anchor = anchor;
             Height = height;
             BottomHeight = bottomHeight;
+            _bottomEdgePoints = bottomEdgePoints;
         }
 
         /// <summary>
@@ -179,12 +188,11 @@ public sealed class AnchorPathField
             return s < 0 ? float.PositiveInfinity : _distance[s];
         }
 
+        /// <summary>Whether the layer has a cell at a point, mm: material there, as the field takes it.</summary>
+        public bool HasCell(double xMm, double yMm) => _cells.Slot(_field.CellX(xMm), _field.CellY(yMm)) >= 0;
+
         /// <summary>The field's cell a point lies in, its column and row.</summary>
         public (int x, int y) CellAt(double xMm, double yMm) => (_field.CellX(xMm), _field.CellY(yMm));
-
-        // Per path anchor, as its packed cell, the departure cell of this layer: built on first use, for all anchors.
-        private Dictionary<int, int>? _departure;
-        private readonly object _departureLock = new();
 
         // Two path distances are the same to the rounding their float sums carry: a path of length d takes at most d / cell
         // steps, and each step's sum is rounded by up to a unit in the last place of d.
@@ -194,84 +202,62 @@ public sealed class AnchorPathField
             return Math.Abs(a - b) <= d / _field._cell * (MathF.BitIncrement(d) - d);
         }
 
-        private Dictionary<int, int> Departures()
-        {
-            lock (_departureLock)
-            {
-                if (_departure != null)
-                    return _departure;
-                var best = new Dictionary<int, int>();
-                for (int s = 0; s < _cells.Count; s++)
-                {
-                    int a = _anchor[s];
-                    if (a < 0 || float.IsPositiveInfinity(_distance[s]))
-                        continue;
-                    if (!best.TryGetValue(a, out int t) || Shorter(s, t))
-                        best[a] = s;
-                }
-                return _departure = best;
-            }
-        }
-
-        // Whether the path from slot s is the shorter, or as long and leaving next to an edge where t's does not.
-        private bool Shorter(int s, int t) => Same(_distance[s], _distance[t])
-            ? NearEdge(s) && !NearEdge(t)
-            : _distance[s] < _distance[t];
-
-        // A cell next to one off the layer.
-        private bool NearEdge(int slot)
-        {
-            var (ix, iy) = _cells.CellOf(slot);
-            for (int dy = -1; dy <= 1; dy++)
-                for (int dx = -1; dx <= 1; dx++)
-                    if (_cells.Slot(ix + dx, iy + dy) < 0)
-                        return true;
-            return false;
-        }
-
         /// <summary>
-        /// Where the paths to a path anchor at (x, y) - a point of the window's bottom - leave this layer, and whether
-        /// they leave it at its edge toward the anchor: a shell carrying the paths on down does, while paths funnelled
-        /// down through one spot inside the layer - a pin's or a strut's top - do not. The departure cell is the cell of
-        /// this layer with the shortest path among those whose anchor lies in the anchor's cell or one around it, the
-        /// anchor being known to its cell only; of paths as long, the one leaving next to an edge. It is at the edge
-        /// toward the anchor where the layer ends straight from its centre toward the anchor, past its own half and
-        /// within the one cell more the anchor is known to - read every half cell, so no cell on the way is skipped;
-        /// where the anchor lies straight under the departure cell, where any cell around it is off the layer. Null
-        /// where no path of this layer reaches the anchor.
+        /// The way a point's shortest path takes across this layer, each cell's centre in mm: from the point's cell - or
+        /// as DistanceNear, the nearest cell around it - sideways as long as a step lies on a shortest path, to the cell
+        /// where it drops to the layer below: where the field below, where given, is no longer there, or no step is
+        /// shorter. Of steps alike, the one going furthest. Empty where the point has no path.
         /// </summary>
-        public bool? DepartsAtEdge(double xMm, double yMm)
+        public List<(double x, double y)> WayAcross(double xMm, double yMm, LayerDistances? below)
         {
-            var departures = Departures();
-            int ax = _field.CellX(xMm), ay = _field.CellY(yMm);
-            int found = -1;
-            for (int dy = -1; dy <= 1; dy++)
-                for (int dx = -1; dx <= 1; dx++)
-                    if (departures.TryGetValue(ax + dx + (ay + dy) * _field._nx, out int s) && (found < 0 || Shorter(s, found)))
-                        found = s;
-            if (found < 0)
-                return null;
-            var (ix, iy) = _cells.CellOf(found);
-            double cell = _field._cell;
-            double cx = _field._x0 + (ix + 0.5) * cell, cy = _field._y0 + (iy + 0.5) * cell;
-            bool atEdge = false;
-            if (ix == ax && iy == ay)
-                atEdge = NearEdge(found);
-            else
+            var way = new List<(double x, double y)>();
+            int ix0 = _field.CellX(xMm), iy0 = _field.CellY(yMm);
+            int s = _cells.Slot(ix0, iy0);
+            if (s < 0)
             {
-                double ux = xMm - cx, uy = yMm - cy, ul = Math.Sqrt(ux * ux + uy * uy);
-                for (int half = 1; half <= 3 && !atEdge; half++)
-                {
-                    double t = half * cell / 2;
-                    atEdge = _cells.Slot(_field.CellX(cx + ux / ul * t), _field.CellY(cy + uy / ul * t)) < 0;
-                }
+                float nearest = float.PositiveInfinity;
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int t = _cells.Slot(ix0 + dx, iy0 + dy);
+                        if (t >= 0 && _distance[t] < nearest) { nearest = _distance[t]; s = t; }
+                    }
             }
-            return atEdge;
+            if (s < 0 || float.IsPositiveInfinity(_distance[s]))
+                return way;
+            double cell = _field._cell;
+            var around = new (int slot, float cost)[16];
+            while (true)
+            {
+                var (ix, iy) = _cells.CellOf(s);
+                double cx = _field._x0 + (ix + 0.5) * cell, cy = _field._y0 + (iy + 0.5) * cell;
+                way.Add((cx, cy));
+                float here = _distance[s];
+                // dropping is free: where the layer below is as short from here, the path goes down
+                if (below != null && below.DistanceAt(cx, cy) is var down && (down <= here || Same(down, here)))
+                    return way;
+                int next = -1;
+                float best = here;
+                int n = _field.Neighbours(_cells, ix, iy, around);
+                for (int a = 0; a < n; a++)
+                {
+                    var (m, cost) = around[a];
+                    float via = _distance[m] + cost;
+                    if (_distance[m] < best && (via <= here || Same(via, here)))
+                        (next, best) = (m, _distance[m]);
+                }
+                if (next < 0)
+                    return way;
+                s = next;
+            }
         }
 
         /// <summary>
-        /// The path anchor of a point: where its shortest path reaches the window's bottom, the centre of that cell, mm.
-        /// As DistanceNear, the nearest cell around a point off material; null where there is no path.
+        /// The path anchor of a point: where its shortest path reaches the window's bottom, mm - the centre of that cell,
+        /// or where the bottom layer only touches the cell, the point of its edge inside the cell nearest the centre: the
+        /// centre of such a cell can lie half a cell off the part, and on the cut end of a half dome a line toward it ran
+        /// out across the cut face. As DistanceNear, the nearest cell around a point off material; null where there is no
+        /// path.
         /// </summary>
         public (double x, double y)? AnchorNear(double xMm, double yMm)
         {
@@ -290,6 +276,8 @@ public sealed class AnchorPathField
             if (s < 0 || _anchor[s] < 0)
                 return null;
             int a = _anchor[s];
+            if (_bottomEdgePoints != null && _bottomEdgePoints.TryGetValue(a, out var onEdge))
+                return onEdge;
             return (_field._x0 + (a % _field._nx + 0.5) * _field._cell, _field._y0 + (a / _field._nx + 0.5) * _field._cell);
         }
     }
@@ -389,11 +377,16 @@ public sealed class AnchorPathField
         public readonly double Height;
         // Each cell's anchor path distance and path anchor in one - see Pack.
         public readonly long[] Path;
+        // The cells that are material only because the layer touches them - their centres lie off it - each with the
+        // point of the layer's edge inside it nearest its centre, mm, by the cell packed as an anchor is; null where
+        // only centres count.
+        public readonly IReadOnlyDictionary<int, (double x, double y)>? EdgePoints;
 
-        public Slice(SliceCells cells, double height)
+        public Slice(SliceCells cells, double height, IReadOnlyDictionary<int, (double x, double y)>? edgePoints)
         {
             Cells = cells;
             Height = height;
+            EdgePoints = edgePoints;
             Path = new long[cells.Count];
             Array.Fill(Path, Unreached);
         }
@@ -636,8 +629,9 @@ public sealed class AnchorPathField
     private int CellX(double xMm) => (int)Math.Floor((xMm - _x0) / _cell);
     private int CellY(double yMm) => (int)Math.Floor((yMm - _y0) / _cell);
 
-    // The cells whose centres lie inside the layer (non-zero winding), row by row.
-    private SliceCells Rasterize(Paths64 layer)
+    // The cells whose centres lie inside the layer (non-zero winding), row by row - with touchedCells, every cell the
+    // layer touches, and for those whose centres lie off it a point of its edge inside them - see Slice.EdgePoints.
+    private (SliceCells cells, IReadOnlyDictionary<int, (double x, double y)>? edgePoints) Rasterize(Paths64 layer)
     {
         var edges = new List<(double x1, double y1, double x2, double y2)>();
         foreach (var path in layer)
@@ -692,20 +686,53 @@ public sealed class AnchorPathField
                     row.Add((c0, c1));
             }
         }
-        if (_touched)
-            AddEdgeCells(layer, rows);
-        return new SliceCells(rows);
+        var edgePoints = _touched ? AddEdgeCells(layer, rows) : null;
+        return (new SliceCells(rows), edgePoints);
     }
 
     // Adds every cell an edge of the layer passes through: with the cells whose centres lie inside, every cell the
-    // layer touches. Walks each edge cell by cell, crossing one cell boundary at a time.
-    private void AddEdgeCells(Paths64 layer, List<(int x0, int x1)>[] rows)
+    // layer touches. Walks each edge cell by cell, crossing one cell boundary at a time. Returns, for every cell it
+    // adds whose centre lies off the layer, the point of the layer's edge inside the cell nearest its centre.
+    private Dictionary<int, (double x, double y)> AddEdgeCells(Paths64 layer, List<(int x0, int x1)>[] rows)
     {
         var extra = new List<int>?[_ny];
-        void Mark(int ix, int iy)
+        var edgePoints = new Dictionary<int, (double x, double y)>();
+        var nearest = new Dictionary<int, double>();
+        bool CentreInside(int ix, int iy)
         {
-            if (ix >= 0 && ix < _nx && iy >= 0 && iy < _ny)
-                (extra[iy] ??= new List<int>()).Add(ix);
+            if (rows[iy] is { } row)
+                foreach (var (c0, c1) in row)
+                    if (ix >= c0 && ix <= c1)
+                        return true;
+            return false;
+        }
+        // in grid units: the segment's part inside the cell's square, and on it the point nearest the cell's centre
+        void Mark(int ix, int iy, double gx1, double gy1, double gx2, double gy2)
+        {
+            if (ix < 0 || ix >= _nx || iy < 0 || iy >= _ny)
+                return;
+            (extra[iy] ??= new List<int>()).Add(ix);
+            if (CentreInside(ix, iy))
+                return;
+            double dx = gx2 - gx1, dy = gy2 - gy1, t0 = 0, t1 = 1;
+            foreach (var (p, q) in new[] { (-dx, gx1 - ix), (dx, ix + 1 - gx1), (-dy, gy1 - iy), (dy, iy + 1 - gy1) })
+            {
+                if (p == 0)
+                    continue;
+                double r = q / p;
+                if (p < 0) t0 = Math.Max(t0, r); else t1 = Math.Min(t1, r);
+            }
+            double cx = ix + 0.5, cy = iy + 0.5, lengthSqr = dx * dx + dy * dy;
+            double t = lengthSqr > 0 ? ((cx - gx1) * dx + (cy - gy1) * dy) / lengthSqr : 0;
+            t = t0 <= t1 ? Math.Clamp(t, t0, t1) : Math.Clamp(t, 0, 1);
+            double px = Math.Clamp(gx1 + t * dx, ix, ix + 1), py = Math.Clamp(gy1 + t * dy, iy, iy + 1);
+            double off = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+            int key = ix + iy * _nx;
+            if (!nearest.TryGetValue(key, out double was) || off < was)
+            {
+                nearest[key] = off;
+                edgePoints[key] = (_x0 + px * _cell, _y0 + py * _cell);
+            }
         }
         foreach (var path in layer)
             for (int k = 0; k < path.Count; k++)
@@ -722,7 +749,7 @@ public sealed class AnchorPathField
                 double ty = sy == 0 ? double.PositiveInfinity : ((sy > 0 ? iy + 1 : iy) - gy1) / dy;
                 double stepX = sx == 0 ? double.PositiveInfinity : Math.Abs(1 / dx);
                 double stepY = sy == 0 ? double.PositiveInfinity : Math.Abs(1 / dy);
-                Mark(ix, iy);
+                Mark(ix, iy, gx1, gy1, gx2, gy2);
                 for (int guard = Math.Abs(ex - ix) + Math.Abs(ey - iy); guard > 0 && (ix != ex || iy != ey); guard--)
                 {
                     if (tx < ty)
@@ -735,7 +762,7 @@ public sealed class AnchorPathField
                         iy += sy;
                         ty += stepY;
                     }
-                    Mark(ix, iy);
+                    Mark(ix, iy, gx1, gy1, gx2, gy2);
                 }
             }
         for (int iy = 0; iy < _ny; iy++)
@@ -754,6 +781,7 @@ public sealed class AnchorPathField
                     merged.Add((c0, c1));
             rows[iy] = merged;
         }
+        return edgePoints;
     }
 
     /// <summary>

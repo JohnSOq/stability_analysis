@@ -8,7 +8,7 @@ public enum AnchorPathMode
     /// A ray that does not reach probe depth itself is completed by its anchor path - see
     /// ParallelStabilityAnalyser.FindAnchorPathSwitches; a ray reaching probe depth may switch to a support it crosses
     /// on the way - see ParallelStabilityAnalyser.SwitchDirectRays. A switch whose path runs on down a shell is aimed
-    /// at its path anchor, one into a pin or round a body keeps its ray - see ParallelStabilityAnalyser.Reaims. Which
+    /// at its path anchor, one into a pin or round a body keeps its ray - see ParallelStabilityAnalyser.SwitchAiming. Which
     /// of them a point takes is chosen by the deflection they leave - see ParallelStabilityAnalyser.SwitchesByDeflection.
     /// </summary>
     SwitchRays
@@ -104,6 +104,23 @@ public class StabilityAnalysisSettings
     /// points change, four in five down, at about 5% more run time. Off is the default until 2026-10-27.
     /// </summary>
     public bool AnchorPathTouchedCells = true;
+
+    /// <summary>
+    /// The share of its lever past which a chosen completion is re-read from its switch point S to its path anchor E on
+    /// the depth map, instead of taking the straight ramp to probe depth at E - see
+    /// ParallelStabilityAnalyser.ReadCompletionFromSwitch. The ramp is fine where the path is short against the ray;
+    /// on a rim beside an open slot, where nearly the whole lever is path, it ran to 15mm deep half way where the path
+    /// was 4.5mm, and the point read 0.022 instead of the exact path's 0.066.
+    /// </summary>
+    public double CompletionReanalysisShare = 1.0 / 3;
+
+    /// <summary>
+    /// How many times the stretch of a switch option's path from its switch point S to its end is halved to find where
+    /// the path first passes under the top layer with a gap, where it ends with one - see
+    /// ParallelStabilityAnalyser.SwitchAiming.FirstGap: so many points looked at, the gap placed to 1/32 of the stretch
+    /// at 5. Looking at every saved layer, at the depth grid's resolution, took a pin wedge's run from 5 to 28s.
+    /// </summary>
+    public int GapCheckBisections = 5;
 
     public StabilityAnalysisSettings(double midDeformationScale, ProcessParameters processParameters,
         double anchorDistanceCapMm, double analysisLayerHeightMm, double probeWindowMm)

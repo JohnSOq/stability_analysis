@@ -93,12 +93,22 @@ internal static class RayGeometry
     /// <summary>The contour bound of every result's ray, in mm, for the contours' hulls built once each.</summary>
     internal static Func<int, double, double> ContourBounds(List<PointRays> results, List<Path64> contourPaths, double mmPerUnit)
     {
+        var exits = HullExits(contourPaths, mmPerUnit);
+        return (i, orientation) => exits(i, results[i].AnalysisPoint, orientation);
+    }
+
+    /// <summary>
+    /// The contour bound from any point, in mm: how far a line from it in a direction stays within the convex hull
+    /// of a result's contour - see HullExitAlong - for the contours' hulls built once each.
+    /// </summary>
+    internal static Func<int, Point64, double, double> HullExits(List<Path64> contourPaths, double mmPerUnit)
+    {
         var hulls = new Dictionary<Path64, Path64>(ReferenceEqualityComparer.Instance);
-        return (i, orientation) =>
+        return (i, from, orientation) =>
         {
             if (!hulls.TryGetValue(contourPaths[i], out var hull))
                 hulls[contourPaths[i]] = hull = ConvexHull(contourPaths[i]);
-            return hull.Count < 3 ? 0 : HullExitAlong(hull, results[i].AnalysisPoint, orientation) * mmPerUnit;
+            return hull.Count < 3 ? 0 : HullExitAlong(hull, from, orientation) * mmPerUnit;
         };
     }
 

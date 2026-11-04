@@ -547,6 +547,8 @@ public partial class ParallelStabilityAnalyser
         var switches = anchorPaths != null ? FindAnchorPathSwitches(pointRays, grid, anchorPaths, settings) : null;
         var contourBounds = RayGeometry.ContourBounds(pointRays, contourPaths, Accuracy);
         double ContourBound(int k, double orientation) => contourPaths[k] == null ? 0 : contourBounds(k, orientation);
+        var hullExits = RayGeometry.HullExits(contourPaths, Accuracy);
+        double HullExit(int k, Point64 from, double orientation) => contourPaths[k] == null ? 0 : hullExits(k, from, orientation);
         var completions = new Dictionary<Ray, List<Ray>>[pointRays.Count];
         var switched = new HashSet<Ray>();
         for (int k = 0; k < pointRays.Count; k++)
@@ -613,7 +615,8 @@ public partial class ParallelStabilityAnalyser
                     groupOf[point.Rays[index]] = groups.Count;
                     groups.Add(new SwitchGroup(point.Rays[index], options));
                 }
-                groups = aiming.Aim(groups, groupOf, pointRays[k].Rays, point, o => ContourBound(k, o), Contribution);
+                groups = aiming.Aim(groups, groupOf, pointRays[k].Rays, point, o => ContourBound(k, o), Contribution,
+                    r => ReadCompletionFromSwitch(r, grid, settings, (from, o) => HullExit(k, from, o)));
                 var inSpider = new HashSet<Ray>(point.Rays, ReferenceEqualityComparer.Instance);
 
                 // a switched direct ray's switch comes after the point's own rays, as its alternative did before
@@ -641,6 +644,8 @@ public partial class ParallelStabilityAnalyser
 
                 var chosen = SwitchesByDeflection(groups, Assemble, Contribution);
                 spider[k] = new PointRays(Assemble(chosen).ToList(), point.AnalysisPoint, point.StableDepth);
+                foreach (var ray in spider[k].Rays)
+                    ReadCompletionFromSwitch(ray, grid, settings, (from, o) => HullExit(k, from, o));
             }
         }
 
@@ -713,48 +718,119 @@ public partial class ParallelStabilityAnalyser
         {
             var switches = result[k] = new List<(Ray, List<(double, double, double, AnchorPathField.LayerDistances)>)>();
             var origin = pointRays[k].AnalysisPoint;
+            float fromPoint = top.DistanceNear(origin.X * Accuracy, origin.Y * Accuracy);
             foreach (var ray in pointRays[k].Rays)
             {
                 if (ray.ReachedDepth >= deepest - RayGeometry.SliceContactToleranceMm)
                     continue;
                 var options = new List<(double, double, double, AnchorPathField.LayerDistances)>();
-                // completed from its walk's end only where the walk went on down past the ray's own depth: one that
-                // only followed the part's side to the depth it already had ends at the part's outline
-                if (!double.IsNaN(ray.WalkEndDepth) && ray.ReachedDepth > ray.MaxDepth + 1e-9)
+                (double x, double y) Along(double at) => ((origin.X + Math.Cos(ray.Orientation) * at / Accuracy) * Accuracy,
+                    (origin.Y + Math.Sin(ray.Orientation) * at / Accuracy) * Accuracy);
+                bool walked = !double.IsNaN(ray.WalkEndDepth) && ray.WalkPath is { Length: > 0 };
+                double exit = ray.ExitDistance;
+                // The field a path starts in from a depth D below the top layer - the top layer's own at D = 0 - and
+                // the share of its distance that counts: a lower layer's field was taken when that layer was the
+                // newest, so it reaches probe depth below it, D deeper; the share still to go down to the top layer's
+                // probe depth is (P - D) / P, but 1 on a part not that tall, whose fields all reach its first layer.
+                (AnchorPathField.LayerDistances field, double still) FieldFrom(double depth)
                 {
-                    double end = ray.WalkEndDistance, endDepth = ray.WalkEndDepth;
-                    double ex = (origin.X + Math.Cos(ray.Orientation) * end / Accuracy) * Accuracy;
-                    double ey = (origin.Y + Math.Sin(ray.Orientation) * end / Accuracy) * Accuracy;
-                    var field = FieldAt(top.Height - endDepth);
+                    if (!(depth > 0))
+                        return (top, 1);
+                    var field = FieldAt(top.Height - depth);
                     double span = field.Height - field.BottomHeight, toGo = field.Height - (top.Height - deepest);
-                    double still = span > 0 ? Math.Clamp(toGo / span, 0, 1) : 0;
-                    double distance = field.DistanceNear(ex, ey);
-                    if (!double.IsPositiveInfinity(distance))
-                        options.Add((end, endDepth, end + distance * still, field));
+                    return (field, span > 0 ? Math.Clamp(toGo / span, 0, 1) : 0);
                 }
-                else
+                // The path from a point of the ray at a distance along it and a depth below the top layer.
+                double PathAt(double at, double depth)
                 {
-                    var candidates = grid.DepthMaximaAlong(origin, ray.Orientation, ray.ExitDistance, settings.AnchorPathCellMm);
-                    if (settings.SwitchCandidateRaysEachSide > 0)
-                        AddSectorCandidates(candidates, grid.SectorSupportDistances(origin, ray.Orientation, ray.ExitDistance,
-                            settings.AnchorPathCellMm, settings.RayCount, settings.SwitchCandidateRaysEachSide),
-                            at => grid.DepthAlong(origin, ray.Orientation, at), settings.AnchorPathCellMm);
-                    foreach (var (at, depth) in candidates)
+                    var (field, still) = FieldFrom(depth);
+                    var (x, y) = Along(at);
+                    return field.DistanceNear(x, y) * still;
+                }
+
+                Func<double, double>? pastExit = walked
+                    ? at => { var (x, y) = Along(at); return grid.WallDepthAt(x, y, WalkDepthAt(ray.WalkPath!, at),
+                        ConnectivityLayerDistanceMm + RayGeometry.SliceContactToleranceMm); }
+                    : null;
+                var candidates = grid.DepthMaximaAlong(origin, ray.Orientation, exit, settings.AnchorPathCellMm, out var atExit,
+                    pastExit: pastExit, endMm: ray.WalkEndDistance);
+                if (settings.SwitchCandidateRaysEachSide > 0)
+                    AddSectorCandidates(candidates, grid.SectorSupportDistances(origin, ray.Orientation, exit,
+                        settings.AnchorPathCellMm, settings.RayCount, settings.SwitchCandidateRaysEachSide),
+                        at => grid.DepthAlong(origin, ray.Orientation, at), settings.AnchorPathCellMm);
+                foreach (var (at, depth) in candidates)
+                {
+                    if (depth <= 0)
+                        continue;
+                    if (at <= exit || !walked)
                     {
-                        if (depth <= 0)
-                            continue;
-                        double x = (origin.X + Math.Cos(ray.Orientation) * at / Accuracy) * Accuracy;
-                        double y = (origin.Y + Math.Sin(ray.Orientation) * at / Accuracy) * Accuracy;
+                        var (x, y) = Along(at);
                         double path = at + top.DistanceAt(x, y);
                         if (!double.IsPositiveInfinity(path))
                             options.Add((at, depth, path, top));
                     }
+                    else
+                    {
+                        // on the wall: the cantilever is as deep there as the walk, the support under it is its path
+                        double wallDepth = WalkDepthAt(ray.WalkPath!, at);
+                        double path = PathAt(at, wallDepth);
+                        if (!double.IsPositiveInfinity(path))
+                            options.Add((at, wallDepth, at + path, FieldFrom(wallDepth).field));
+                    }
+                }
+
+                // The ray's end - where its walk ended, or its exit where it did not walk - under HeadsForAnchor: its
+                // path against the one a step back the way the ray came, along the walk or the top layer.
+                if (walked)
+                {
+                    double end = ray.WalkEndDistance, endDepth = ray.WalkEndDepth;
+                    double path = PathAt(end, endDepth);
+                    var walk = ray.WalkPath!;
+                    var (backAt, backDepth) = walk.Length >= 2 ? walk[^2] : (Math.Max(0, end - settings.AnchorPathCellMm), 0.0);
+                    if (!double.IsPositiveInfinity(path) && HeadsForAnchor(path, path, PathAt(backAt, backDepth), fromPoint))
+                        options.Add((end, endDepth, end + path, FieldFrom(endDepth).field));
+                }
+                else if (atExit is var (exitAt, exitDepth))
+                {
+                    var (sx, sy) = Along(exitAt);
+                    float distance = top.DistanceAt(sx, sy);
+                    if (!float.IsPositiveInfinity(distance) && HeadsForAnchor(distance, PathAt(exit, 0),
+                            PathAt(Math.Max(0, exit - settings.AnchorPathCellMm), 0), fromPoint))
+                        options.Add((exitAt, exitDepth, exitAt + distance, top));
                 }
                 if (options.Count > 0)
                     switches.Add((ray, options));
             }
         }
         return result;
+    }
+
+    /// <summary>
+    /// Whether a ray completed from where it ends - its exit, or where its walk ended - heads for an anchor rather than
+    /// away from one: the anchor path distance does not grow over the ray's last step to its end - along the top
+    /// layer to its exit, or down the walk's last step - and the path from the switch is shorter than the analysis
+    /// point's own. On a wedge held by pins on the side away from its edge, every ray toward the edge leads away from
+    /// the pins and is not completed there.
+    /// </summary>
+    /// <param name="fromSwitch">The path's length from the switch, as the completion takes it.</param>
+    /// <param name="atEnd">The anchor path distance where the ray ends, and a step back the way it came.</param>
+    /// <param name="fromPoint">The analysis point's anchor path distance; infinity where it floats free.</param>
+    private static bool HeadsForAnchor(double fromSwitch, double atEnd, double beforeEnd, float fromPoint) =>
+        fromSwitch < fromPoint && !(atEnd > beforeEnd);
+
+    // The depth of a walked wall at a distance along the ray: where the walk's pivot passed it, between the slices the
+    // walk stepped onto; where the wall drops straight down there, the top of the drop.
+    private static double WalkDepthAt((double Distance, double Depth)[] walk, double at)
+    {
+        for (int i = 0; i < walk.Length; i++)
+            if (walk[i].Distance >= at - 1e-9)
+            {
+                if (i == 0 || walk[i].Distance <= walk[i - 1].Distance + 1e-9)
+                    return walk[i].Depth;
+                var (d0, z0) = walk[i - 1];
+                return z0 + (walk[i].Depth - z0) * (at - d0) / (walk[i].Distance - d0);
+            }
+        return walk[^1].Depth;
     }
 
     /// <summary>
@@ -831,8 +907,11 @@ public partial class ParallelStabilityAnalyser
             ray.CapDistance = Math.Max(Math.Min(path, contourBound), ray.ExitDistance);
         if (!double.IsNaN(ray.WalkEndDepth) && at >= ray.AnchorDistance)
         {
-            // from the end of its walk: the walk stays as it was, the path follows
-            var walk = ray.WalkProfile is { Length: > 0 } && ray.WalkLength > 0 ? ray.WalkProfile : new[] { (at, depth) };
+            // from its walk: the walk stays as it was out to the switch, the path follows
+            var walk = ray.WalkProfile is { Length: > 0 } && ray.WalkLength > 0
+                ? ray.WalkProfile.Where(p => p.Distance <= at + 1e-9).ToList() : new List<(double Distance, double Depth)>();
+            if (walk.Count == 0 || walk[^1].Distance < at - 1e-9)
+                walk.Add((at, depth));
             ray.WalkProfile = walk.Concat(new[] { (path, end), (path, probeDepth) }).ToArray();
         }
         else
@@ -847,6 +926,79 @@ public partial class ParallelStabilityAnalyser
         ray.WalkLength = path;
         ray.WalkDepth = probeDepth;
         ray.ReachedDepth = probeDepth;
+        ray.SwitchDepth = depth;
+    }
+
+    /// <summary>
+    /// A chosen completion re-read from its switch point S to its path anchor E, where the path is more than
+    /// StabilityAnalysisSettings.CompletionReanalysisShare of its lever: the ramp to probe depth at E that
+    /// SwitchToAnchorPath assumes then decides most of the cantilever. The depth map is read along the straight line S-E
+    /// every depth grid cell, and only then is each sample mapped onto the cantilever as the ramp was: by its distance
+    /// to E, scaled to the completed part - progress toward E on an aimed cantilever, evenly over the path's length on
+    /// one along its own ray - stepping down to probe depth at E as before. Where S-E crosses no
+    /// material of the top layer - an open slot the path goes round, or the wall outside the top layer the path goes
+    /// down to E - the depth runs straight from the material before the gap to the material after it, from S's own
+    /// depth before the first and to probe depth at E after the last. One not aimed at E takes its path as walked
+    /// instead - see Ray.PathProfile. Only the chosen are read, after the choice, which the ramps decided - and before
+    /// it those aimed beside a direct ray, to be weighed against it - see SwitchAiming.Aim; each once.
+    /// </summary>
+    /// <param name="hullExitFrom">The contour bound from a point in a direction, mm - see RayGeometry.HullExits.</param>
+    private static void ReadCompletionFromSwitch(Ray ray, GridRayCaster grid, StabilityAnalysisSettings settings,
+        Func<Point64, double, double> hullExitFrom)
+    {
+        if (ray.ReadFromSwitch || double.IsNaN(ray.SwitchAt) || double.IsNaN(ray.PathAnchorX) || double.IsNaN(ray.SwitchX)
+            || ray.WalkProfile is not { Length: > 0 } profile)
+            return;
+        ray.ReadFromSwitch = true;
+        double s = ray.SwitchAt, end = profile[^1].Distance;
+        if (!(end > 0) || (end - s) / end <= settings.CompletionReanalysisShare)
+            return;
+        double probe = grid.DeepestLevelDepth;
+        double dx = ray.PathAnchorX - ray.SwitchX, dy = ray.PathAnchorY - ray.SwitchY, length = Math.Sqrt(dx * dx + dy * dy);
+        var read = new List<(double Distance, double Depth)>();
+        foreach (var p in profile)
+            if (p.Distance <= s + 1e-9)
+                read.Add(p);
+        // one not aimed at E is read along its path as walked - see Ray.PathProfile: S-E may cross only powder where the
+        // path runs back through the part
+        if (ray.PathProfile is { } walked)
+            read.AddRange(walked);
+        else
+        {
+            int n = Math.Max(1, (int)Math.Ceiling(length / settings.DepthGridCellMm));
+            var depth = new double[n + 1];
+            depth[0] = ray.SwitchDepth;
+            for (int i = 1; i < n; i++)
+                depth[i] = Math.Min(probe, grid.DepthAt(ray.SwitchX + dx * i / n, ray.SwitchY + dy * i / n));
+            depth[n] = probe; // the path reaches probe depth at E, often down a wall outside the top layer
+            // gaps: straight across from the material before to the material after
+            for (int i = 1; i <= n; i++)
+            {
+                if (depth[i] > 0)
+                    continue;
+                int j = i;
+                while (j <= n && depth[j] <= 0)
+                    j++;
+                for (int m = i; m < j; m++)
+                    depth[m] = depth[i - 1] + (depth[j] - depth[i - 1]) * (m - i + 1) / (j - i + 1);
+                i = j - 1;
+            }
+            // each sample placed as the completion maps its path: by its distance to E, scaled to what is left of the
+            // lever at S - on an aimed cantilever |A-E| - |P-E|, behind A where S is further from E than A is
+            for (int i = 0; i <= n; i++)
+                if (i == n || depth[i] != depth[i + 1] || (i > 0 && depth[i] != depth[i - 1]))
+                    read.Add((end - length * (n - i) / n * (end - s) / length, depth[i]));
+        }
+        ray.WalkProfile = read.ToArray();
+
+        // It curls as a ray along S-E would: out to where S-E leaves the convex hull of the point's contour - the
+        // contour bound from S - mapped as the samples are, but not short of its own exit. Its own direction may run
+        // out over the edge at once while its lever runs on along it: on the cut end of a half dome, a completion
+        // 9 degrees off the cut face curled 1.4mm where its lever ran 25mm along the face.
+        // where its path passes under the top layer with a gap, it curls out to there - see Ray.CapAlongPath
+        double hull = hullExitFrom(new Point64(ray.SwitchX / Accuracy, ray.SwitchY / Accuracy), Math.Atan2(dy, dx));
+        if (hull > 0 && !ray.CapAlongPath)
+            ray.CapDistance = Math.Max(end - (length - Math.Min(hull, length)) * (end - s) / length, ray.ExitDistance);
     }
 
     // The anchor path field over the whole build, its window's bottom moving in the ladder's own step at the probe

@@ -84,6 +84,13 @@ public class Ray
     public double WalkEndDistance = double.NaN, WalkEndDepth = double.NaN;
 
     /// <summary>
+    /// The walk as it went, unsimplified: per slice it stepped onto, where along the ray its pivot stood and how deep -
+    /// the wall's near face. What the depth past the exit is read along - see GridRayCaster.WallDepthAt. Null for a
+    /// ray that was not walked.
+    /// </summary>
+    internal (double Distance, double Depth)[]? WalkPath;
+
+    /// <summary>
     /// The cap node: where the cantilever's curling part ends, from the analysis point. That is where the
     /// unidirectional walk - which stops at its first bend - exceeds the contour bound - how far the point's contour reaches in this ray's direction,
     /// past which the walk carries on under powder - but not before the ray's exit: max(min(walk length, contour
@@ -91,6 +98,24 @@ public class Ray
     /// other ray that was not walked, whose lever ends before its exit anyway.
     /// </summary>
     public double CapDistance = double.PositiveInfinity;
+
+    /// <summary>
+    /// Whether CapDistance is where a completion's path first passes under the top layer with a gap - see
+    /// ParallelStabilityAnalyser.SwitchAiming.Aimed - which the re-read from its switch point keeps.
+    /// </summary>
+    internal bool CapAlongPath;
+
+    /// <summary>
+    /// For a completion not aimed at its path anchor: its depth profile past its switch point along its path as walked -
+    /// see ParallelStabilityAnalyser.SwitchAiming.WalkedProfile - which the re-read from its switch point takes in place
+    /// of the straight line to its anchor. Null otherwise.
+    /// </summary>
+    internal (double Distance, double Depth)[]? PathProfile;
+
+    /// <summary>
+    /// Whether the completion has been re-read from its switch point - see ParallelStabilityAnalyser.ReadCompletionFromSwitch.
+    /// </summary>
+    internal bool ReadFromSwitch;
 
     /// <summary>
     /// The cantilever's depth profile between the tip and the ray's own end point, instead of a straight taper
@@ -144,9 +169,22 @@ public class Ray
     /// <summary>
     /// For a ray switched to an anchor path: how far along the ray it switches, mm, and where its path reaches the
     /// window's bottom - its path anchor, the centre of that anchor path field cell, mm. NaN on a ray that does not
-    /// switch, and the anchor NaN where it is not known - see ParallelStabilityAnalyser.AimAtPathAnchor.
+    /// switch, and the anchor NaN where it is not known - see ParallelStabilityAnalyser.AimAtPathAnchor. A cantilever
+    /// aimed at its anchor measures the switch along A-E, as all its distances.
     /// </summary>
     public double SwitchAt = double.NaN, PathAnchorX = double.NaN, PathAnchorY = double.NaN;
+
+    /// <summary>
+    /// For a ray switched to an anchor path: the switch point S itself, mm, and the cantilever's depth there - what
+    /// ParallelStabilityAnalyser.ReadCompletionFromSwitch reads the completion from. NaN on a ray that does not switch.
+    /// </summary>
+    public double SwitchX = double.NaN, SwitchY = double.NaN, SwitchDepth = double.NaN;
+
+    /// <summary>
+    /// For a ray switched to an anchor path: the field its path was taken in - the top layer's, or for a walk's end
+    /// below it, the field of the layer there - whose window bottom its anchor is a cell of.
+    /// </summary>
+    internal StabilityAnalysis.AnchorPathField.LayerDistances? PathField;
 
     /// <summary>A copy of the ray, its arrays shared: what a candidate switch is completed on - see
     /// ParallelStabilityAnalyser.SwitchDirectRays.</summary>

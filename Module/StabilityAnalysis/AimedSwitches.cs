@@ -17,6 +17,8 @@ public partial class ParallelStabilityAnalyser
         if (double.IsPositiveInfinity(distance))
             return;
         switched.SwitchAt = at;
+        (switched.SwitchX, switched.SwitchY) = (sx, sy);
+        switched.PathField = field;
         if (distance < cellMm)
             (switched.PathAnchorX, switched.PathAnchorY) = (sx, sy);
         else if (field.AnchorNear(sx, sy) is { } anchor)
@@ -52,7 +54,10 @@ public partial class ParallelStabilityAnalyser
         /// otherwise count twice. Of two such options of different rays, the one that alone leaves the lower
         /// deflection stays, of two alike the one turned least from its own ray. An option within half a step of a
         /// direct ray other than its own goes where that ray alone leaves no higher deflection, the direction having
-        /// its cantilever already; where the option is the better one, both stay. A direct ray running along a thin
+        /// its cantilever already; where the option is the better one, both stay. The option is judged there as it will
+        /// stand, re-read from its switch: on its ramp to probe depth at E it came out stiffer than the ray beside it,
+        /// re-read softer, and on the 2mm wide knee two such options beside the ray straight back took the point 7%
+        /// above the ray alone. A direct ray running along a thin
         /// wall's flared top, over skin alone, otherwise stood for its direction while the switches beside it went down
         /// the wall: on the DAP demo print a point on such a fin read 13.2 instead of 0.047. Leaving the ray out instead
         /// took the solid and hollow cones' low points 2-5 points further from the FE. A ray short of probe depth with an
@@ -60,8 +65,10 @@ public partial class ParallelStabilityAnalyser
         /// </summary>
         /// <param name="rays">The point's rays, in the order their groups are aimed.</param>
         /// <param name="contribution">A cantilever's share of the point's system - see SwitchesByDeflection.</param>
+        /// <param name="reread">Re-reads an option from its switch - see ParallelStabilityAnalyser.ReadCompletionFromSwitch.</param>
         public List<SwitchGroup> Aim(List<SwitchGroup> groups, Dictionary<Ray, int> groupOf, IReadOnlyList<Ray> rays,
-            PointRays point, Func<double, double> contourBound, Func<FactorizedRay, (double[] stiffness, double[] load)> contribution)
+            PointRays point, Func<double, double> contourBound, Func<FactorizedRay, (double[] stiffness, double[] load)> contribution,
+            Action<Ray> reread)
         {
             var aimed = new Dictionary<int, List<Ray>>();
             var own = new Dictionary<int, double>();
@@ -106,31 +113,58 @@ public partial class ParallelStabilityAnalyser
             var aloneDirect = new Dictionary<Ray, double>(ReferenceEqualityComparer.Instance);
             double AloneDirect(Ray d) => aloneDirect.TryGetValue(d, out double w) ? w : aloneDirect[d] = Alone(d);
             foreach (var (g1, r1) in all)
-                if (point.Rays.Any(d => !ReferenceEquals(d, groups[g1].Default) && Off(r1.Orientation, d.Orientation) < halfStep
-                                        && !(alone[r1] < AloneDirect(d))))
+            {
+                var beside = point.Rays.Where(d => !ReferenceEquals(d, groups[g1].Default)
+                                                   && Off(r1.Orientation, d.Orientation) < halfStep).ToList();
+                if (beside.Count == 0)
+                    continue;
+                reread(r1);
+                double alone1 = Alone(r1);
+                if (beside.Any(d => !(alone1 < AloneDirect(d))))
                     drop.Add(r1);
+            }
 
             return groups.Select((group, g) => new SwitchGroup(group.Default,
                 aimed[g].Where(r => !drop.Contains(r)).ToList(), group.Default == null)).ToList();
         }
 
         /// <summary>
-        /// A switch option as its cantilever: aimed from A at its path anchor E where Reaims says the path runs on down
-        /// a shell, its profile mapped onto A-E by how far each point has come toward E - see TowardAnchor - and its
-        /// exit and curl cap taken along A-E; otherwise as it is, along its own ray to the switch and on along its
-        /// path - a pin, or a body the path curves round. One with E within a cell of A also stays as it is.
+        /// A switch option as its cantilever: aimed from A at its path anchor E where its path runs on down a shell -
+        /// without a gap at its end, see GapAtEnd - its profile mapped onto A-E by how far each point has come toward E -
+        /// see TowardAnchor - and its exit and curl cap taken along A-E; otherwise as it is, along its own ray to the
+        /// switch and on along its path - a pin, or a body the path curves round. One with E within a cell of A also stays
+        /// as it is, and so does one whose path comes back toward A - see ComesBackToA. One left as it is whose path ends
+        /// under the top layer with a gap - see GapAtEnd - curls along the
+        /// path out to where that gap begins - see FirstGap: up to there the path is one beam with the top layer. A ray
+        /// out through a wedge's side face, its path running back through the wedge to a pin, curled only out to the face
+        /// and was stiff without load.
         /// </summary>
         private Ray Aimed(Ray option, Point64 origin, Func<double, double> contourBound)
         {
-            if (double.IsNaN(option.PathAnchorX) || !Reaims(option))
+            if (double.IsNaN(option.PathAnchorX))
                 return option;
             double ax = origin.X * Accuracy, ay = origin.Y * Accuracy;
             double dx = option.PathAnchorX - ax, dy = option.PathAnchorY - ay;
-            if (Math.Sqrt(dx * dx + dy * dy) < _settings.AnchorPathCellMm)
+            double fromA = Math.Sqrt(dx * dx + dy * dy);
+            if (fromA < _settings.AnchorPathCellMm)
                 return option;
+            (List<(double depth, double x, double y)> cells, int under)? walked = null;
+            (List<(double depth, double x, double y)> cells, int under) Walked() =>
+                walked ??= double.IsNaN(option.SwitchX) ? (new(), 0) : PathFrom(option);
+            List<(double depth, double x, double y)> Under() => Walked().cells.GetRange(0, Walked().under);
+            bool gapAtEnd = GapAtEnd(option, Under);
             double theta = Math.Atan2(dy, dx);
-            if (TowardAnchor(option, ax, ay, theta) is not { } aimed)
+            if (gapAtEnd || ComesBackToA(option, ax, ay, Walked().cells) || TowardAnchor(option, ax, ay, theta) is not { } aimed)
+            {
+                if (gapAtEnd && Under().Count > 0)
+                {
+                    double end = option.WalkProfile is { Length: > 0 } profile ? profile[^1].Distance : option.EndDistance;
+                    option.CapDistance = Math.Min(end, Math.Max(option.SwitchAt + FirstGap(Under()), option.ExitDistance));
+                    option.CapAlongPath = true;
+                }
+                option.PathProfile = WalkedProfile(option, Walked().cells);
                 return option;
+            }
             // where the top layer ends and the curl stops are not mapped: an option's oblique chord through a ring stays
             // in it far longer than A-E does
             aimed.ExitDistance = _grid.ExitAlong(origin, theta, _topLayer);
@@ -140,18 +174,18 @@ public partial class ParallelStabilityAnalyser
         }
 
         /// <summary>
-        /// Whether an option is aimed at its path anchor E. With E in the top layer, where the material under it reaches
-        /// the probe depth: anywhere in E's cell or the cells around it - E is only known to its cell, and the field's
-        /// cells take in what only touches them - read off the depth map at its own resolution. A pin or a wall under an
-        /// overhang ends at E without reaching down there, and the path to it curves round. With E outside the top
-        /// layer, where its paths leave the top layer at its edge toward E - a shell carrying them on down - and not
-        /// through one spot inside it, a pin's or strut's top - see AnchorPathField.LayerDistances.DepartsAtEdge. A
-        /// window of one layer has nothing under its top to tell them apart: aimed.
+        /// Whether an option's path ends under the top layer with a gap between - a pin or a wall under an overhang, or a
+        /// pin leaning away under it - so that it is not aimed at its path anchor E. With E in the top layer, where the
+        /// material under it does not reach the probe depth anywhere in E's cell or the cells around it - E is only known
+        /// to its cell, and the field's cells take in what only touches them - read off the depth map at its own
+        /// resolution: the path to it curves round. With E outside the top layer, where its path has the gap near its end
+        /// under the top layer - see PathFrom, EndLooked and GapAround: not a shell carrying it on down. A window of one
+        /// layer has nothing under its top to tell them apart: no gap.
         /// </summary>
-        private bool Reaims(Ray option)
+        private bool GapAtEnd(Ray option, Func<List<(double depth, double x, double y)>> path)
         {
             if (_fields.Count < 2)
-                return true;
+                return false;
             var top = _fields[^1];
             double ex = option.PathAnchorX, ey = option.PathAnchorY;
             if (!float.IsPositiveInfinity(top.DistanceAt(ex, ey)))
@@ -169,9 +203,176 @@ public partial class ParallelStabilityAnalyser
                             deepest = Math.Max(deepest, _grid.DepthAt(ex + ((i + 0.5) / n - 0.5) * across, ey + ((j + 0.5) / n - 0.5) * across));
                     _depthAround[key] = deepest;
                 }
-                return deepest >= _grid.DeepestLevelDepth - RayGeometry.SliceContactToleranceMm;
+                return deepest < _grid.DeepestLevelDepth - RayGeometry.SliceContactToleranceMm;
             }
-            return top.DepartsAtEdge(ex, ey) == true;
+            var way = path();
+            if (way.Count == 0)
+                return false;
+            var (along, sideways) = Lengths(way);
+            int k = EndLooked(along, sideways);
+            return way[k].depth > 0 && GapAround(way[k].depth, way[k].x, way[k].y);
+        }
+
+        // Whether an option's path comes back toward the analysis point A: somewhere closer to A than ComesBackShare of
+        // its switch point S's distance less a cell of the field, which knows the path to its cells' centres only. Aimed
+        // at E, the way from A to S would come to nothing: on a wedge, a ray to the top of a pin that leans back past A
+        // toward its foot became a lever of a few mm reaching probe depth.
+        private bool ComesBackToA(Ray option, double ax, double ay, List<(double depth, double x, double y)> path)
+        {
+            if (double.IsNaN(option.SwitchX))
+                return false;
+            double closer = ComesBackShare * (Math.Sqrt(Math.Pow(option.SwitchX - ax, 2) + Math.Pow(option.SwitchY - ay, 2)) - _settings.AnchorPathCellMm);
+            foreach (var (_, x, y) in path)
+                if (Math.Sqrt((x - ax) * (x - ax) + (y - ay) * (y - ay)) < closer)
+                    return true;
+            return false;
+        }
+
+        // How close to A, as a share of its switch point's distance less a cell, an option's path may come and still be
+        // aimed at its path anchor.
+        private const double ComesBackShare = 0.9;
+
+        // How far short of the path a column may stop and still count as reaching it: under two layers.
+        private const double ColumnReachToleranceMm = 0.05;
+
+        // Where along its way under the top layer a path is looked at for a gap at its end: short of the last cell, which
+        // only just lies under the layer's edge - a little of a gap there is no matter.
+        private const double GapCheckShareOfWay = 0.95;
+
+        // The cell of a path its end is looked at: GapCheckShareOfWay along it, sideways and down, but at least a cell
+        // sideways before its last, which the field takes in where the top layer only touches it - where it runs that far.
+        private int EndLooked(double[] along, double[] sideways)
+        {
+            int k = Array.FindIndex(along, l => l >= GapCheckShareOfWay * along[^1] - 1e-9);
+            if (sideways[^1] >= _settings.AnchorPathCellMm)
+                while (k > 0 && sideways[^1] - sideways[k] < _settings.AnchorPathCellMm)
+                    k--;
+            return k;
+        }
+
+        /// <summary>
+        /// An option's path, followed from its switch point S down toward its anchor across the saved layers' fields, in
+        /// each to where it drops to the next - see AnchorPathField.LayerDistances.WayAcross - from the field the path
+        /// starts in down to probe depth: per cell, its depth below the top layer and its centre, mm; and how many of its
+        /// cells come before it leaves the top layer's contour - the first below the top layer where the top layer has
+        /// no cell.
+        /// </summary>
+        private (List<(double depth, double x, double y)> cells, int under) PathFrom(Ray option)
+        {
+            var top = _fields[^1];
+            int i = _fields.Count - 1;
+            if (option.PathField != null)
+                for (int j = 0; j < _fields.Count; j++)
+                    if (ReferenceEquals(_fields[j], option.PathField))
+                        i = j;
+            double probe = _grid.DeepestLevelDepth;
+            double x = option.SwitchX, y = option.SwitchY;
+            var path = new List<(double depth, double x, double y)>();
+            int under = -1;
+            for (; i >= 0; i--)
+            {
+                var field = _fields[i];
+                double depth = top.Height - field.Height;
+                if (depth > probe + RayGeometry.SliceContactToleranceMm)
+                    break;
+                var way = field.WayAcross(x, y, i > 0 ? _fields[i - 1] : null);
+                if (way.Count == 0)
+                    break;
+                foreach (var (px, py) in way)
+                {
+                    if (under < 0 && depth > 0 && !top.HasCell(px, py))
+                        under = path.Count;
+                    path.Add((depth, px, py));
+                }
+                (x, y) = way[^1];
+            }
+            return (path, under < 0 ? path.Count : under);
+        }
+
+        /// <summary>
+        /// A completion's depth profile past its switch point S along its path as walked, for the re-read from S in place
+        /// of the straight line to its anchor - see ParallelStabilityAnalyser.ReadCompletionFromSwitch: per cell where
+        /// along the lever - its length sideways from S, stretched onto the path's own length on the lever - and how
+        /// deep, the path's depth below the top layer but no shallower than the cantilever at S; down to probe depth at
+        /// the path's end. A path out of a wedge's side face back through the wedge to a pin runs as shallow as the wedge
+        /// to the pin's top, where the straight line to the pin's foot crossed only powder, bridged straight down. Null
+        /// where there is no path.
+        /// </summary>
+        private (double Distance, double Depth)[]? WalkedProfile(Ray option, List<(double depth, double x, double y)> path)
+        {
+            if (path.Count == 0 || option.WalkProfile is not { Length: > 0 } profile || double.IsNaN(option.SwitchAt))
+                return null;
+            var (_, sideways) = Lengths(path);
+            double s = option.SwitchAt, end = profile[^1].Distance, probe = _grid.DeepestLevelDepth;
+            double stretch = sideways[^1] > 0 ? (end - s) / sideways[^1] : 0;
+            double atS = double.IsNaN(option.SwitchDepth) ? 0 : option.SwitchDepth;
+            var nodes = new List<(double Distance, double Depth)>();
+            foreach (var (k, cell) in path.Select((c, k) => (k, c)))
+            {
+                var node = (s + sideways[k] * stretch, Math.Min(probe, Math.Max(atS, cell.depth)));
+                // a run straight down or straight along needs its ends only
+                if (nodes.Count >= 2 && (node.Item1 == nodes[^1].Distance && node.Item1 == nodes[^2].Distance
+                                         || node.Item2 == nodes[^1].Depth && node.Item2 == nodes[^2].Depth))
+                    nodes[^1] = node;
+                else
+                    nodes.Add(node);
+            }
+            if (nodes[^1].Depth < probe)
+                nodes.Add((end, probe));
+            return nodes.ToArray();
+        }
+
+        // A path's length so far at each of its cells, sideways and down, and sideways alone.
+        private static (double[] along, double[] sideways) Lengths(List<(double depth, double x, double y)> path)
+        {
+            var along = new double[path.Count];
+            var sideways = new double[path.Count];
+            for (int k = 1; k < path.Count; k++)
+            {
+                double dx = path[k].x - path[k - 1].x, dy = path[k].y - path[k - 1].y, dz = path[k].depth - path[k - 1].depth;
+                along[k] = along[k - 1] + Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                sideways[k] = sideways[k - 1] + Math.Sqrt(dx * dx + dy * dy);
+            }
+            return (along, sideways);
+        }
+
+        /// <summary>
+        /// Where a path with a gap between the top layer and its end first has one, how far from its start, sideways only,
+        /// mm: by halving the stretch from the start, without a gap, to where its end was looked at - GapCheckShareOfWay
+        /// along it, sideways and down - its middle first, then the middle of the half toward the start where that has a
+        /// gap, else of the half toward the end - StabilityAnalysisSettings.GapCheckBisections times - see GapAround. A
+        /// connection with gaps only between the points looked at counts as solid.
+        /// </summary>
+        private double FirstGap(List<(double depth, double x, double y)> path)
+        {
+            var (along, sideways) = Lengths(path);
+            int first = EndLooked(along, sideways);
+            double clear = 0, gapAt = along[first];
+            for (int b = 0; b < _settings.GapCheckBisections; b++)
+            {
+                double middle = 0.5 * (clear + gapAt);
+                int k = Array.FindIndex(along, l => l >= middle - 1e-9);
+                if (path[k].depth > 0 && GapAround(path[k].depth, path[k].x, path[k].y))
+                    (gapAt, first) = (middle, k);
+                else
+                    clear = middle;
+            }
+            return sideways[first];
+        }
+
+        // Whether the path at a cell of the layer a depth below the top one, centred at (px, py), has a gap above it: in
+        // the cell or the cells around it - the field knows the path to its cell only, and a pin's section reaches into
+        // the next one; on a wedge, where it stands at the free edge, its half under the edge - see
+        // GridRayCaster.GapUnderTop.
+        private bool GapAround(double depth, double px, double py)
+        {
+            int layer = _grid.LayerAtDepth(depth);
+            double cell = _settings.AnchorPathCellMm;
+            for (int a = -1; a <= 1; a++)
+                for (int b = -1; b <= 1; b++)
+                    if (_grid.GapUnderTop(layer, px + a * cell, py + b * cell, cell, _settings.DepthGridCellMm, ColumnReachToleranceMm))
+                        return true;
+            return false;
         }
     }
 
@@ -200,6 +401,7 @@ public partial class ParallelStabilityAnalyser
         var aimed = option.Copy();
         MapDistances(aimed, x => x <= s ? Progress(x) : atSwitch + (x - s) * (total - atSwitch) / (pathEnd - s));
         aimed.Orientation = theta;
+        aimed.SwitchAt = atSwitch;
         // the completed path's last two points, its end at the ramped depth and the step down to probe depth there:
         // the ramp goes straight to probe depth at E
         if (aimed.WalkProfile is { Length: >= 2 } profile)

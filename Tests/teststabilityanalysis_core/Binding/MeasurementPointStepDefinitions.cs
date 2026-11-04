@@ -60,6 +60,38 @@ namespace TestStabilityAnalysis
             }
         }
 
+        // A feature's direction averages: one point of the model and the FE averaged over a ring's directions.
+        private static readonly Dictionary<string, List<(string Name, string[] Members, bool InFit, double? MaxOff)>> AveragesOfFeature
+            = new Dictionary<string, List<(string, string[], bool, double?)>>();
+
+        /// <summary>
+        /// Points averaged over the directions of a ring - "of" lists the directions, each a point named
+        /// name@direction - and held to the reference as one point: the model and the FE each averaged. On an
+        /// axisymmetric part the directions are one case; the FE mesh, aligned with x and y, reads them apart, by up
+        /// to half on the coarse mesh. The directions themselves are listed with fit = no and no limit of their own.
+        /// </summary>
+        [Given(@"the direction averages")]
+        public void GivenTheDirectionAverages(Table table)
+        {
+            lock (Requested)
+            {
+                string title = _feature.FeatureInfo.Title;
+                if (AveragesOfFeature.ContainsKey(title))
+                    return;
+                AveragesOfFeature[title] = table.Rows.Select(row =>
+                {
+                    string name = row["name"].Trim();
+                    var members = row["of"].Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(d => $"{name}@{d}").ToArray();
+                    foreach (var m in members)
+                        Assert.That(Requested.TryGetValue(m, out var p) && p.Reference.HasValue && !p.InFit && !p.MaxOff.HasValue, Is.True,
+                            $"'{m}' of the direction average '{name}' is not a point with a reference, fit = no and no limit of its own");
+                    string maxOff = row["max off"].Trim();
+                    return (name, members, row["fit"].Trim().ToLowerInvariant() != "no",
+                        maxOff.Length > 0 ? ParseTolerance(maxOff) : (double?)null);
+                }).ToList();
+            }
+        }
+
         internal static double Parse(string text) =>
             double.Parse(text.Trim(), System.Globalization.CultureInfo.InvariantCulture);
 
@@ -198,6 +230,12 @@ namespace TestStabilityAnalysis
                 .Where(p => p.Reference.HasValue)
                 .Select(p => (computed: Get(p.Name).Deformation, reference: p.Reference!.Value, p.Name, p.InFit, p.MaxOff))
                 .ToList();
+            List<(string Name, string[] Members, bool InFit, double? MaxOff)>? averages;
+            lock (Requested)
+                AveragesOfFeature.TryGetValue(_feature.FeatureInfo.Title, out averages);
+            foreach (var (name, members, inFit, maxOff) in averages ?? new())
+                all.Add((members.Average(m => Get(m).Deformation), members.Average(m => Requested[m].Reference!.Value),
+                    name, inFit, maxOff));
             var pairs = all.Where(t => t.InFit).ToList();
             Assert.That(pairs, Is.Not.Empty, "no measurement point of this feature carries a reference value and takes part in the fit");
 

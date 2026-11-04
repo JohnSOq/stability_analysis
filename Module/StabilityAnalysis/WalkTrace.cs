@@ -65,6 +65,7 @@ internal sealed class WalkTrace
     {
         ray.ReachedDepth = Math.Max(ray.MaxDepth, LevelAtOrAbove(levelDepths, Depth));
         (ray.WalkEndDistance, ray.WalkEndDepth) = (Entry, Depth);
+        ray.WalkPath = _points.ToArray();
         // Only a walk that actually carried the pivot further out than the ray's own lever lengthens the
         // cantilever. A wall that falls straight down keeps its entry where it was and is left alone.
         bool lengthens = Depth > ray.MaxDepth + RayGeometry.SliceContactToleranceMm && Entry > ray.CappedAnchorDistance + RayGeometry.SliceContactToleranceMm;

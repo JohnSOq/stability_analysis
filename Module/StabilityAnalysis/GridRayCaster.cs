@@ -803,6 +803,55 @@ public sealed class GridRayCaster
         return lo;
     }
 
+    /// <summary>The raw layer nearest a depth below the top layer, mm.</summary>
+    internal int LayerAtDepth(double depthMm)
+    {
+        if (!(depthMm > 0))
+            return _layer;
+        // the deepest-numbered layer at least that deep: depth falls as the layer rises
+        int lo = 0, hi = _layer;
+        if (DepthOfLayer(0) < depthMm)
+            return 0;
+        while (lo < hi)
+        {
+            int mid = (lo + hi + 1) / 2;
+            if (DepthOfLayer(mid) >= depthMm) lo = mid; else hi = mid - 1;
+        }
+        return lo < _layer && depthMm - DepthOfLayer(lo + 1) < DepthOfLayer(lo) - depthMm ? lo + 1 : lo;
+    }
+
+    // GapUnderTop's answers for this layer's analysis, by the cell's layer and centre in quarter cells.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(int layer, int x, int y), bool> _gapsUnderTop = new();
+
+    /// <summary>
+    /// Whether a square cell of a raw layer, centred at (cx, cy) mm, has material under the top layer with a gap between:
+    /// read on the layers' boundaries every stepMm across it, a point where the layer has material, inside the top
+    /// layer's outline, where the material from the top layer down stops more than toleranceMm short of the layer - see
+    /// ExactRunAt. Where the depth map's level already reaches the layer, so does the column. Kept for the layer's
+    /// analysis: the paths of neighbouring points run down the same cells.
+    /// </summary>
+    internal bool GapUnderTop(int layer, double cxMm, double cyMm, double cellMm, double stepMm, double toleranceMm) =>
+        _gapsUnderTop.GetOrAdd((layer, (int)Math.Round(cxMm / cellMm * 4), (int)Math.Round(cyMm / cellMm * 4)), _ =>
+        {
+            double layerDepth = DepthOfLayer(layer);
+            int n = Math.Max(1, (int)Math.Ceiling(cellMm / stepMm - 1e-9));
+            for (int a = 0; a < n; a++)
+                for (int b = 0; b < n; b++)
+                {
+                    double qx = cxMm + ((a + 0.5) / n - 0.5) * cellMm, qy = cyMm + ((b + 0.5) / n - 0.5) * cellMm;
+                    double x = qx / _mmPerUnit, y = qy / _mmPerUnit;
+                    if (!_layerGrid(layer).Inside(x, y))
+                        continue;
+                    double level = DepthAt(qx, qy);
+                    if (level > 0 && level >= layerDepth - toleranceMm || !_layerGrid(_layer).Inside(x, y))
+                        continue;
+                    int bottom = _layer - ExactRunAt(x, y, cap: _layer - layer + 1) + 1;
+                    if (bottom > layer && layerDepth - DepthOfLayer(bottom) > toleranceMm)
+                        return true;
+                }
+            return false;
+        });
+
     /// <summary>The depth of a ladder level by its index, deepest first; 0 for the index past the last, none.</summary>
     public double LevelDepth(int level) => level < _levelDepth.Length ? _levelDepth[level] : 0;
 
@@ -822,17 +871,38 @@ public sealed class GridRayCaster
     /// material running out beside that one is none.
     /// </param>
     internal List<(double distance, double depth)> DepthMaximaAlong(Point64 origin, double orientation, double exitMm, double stepMm,
-        bool onMaterial = false)
+        bool onMaterial = false) => DepthMaximaAlong(origin, orientation, exitMm, stepMm, out _, onMaterial);
+
+    /// <param name="atExit">
+    /// The stretch the depth peaks in at the exit, the material running out there: risen into, and still at its top
+    /// where the ray leaves the material for good. Not one of the maxima; null where the depth falls before the exit.
+    /// </param>
+    /// <param name="pastExit">
+    /// For a ray that walked down a wall: the depth past the exit, out to endMm - see WallDepthAt - NaN where there is
+    /// none to read. The ray's maxima then run on over the wall as over the top layer, and a support under the wall is
+    /// one where it would be under a solid part. Every sample without material is skipped rather than read as a fall:
+    /// the top layer's edge at the exit, where the wall carries on, is no maximum.
+    /// </param>
+    internal List<(double distance, double depth)> DepthMaximaAlong(Point64 origin, double orientation, double exitMm, double stepMm,
+        out (double distance, double depth)? atExit, bool onMaterial = false, Func<double, double>? pastExit = null, double endMm = double.NaN)
     {
         var (dx, dy) = RayDirection(orientation);
         var maxima = new List<(double, double)>();
         double previous = -1, plateauStart = 0;
         bool rising = false;
-        for (double t = 0; t <= exitMm; t += stepMm)
+        atExit = null;
+        double Depth(double t) => pastExit != null && t > exitMm ? pastExit(t)
+            : DepthNear(origin.X + dx * t / _mmPerUnit, origin.Y + dy * t / _mmPerUnit);
+        double last = pastExit != null ? endMm : exitMm;
+        for (double t = 0; t <= last; t += stepMm)
         {
-            double depth = DepthNear(origin.X + dx * t / _mmPerUnit, origin.Y + dy * t / _mmPerUnit);
+            double depth = Depth(t);
+            if (pastExit != null && !(depth > 0) && t > 0)
+                continue;
             if (onMaterial && depth <= 0 && t > 0)
                 break;
+            if (depth > 0)
+                atExit = null; // the material goes on: any stretch that ran out before was no exit
             if (t > 0 && depth > previous + 1e-9)
             {
                 plateauStart = EnteredAt(t - stepMm, t, depth);
@@ -842,10 +912,14 @@ public sealed class GridRayCaster
             {
                 if (depth > 0)
                     maxima.Add((plateauStart, previous));
+                else
+                    atExit = (plateauStart, previous);
                 rising = false;
             }
             previous = depth;
         }
+        if (rising && previous > 0)
+            atExit = (plateauStart, previous);
         return maxima;
 
         // Where between two samples the ray first reaches a depth, cell by cell of the depth map: a support's face, not
@@ -857,10 +931,55 @@ public sealed class GridRayCaster
         {
             double cell = _map.Cell * _mmPerUnit;
             for (double u = from + cell; u < to; u += cell)
-                if (DepthNear(origin.X + dx * u / _mmPerUnit, origin.Y + dy * u / _mmPerUnit) >= depth - 1e-9)
+                if (Depth(u) >= depth - 1e-9)
                     return u;
             return to;
         }
+    }
+
+    /// <summary>
+    /// How deep the material under a point past the top layer's exit reaches below the top layer, where a ray walked
+    /// down a wall: the depth map's cell there holds the last layer with material and the run ending in it - the
+    /// column under the wall. Its bottom, read on the ladder as DepthNear reads the top layer's columns: a support
+    /// under the wall reaches deeper than the wall around it. Only where that column runs through the walked wall,
+    /// at wallDepth - the walk's depth there, its pivot on the wall's near face, which on a wall leaning away is the
+    /// column's bottom - within toleranceMm; NaN elsewhere: another body over the wall at that point.
+    /// </summary>
+    internal double WallDepthAt(double xMm, double yMm, double wallDepth, double toleranceMm)
+    {
+        int ix = (int)Math.Floor((xMm / _mmPerUnit - _map.OriginX) / _map.Cell);
+        int iy = (int)Math.Floor((yMm / _mmPerUnit - _map.OriginY) / _map.Cell);
+        if (ix < 0 || iy < 0 || ix >= _map.Nx || iy >= _map.Ny)
+            return double.NaN;
+        int cell = _map.Cells[_map.Index(ix, iy)];
+        int last = DepthMap.LastOf(cell);
+        if (last < 0 || last >= _layer || DepthOfLayer(last) > wallDepth + toleranceMm
+            || DepthOfLayer(last - DepthMap.RunOf(cell) + 1) < wallDepth - toleranceMm)
+            return double.NaN;
+        // the column's bottom as a run counted from the top layer, as a level's run is
+        int run = _layer - last + DepthMap.RunOf(cell);
+        for (int l = 0; l < _levelRun.Length; l++)
+            if (_levelRun[l] <= run)
+                return _levelDepth[l];
+        return double.NaN;
+    }
+
+    // How far below the top layer a layer lies, mm: between the raw slices around it, the top layer at 0.
+    private double DepthOfLayer(int layer)
+    {
+        double aboveLayer = _layer, aboveDepth = 0;
+        for (int s = _sliceLayer.Length - 1; s >= 0; s--)
+        {
+            if (_sliceLayer[s] == layer)
+                return _sliceDepth[s];
+            if (_sliceLayer[s] < layer)
+            {
+                double share = (aboveLayer - layer) / (aboveLayer - _sliceLayer[s]);
+                return aboveDepth + (_sliceDepth[s] - aboveDepth) * share;
+            }
+            (aboveLayer, aboveDepth) = (_sliceLayer[s], _sliceDepth[s]);
+        }
+        return aboveDepth;
     }
 
     // The depth of the column at a point of the top layer: the deepest ladder level its run reaches, 0 off material.
