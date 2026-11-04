@@ -1236,8 +1236,6 @@ public sealed class GridRayCaster
     public List<PointRays> CastRays(List<Point64> analysisPoints, LayerRegion region, int rayCount)
     {
         var edgeGrid = EdgeGridOf(region);
-        double maxUnits = RayBoundMm / _mmPerUnit;
-        int levels = _levelDepth.Length;
         var results = new List<PointRays>(analysisPoints.Count);
 
         foreach (var origin in analysisPoints)
@@ -1246,36 +1244,51 @@ public sealed class GridRayCaster
             bool originInside = edgeGrid.Inside(origin.X, origin.Y);
             var rays = new List<Ray>(rayCount);
             for (int r = 0; r < rayCount; r++)
-            {
-                double angle = r * Math.PI * 2 / rayCount;
-                var (dx, dy) = RayDirection(angle);
-                double exitUnits = originInside ? edgeGrid.FirstCrossing(origin.X, origin.Y, dx, dy, maxUnits) : 0;
-
-                double exitMm = exitUnits * _mmPerUnit;
-                var entry = new double[levels];
-                Array.Fill(entry, double.PositiveInfinity);
-                int deepest = levels;       // index of the deepest level entered so far; levels = none
-                bool reaches = false;
-                if (exitUnits > 0)
-                    (deepest, reaches) = MarchLevels(origin.X, origin.Y, dx, dy, exitUnits, exitMm, entry, originRun);
-
-                Ray rep;
-                if (deepest < levels && entry[deepest] < exitMm - 1e-9)
-                    rep = new Ray(angle, exitMm, _levelDepth[deepest], entry[deepest],
-                        _levelDepth[deepest] > 0 && reaches);
-                else
-                    rep = new Ray(angle, exitMm, 0, 0);
-                if (rep.MaxDepth <= 0)
-                    rep.MaxDepthReachesExit = false;
-                rep.LevelEntry = entry;
-                rays.Add(rep);
-            }
+                rays.Add(CastRay(edgeGrid, origin, originRun, originInside, r * Math.PI * 2 / rayCount));
 
             double stableDepth = rays.Count == 0 ? 1 : rays.Max(c => c.MaxDepth);
             results.Add(new PointRays(rays, origin, stableDepth));
         }
 
         return results;
+    }
+
+    /// <summary>
+    /// One ray from a point at any angle, cast as a fan's rays are - see CastRays. Taken by an option aimed at its path
+    /// anchor, along its cantilever - see SwitchAiming.
+    /// </summary>
+    internal Ray CastRay(Point64 origin, double angle, LayerRegion region)
+    {
+        var edgeGrid = EdgeGridOf(region);
+        return CastRay(edgeGrid, origin, ExactRunAt(origin.X, origin.Y), edgeGrid.Inside(origin.X, origin.Y), angle);
+    }
+
+    // A ray's top-layer exit, the deepest ladder level it enters before it, where, and whether that level reaches the
+    // exit; and where it enters every other level.
+    private Ray CastRay(EdgeGrid edgeGrid, Point64 origin, int originRun, bool originInside, double angle)
+    {
+        int levels = _levelDepth.Length;
+        var (dx, dy) = RayDirection(angle);
+        double exitUnits = originInside ? edgeGrid.FirstCrossing(origin.X, origin.Y, dx, dy, RayBoundMm / _mmPerUnit) : 0;
+
+        double exitMm = exitUnits * _mmPerUnit;
+        var entry = new double[levels];
+        Array.Fill(entry, double.PositiveInfinity);
+        int deepest = levels;       // index of the deepest level entered so far; levels = none
+        bool reaches = false;
+        if (exitUnits > 0)
+            (deepest, reaches) = MarchLevels(origin.X, origin.Y, dx, dy, exitUnits, exitMm, entry, originRun);
+
+        Ray rep;
+        if (deepest < levels && entry[deepest] < exitMm - 1e-9)
+            rep = new Ray(angle, exitMm, _levelDepth[deepest], entry[deepest],
+                _levelDepth[deepest] > 0 && reaches);
+        else
+            rep = new Ray(angle, exitMm, 0, 0);
+        if (rep.MaxDepth <= 0)
+            rep.MaxDepthReachesExit = false;
+        rep.LevelEntry = entry;
+        return rep;
     }
 
     /// <summary>Where a ray from origin at angle leaves the top layer, mm, as CastRays finds it; 0 from outside it.</summary>

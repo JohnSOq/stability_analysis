@@ -32,6 +32,17 @@ public partial class ParallelStabilityAnalyser
     /// <summary>Where the run spends its time, stage by stage - see PerformanceProfile.</summary>
     public PerformanceProfile Profile { get; } = new();
 
+    /// <summary>
+    /// Only the analysed layers from this height up to AnalyseToHeight get their points analysed, mm. Those below are
+    /// still taken into the depth map and the anchor path field, and the layers above still place their grids, so the
+    /// results are those of the whole run - for a quick look at a few layers of a large part. The others are left
+    /// null and not exported.
+    /// </summary>
+    public double AnalyseFromHeight { get; set; } = double.NegativeInfinity;
+
+    /// <summary>The highest layer analysed, mm - see AnalyseFromHeight. Nothing above it is mapped.</summary>
+    public double AnalyseToHeight { get; set; } = double.PositiveInfinity;
+
     public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings, string folder)
     {
 
@@ -68,7 +79,7 @@ public partial class ParallelStabilityAnalyser
         using (Profile.Measure("point cloud export"))
         {
             ParaViewExporter exporter = new ParaViewExporter();
-            foreach (int i in analysedLayers)
+            foreach (int i in analysedLayers.Where(k => stabilityResults[k] != null))
                 exporter.ExportToCSV(stabilityResults[i], allLayersFile, layers[i].Height, i);
         }
         return stabilityResults.ToList();
@@ -101,6 +112,9 @@ public partial class ParallelStabilityAnalyser
             return edgeGrid;
         });
         EdgeGrid LayerGrid(int j) => (layerGrids.TryGetValue(j, out var held) ? held : layerGrids.GetOrAdd(j, build)).Value;
+        // the layers whose points are analysed; every analysed layer still goes into the anchor path field
+        var allAnalysed = analysedLayers.Where(k => layers[k].Height <= AnalyseToHeight).ToList();
+        analysedLayers = allAnalysed.Where(k => layers[k].Height >= AnalyseFromHeight).ToList();
         int done = 0, reportEvery = Math.Max(1, analysedLayers.Count / 40);
         var watch = System.Diagnostics.Stopwatch.StartNew();
         Console.WriteLine($"analysing {analysedLayers.Count} of {layers.Count} layers on a {map.Nx} x {map.Ny} depth grid " +
@@ -125,7 +139,7 @@ public partial class ParallelStabilityAnalyser
             {
                 try
                 {
-                    foreach (int i in analysedLayers)
+                    foreach (int i in allAnalysed)
                     {
                         using (Profile.Measure("anchor path field add (ahead)"))
                             field.Add(clipperLayers[i], layers[i].Height);
@@ -197,17 +211,18 @@ public partial class ParallelStabilityAnalyser
                 }
                 if (fieldAhead != null)
                     using (Profile.Measure("anchor path field wait"))
-                    {
-                        if (!fieldLayers.TryTake(out var newest, Timeout.Infinite))
+                        do // the fields of the layers left out, up to this one's
                         {
-                            fieldAhead.Wait(); // throws what stopped it
-                            throw new InvalidOperationException("The anchor path field stopped short of the analysed layers.");
-                        }
-                        savedFields.Add(newest);
-                        // down to the last one at or below probe depth under the newest
-                        while (savedFields.Count > 1 && savedFields[1].Height <= newest.Height - settings.ProbeWindowMm)
-                            savedFields.RemoveAt(0);
-                    }
+                            if (!fieldLayers.TryTake(out var newest, Timeout.Infinite))
+                            {
+                                fieldAhead.Wait(); // throws what stopped it
+                                throw new InvalidOperationException("The anchor path field stopped short of the analysed layers.");
+                            }
+                            savedFields.Add(newest);
+                            // down to the last one at or below probe depth under the newest
+                            while (savedFields.Count > 1 && savedFields[1].Height <= newest.Height - settings.ProbeWindowMm)
+                                savedFields.RemoveAt(0);
+                        } while (savedFields[^1].Height < layers[i].Height);
                 var anchorPaths = fieldAhead != null ? savedFields : null;
                 int nextAnalysed = done + 1 < analysedLayers.Count ? analysedLayers[done + 1] : i;
                 stabilityResults[i] = AnalysePreparedLayer(prepared, settings, grid, anchorPaths,
@@ -615,8 +630,17 @@ public partial class ParallelStabilityAnalyser
                     groupOf[point.Rays[index]] = groups.Count;
                     groups.Add(new SwitchGroup(point.Rays[index], options));
                 }
+                Ray CastAt(double angle)
+                {
+                    var cast = grid.CastRay(point.AnalysisPoint, angle, topLayerRegion);
+                    cast.CappedAnchorDistance = Math.Min(cast.AnchorDistance, settings.AnchorDistanceCapMm);
+                    var single = new List<PointRays> { new(new List<Ray> { cast }, point.AnalysisPoint, point.StableDepth) };
+                    grid.ResolveRampEndDepths(single);
+                    grid.WalkDownTiltedWalls(single, new List<Path64> { contourPaths[k] }, ConnectivityLayerDistanceMm);
+                    return cast;
+                }
                 groups = aiming.Aim(groups, groupOf, pointRays[k].Rays, point, o => ContourBound(k, o), Contribution,
-                    r => ReadCompletionFromSwitch(r, grid, settings, (from, o) => HullExit(k, from, o)));
+                    r => ReadCompletionFromSwitch(r, grid, settings, (from, o) => HullExit(k, from, o)), CastAt);
                 var inSpider = new HashSet<Ray>(point.Rays, ReferenceEqualityComparer.Instance);
 
                 // a switched direct ray's switch comes after the point's own rays, as its alternative did before

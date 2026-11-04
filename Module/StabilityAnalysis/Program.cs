@@ -3,13 +3,23 @@ using StabilityAnalysis;
 
 
 // --to-height <mm> anywhere in the arguments: analyse only the layers up to that height - for a quick check of a
-// large part. The layers below are all the analysis looks at, so the results there are those of the whole run.
+// large part. The layers below are all the analysis looks at, and the whole part still places the grids, so the
+// results there are those of the whole run.
 double toHeight = double.PositiveInfinity;
 int toHeightAt = Array.IndexOf(args, "--to-height");
 if (toHeightAt >= 0 && toHeightAt + 1 < args.Length)
 {
     toHeight = double.Parse(args[toHeightAt + 1], System.Globalization.CultureInfo.InvariantCulture);
     args = args.Where((_, k) => k != toHeightAt && k != toHeightAt + 1).ToArray();
+}
+// --from-height <mm>: analyse the points only of the layers from that height up. The layers below are still mapped,
+// so with --to-height a few layers anywhere in the part give the results of the whole run.
+double fromHeight = double.NegativeInfinity;
+int fromHeightAt = Array.IndexOf(args, "--from-height");
+if (fromHeightAt >= 0 && fromHeightAt + 1 < args.Length)
+{
+    fromHeight = double.Parse(args[fromHeightAt + 1], System.Globalization.CultureInfo.InvariantCulture);
+    args = args.Where((_, k) => k != fromHeightAt && k != fromHeightAt + 1).ToArray();
 }
 
 // The surface's height resolution in mm, when given after the STL; otherwise SurfaceExporter.DefaultHeightResolutionMm.
@@ -28,19 +38,22 @@ if (args.Length >= 4 && args[0] == "--surface")
 
 if (args.Length <2)
 {
-    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--to-height <mm>]");
+    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>]");
     Console.WriteLine("       StabilityAnalysis --surface <part.stl> <wholeJob.csv> <out.vtp> [<height resolution mm>] [<layers.cli>]");
     return;
 }
 
-ParallelStabilityAnalyser analyser = new ParallelStabilityAnalyser();
+ParallelStabilityAnalyser analyser = new ParallelStabilityAnalyser { AnalyseFromHeight = fromHeight };
 var profile = analyser.Profile;
 CliFile cliFile;
 using (profile.Measure("import CLI"))
     cliFile = CliImporter.Import(args[0]);
-IReadOnlyList<PolylineLayer> layers = cliFile.Layers.TakeWhile(layer => layer.Height <= toHeight).ToList();
-if (layers.Count < cliFile.Layers.Count)
-    Console.WriteLine($"analysing up to {toHeight} mm: {layers.Count} of {cliFile.Layers.Count} layers");
+// all of them, for the grids to lie where they do for the whole part
+IReadOnlyList<PolylineLayer> layers = cliFile.Layers;
+analyser.AnalyseToHeight = toHeight;
+if (double.IsFinite(toHeight) || double.IsFinite(fromHeight))
+    Console.WriteLine($"analysing from {fromHeight} to {toHeight} mm: " +
+                      $"{layers.Count(layer => layer.Height >= fromHeight && layer.Height <= toHeight)} of {layers.Count} layers");
 ProcessParameters process = new ProcessParameters
 {
     PowderMeltPoolDepth = 0.3,
