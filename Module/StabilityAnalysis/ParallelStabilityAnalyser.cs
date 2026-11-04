@@ -161,13 +161,21 @@ public partial class ParallelStabilityAnalyser
         // in parallel while the batch before is analysed. The probe levels alone - two intersections of whole slices
         // - were a quarter of the run on a large part, one layer after another.
         int batchSize = Environment.ProcessorCount;
+        // The slice of the analysed layer before, or the layer below the first: what the new area of a layer is new since.
+        Paths64? AnalysedBefore(int layer)
+        {
+            int at = allAnalysed.BinarySearch(layer);
+            return at > 0 ? clipperLayers[allAnalysed[at - 1]] : layer > 0 ? clipperLayers[layer - 1] : null;
+        }
         Task<PreparedLayer[]> PrepareBatch(int start) => Task.Run(() =>
         {
             var prepared = new PreparedLayer[Math.Clamp(analysedLayers.Count - start, 0, batchSize)];
             Parallel.For(0, prepared.Length, b =>
             {
                 long started = System.Diagnostics.Stopwatch.GetTimestamp();
-                prepared[b] = PrepareLayer(ladderBuilder.BuildProbeLevels(analysedLayers[start + b], FullyStableProbeDepthMm));
+                int layer = analysedLayers[start + b];
+                prepared[b] = PrepareLayer(ladderBuilder.BuildProbeLevels(layer, FullyStableProbeDepthMm),
+                    settings.InteriorPoints ? AnalysedBefore(layer) : null);
                 Profile.AddThreadTime("prepare layer (ahead)", started);
             });
             return prepared;
@@ -263,8 +271,9 @@ public partial class ParallelStabilityAnalyser
         public readonly Dictionary<int, EdgeGrid> RegionGrids = new();
     }
 
-    // Phase 1 of a layer's analysis: everything that reads only the layer's own depth ladder.
-    private PreparedLayer PrepareLayer(List<(double, Paths64)> depthLadder)
+    // Phase 1 of a layer's analysis: everything that reads only the layer's own depth ladder - and, with interior
+    // points, the slice of the analysed layer before.
+    private PreparedLayer PrepareLayer(List<(double, Paths64)> depthLadder, Paths64? analysedBefore = null)
     {
         var topLayerRegions = LayerRegion.CreateConnectionRegions(depthLadder.Last().Item2);
 
@@ -272,6 +281,8 @@ public partial class ParallelStabilityAnalyser
         //      check. This is pointwise and cheap relative to the ray casting below. ----
         var prepared = new PreparedLayer();
         var perRegion = prepared.PerRegion;
+        var interiorPoints = analysedBefore != null
+            ? InteriorPointsByRegion(depthLadder.Last().Item2, topLayerRegions, analysedBefore) : null;
         foreach (LayerRegion topLayerRegion in topLayerRegions)
         {
             //Compute contour points and inner normal at those points
@@ -283,6 +294,10 @@ public partial class ParallelStabilityAnalyser
                 SampleContour(path, out var contourSamples, AnalysisPointSpacingMm, CornerPointThresholdDeg, DirectionChangeThresholdDeg);
                 contourPoints.AddRange(contourSamples);
             }
+            // after the contour's own: the points inside it, where its area is new - see InteriorPointsByRegion
+            int contourCount = contourPoints.Count;
+            if (interiorPoints != null && interiorPoints.TryGetValue(topLayerRegion.Index, out var inside))
+                contourPoints.AddRange(inside);
 
             SegmentStability[] stabilityRegionValues = new SegmentStability[contourPoints.Count];
 
@@ -293,6 +308,11 @@ public partial class ParallelStabilityAnalyser
             for (int i = 0; i < contourPoints.Count; i++)
             {
                 var (contourPoint, inwardNormal) = contourPoints[i];
+                if (i >= contourCount)
+                {
+                    analysisPoints.Add((contourPoint, i)); // analysed where it lies: no wall under it to stand on
+                    continue;
+                }
                 var analysisPoint = PlaceAnalysisPoint(contourPoint, inwardNormal, depthLadder, topLayerRegion, 0.3, FullyStableProbeDepthMm, FullyStableWallAngleDeg, out bool fullyStablePoint, out bool structureTooThin);
                 tooThin[i] = structureTooThin;
                 if (fullyStablePoint)
@@ -551,8 +571,12 @@ public partial class ParallelStabilityAnalyser
         Lap("  ramp ends");
         var contourPaths = new List<Path64>(points.Count);
         for (int k = 0; k < points.Count; k++)
-            contourPaths.Add(RayGeometry.PathContaining(contourPoints[points[k].contourPointIndex].contourPoint,
-                topLayerRegion.ContourAndHoles));
+        {
+            var (contourPoint, inwardNormal) = contourPoints[points[k].contourPointIndex];
+            // a point inside the contour, with no inward normal, has the region's outer contour round it
+            contourPaths.Add(inwardNormal == default ? topLayerRegion.ContourAndHoles[0]
+                : RayGeometry.PathContaining(contourPoint, topLayerRegion.ContourAndHoles));
+        }
         grid.WalkDownTiltedWalls(pointRays, contourPaths, ConnectivityLayerDistanceMm);
 
         // Where each ray short of probe depth can switch to an anchor path, with the walks done: each switch is a copy
@@ -1064,6 +1088,97 @@ public partial class ParallelStabilityAnalyser
     // part, and a cell or three on the depth grid.
     internal const double CliffWindowMm = 0.15;
 
+
+    /// <summary>
+    /// The points inside the layer's regions where its area is new since the analysed layer before, by region index -
+    /// see InteriorPointsOf. Taken once from the whole slice, each point given to the innermost region whose contour
+    /// holds it - as LayerRegion gives a hole to the smallest contour holding it - and kept clear of the contour points
+    /// of every region.
+    /// </summary>
+    private static Dictionary<int, List<(Point64 point, Point64 inwardNormal)>> InteriorPointsByRegion(Paths64 layer,
+        List<LayerRegion> regions, Paths64 analysedBefore)
+    {
+        var byRegion = new Dictionary<int, List<(Point64, Point64)>>();
+        var contour = new List<(Point64 contourPoint, Point64 inwardNormal)>();
+        foreach (var region in regions)
+            foreach (var path in region.ContourAndHoles)
+            {
+                SampleContour(path, out var samples, AnalysisPointSpacingMm, CornerPointThresholdDeg, DirectionChangeThresholdDeg);
+                contour.AddRange(samples);
+            }
+        var found = InteriorPointsOf(Clipper.Difference(layer, analysedBefore, FillRule.NonZero), contour);
+        if (found.Count == 0)
+            return byRegion;
+        // innermost first: the smallest contour holding a point is the region it lies in
+        var outers = regions.Select(r => (r.Index, contour: r.ContourAndHoles[0], bounds: Clipper.GetBounds(r.ContourAndHoles[0]),
+            area: Math.Abs(Clipper.Area(r.ContourAndHoles[0])))).OrderBy(o => o.area).ToList();
+        foreach (var p in found)
+            foreach (var o in outers)
+                if (p.point.X >= o.bounds.left && p.point.X <= o.bounds.right && p.point.Y >= o.bounds.top && p.point.Y <= o.bounds.bottom
+                    && Clipper.PointInPolygon(p.point, o.contour) == PointInPolygonResult.IsInside)
+                {
+                    (byRegion.TryGetValue(o.Index, out var list) ? list : byRegion[o.Index] = new List<(Point64, Point64)>()).Add(p);
+                    break;
+                }
+        return byRegion;
+    }
+
+    /// <summary>
+    /// The points inside the new area of a layer since the analysed layer before - see
+    /// StabilityAnalysisSettings.InteriorPoints: on a world grid at the contour's point spacing, so the points of layers
+    /// above one another line up, each at least InteriorPointClearance of the spacing from every point of the contour,
+    /// which stands for the area along it. Found row by row on the grid, the new area's edges crossing each row once. With
+    /// no inward normal: the grid point is where it is analysed from.
+    /// </summary>
+    private static List<(Point64 point, Point64 inwardNormal)> InteriorPointsOf(Paths64 fresh,
+        IReadOnlyList<(Point64 contourPoint, Point64 inwardNormal)> contour)
+    {
+        var found = new List<(Point64, Point64)>();
+        if (fresh.Count == 0)
+            return found;
+        long step = (long)Math.Round(AnalysisPointSpacingMm / Accuracy);
+        double clearance = InteriorPointClearance * step;
+        var near = new Dictionary<(long, long), List<Point64>>();
+        foreach (var (p, _) in contour)
+        {
+            var key = (Math.DivRem(p.X, step).Quotient - (p.X < 0 ? 1 : 0), Math.DivRem(p.Y, step).Quotient - (p.Y < 0 ? 1 : 0));
+            (near.TryGetValue(key, out var list) ? list : near[key] = new List<Point64>()).Add(p);
+        }
+        bool Clear(long x, long y)
+        {
+            long cx = Math.DivRem(x, step).Quotient - (x < 0 ? 1 : 0), cy = Math.DivRem(y, step).Quotient - (y < 0 ? 1 : 0);
+            for (long a = cx - 1; a <= cx + 1; a++)
+                for (long b = cy - 1; b <= cy + 1; b++)
+                    if (near.TryGetValue((a, b), out var list))
+                        foreach (var q in list)
+                            if ((double)(q.X - x) * (q.X - x) + (double)(q.Y - y) * (q.Y - y) < clearance * clearance)
+                                return false;
+            return true;
+        }
+        var bounds = Clipper.GetBounds(fresh);
+        long FirstOnGrid(long v) => (long)Math.Ceiling((double)v / step) * step;
+        var crossings = new List<double>();
+        for (long y = FirstOnGrid(bounds.top); y <= bounds.bottom; y += step)
+        {
+            crossings.Clear();
+            foreach (var path in fresh)
+                for (int k = 0; k < path.Count; k++)
+                {
+                    var (a, b) = (path[k], path[(k + 1) % path.Count]);
+                    if ((a.Y <= y) != (b.Y <= y))
+                        crossings.Add(a.X + (double)(y - a.Y) * (b.X - a.X) / (b.Y - a.Y));
+                }
+            crossings.Sort();
+            for (int c = 0; c + 1 < crossings.Count; c += 2) // even-odd: the new area's outlines do not overlap
+                for (long x = FirstOnGrid((long)Math.Ceiling(crossings[c])); x <= crossings[c + 1]; x += step)
+                    if (Clear(x, y))
+                        found.Add((new Point64(x, y), default));
+        }
+        return found;
+    }
+
+    // How far from every point of the contour a point inside it lies at least, as a share of the point spacing.
+    private const double InteriorPointClearance = 0.75;
 
     /// <summary>
     /// Where a contour point is analysed from - a little inside the contour, along its inward normal - or, where the

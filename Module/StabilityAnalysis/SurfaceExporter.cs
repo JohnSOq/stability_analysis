@@ -169,11 +169,13 @@ public static class SurfaceExporter
 
         double heightStep = heightResolutionMm > 0 ? heightResolutionMm : DefaultHeightResolutionMm;
         var detail = new DetailCells(samples, spacing, heightStep);
-        triangles = Refine(positions, triangles, spacing, heightStep, detail, Progress);
+        // points inside the contours - see StabilityAnalysisSettings.InteriorPoints - carry no inward normal
+        bool interior = samples.Any(s => s.InwardX == 0 && s.InwardY == 0);
+        triangles = Refine(positions, triangles, spacing, heightStep, detail, Progress, interior);
         Progress($"refined to {triangles.Count} triangles");
         var (points, normals, polys) = SplitAtSharpEdges(positions, triangles);
         Progress($"split at sharp edges: {points.Count} points");
-        var (deflection, status) = Map(points, normals, samples, heights, spacing, layerStep, outlines, Progress);
+        var (deflection, status) = Map(points, normals, samples, heights, spacing, layerStep, outlines, Progress, interior);
         Progress("mapped");
         return new MappedSurface(points, normals, polys, deflection, status);
     }
@@ -248,10 +250,11 @@ public static class SurfaceExporter
     /// of a 2.8 million triangle build; but a wall that is stable all over shows 0 at every vertex however coarse its
     /// triangles, so only edges near a point that is not - see DetailCells - are split. Split edges are shared, and
     /// a triangle with one, two or three of them split becomes two, three or four, so the mesh stays closed. Faces
-    /// facing straight up or down are only split where an edge they share with a wall is.
+    /// facing straight up or down are only split where an edge they share with a wall is - those facing down as well
+    /// where the analysis has points inside the contours, which they show.
     /// </summary>
     private static List<(int a, int b, int c)> Refine(List<(double x, double y, double z)> p, List<(int a, int b, int c)> triangles,
-        double spacing, double heightStep, DetailCells detail, Action<string> progress)
+        double spacing, double heightStep, DetailCells detail, Action<string> progress, bool downFaces = false)
     {
         // An edge's length in steps of the analysis' sampling: contour spacings sideways, height steps up.
         double Steps(int a, int b) =>
@@ -296,7 +299,8 @@ public static class SurfaceExporter
             // has not changed since, so only the new ones are looked at.
             SplitAll(Scan((t, found) =>
             {
-                if (FacesUpOrDown(Normal(p, t.a, t.b, t.c)))
+                var n = Normal(p, t.a, t.b, t.c);
+                if (FacesUpOrDown(n) && !(downFaces && n.Z < 0))
                     return;
                 foreach (var (u, v) in new[] { (t.a, t.b), (t.b, t.c), (t.c, t.a) })
                     if (Steps(u, v) > 1 && detail.Near(p[u], p[v]))
@@ -522,7 +526,7 @@ public static class SurfaceExporter
 
     private static (float[] deflection, Status[] status) Map(List<(double x, double y, double z)> points,
         List<(double x, double y, double z)> normals, IReadOnlyList<Sample> samples, double[] heights, double spacing, double layerStep,
-        LayerOutlines? outlines, Action<string> progress)
+        LayerOutlines? outlines, Action<string> progress, bool interior = false)
     {
         var layerOf = new Dictionary<double, int>();
         for (int i = 0; i < heights.Length; i++)
@@ -594,7 +598,23 @@ public static class SurfaceExporter
             var (nx, ny, nz) = normals[v];
             double nxy = Math.Sqrt(nx * nx + ny * ny);
             if (nxy < HorizontalTolerance)
+            {
+                // A face looking straight down lies along no contour; with points inside the contours it shows the
+                // nearest point of the analysed layer its material first reaches, within one spacing.
+                if (!interior || nz >= 0)
+                    return;
+                int first = Array.BinarySearch(heights, z - 1e-6);
+                first = first >= 0 ? first : ~first;
+                if (first >= heights.Length || heights[first] - z > window)
+                    return;
+                int below = Nearest(first, x, y, 0, 0, spacing);
+                if (below < 0)
+                    return;
+                status[v] = StatusOf(samples[below]);
+                if (status[v] != Status.NotEvaluated)
+                    deflection[v] = (float)samples[below].Deflection;
                 return;
+            }
 
             // the analysed layers at or below and above
             int above = Array.BinarySearch(heights, z);

@@ -106,6 +106,16 @@ public class StabilityAnalysisSettings
     public bool AnchorPathTouchedCells = true;
 
     /// <summary>
+    /// Whether the area of the top layer that is new since the analysed layer before - a bridge's first layer, a flat
+    /// or nearly flat overhang - is analysed inside the contour as well: from points on a world grid at the contour's
+    /// point spacing, where they lie at least InteriorPointClearance of that spacing from every analysis point on the
+    /// contour, each analysed as a contour point is but from where it lies, with no inward normal. A new region that
+    /// stands on nothing - the lowest point of a hanging feature - is unsupported, its interior points too. Off by
+    /// default: the contour points alone, as before.
+    /// </summary>
+    public bool InteriorPoints = false;
+
+    /// <summary>
     /// The share of its lever past which a chosen completion is re-read from its switch point S to its path anchor E on
     /// the depth map, instead of taking the straight ramp to probe depth at E - see
     /// ParallelStabilityAnalyser.ReadCompletionFromSwitch. The ramp is fine where the path is short against the ray;
