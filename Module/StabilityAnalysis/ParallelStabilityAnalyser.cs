@@ -43,6 +43,14 @@ public partial class ParallelStabilityAnalyser
     /// <summary>The highest layer analysed, mm - see AnalyseFromHeight. Nothing above it is mapped.</summary>
     public double AnalyseToHeight { get; set; } = double.PositiveInfinity;
 
+    /// <summary>
+    /// Where set, only the analysed layers within one of these heights, mm, ends included, get their points analysed -
+    /// as AnalyseFromHeight, but several stretches of a part in one run; within AnalyseFromHeight and AnalyseToHeight.
+    /// The layers between still go into the depth map and the anchor path field, so the results are those of the whole
+    /// run. Null, the default, for every analysed layer.
+    /// </summary>
+    public IReadOnlyList<(double From, double To)>? AnalyseHeights { get; set; }
+
     public List<LayerStabilityAnalysisResult> ComputeStability(IReadOnlyList<PolylineLayer> layers, StabilityAnalysisSettings settings, string folder)
     {
 
@@ -115,6 +123,8 @@ public partial class ParallelStabilityAnalyser
         // the layers whose points are analysed; every analysed layer still goes into the anchor path field
         var allAnalysed = analysedLayers.Where(k => layers[k].Height <= AnalyseToHeight).ToList();
         analysedLayers = allAnalysed.Where(k => layers[k].Height >= AnalyseFromHeight).ToList();
+        if (AnalyseHeights != null)
+            analysedLayers = analysedLayers.Where(k => AnalyseHeights.Any(h => layers[k].Height >= h.From && layers[k].Height <= h.To)).ToList();
         int done = 0, reportEvery = Math.Max(1, analysedLayers.Count / 40);
         var watch = System.Diagnostics.Stopwatch.StartNew();
         Console.WriteLine($"analysing {analysedLayers.Count} of {layers.Count} layers on a {map.Nx} x {map.Ny} depth grid " +

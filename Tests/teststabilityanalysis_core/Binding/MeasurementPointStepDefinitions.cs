@@ -54,6 +54,7 @@ namespace TestStabilityAnalysis
                         Assert.That(other.Component == point.Component && other.X == point.X && other.Y == point.Y && other.Z == point.Z,
                             Is.True, $"'{point.Name}' is named by two tables, at two different places");
                     Requested[point.Name] = point;
+                    Analysed.Expect(point);
                     names.Add(point.Name);
                 }
                 PointsOfFeature[title] = names;
