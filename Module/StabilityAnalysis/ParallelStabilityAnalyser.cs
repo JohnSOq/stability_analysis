@@ -612,6 +612,14 @@ public partial class ParallelStabilityAnalyser
                     switched.Add(completed);
                     return completed;
                 }).ToList();
+            // Nothing reaches probe depth, and nothing is completed: the point itself completed by its own anchor path -
+            // see CompleteFromPoint.
+            if (anchorPaths != null && completions[k].Count == 0 && CompleteFromPoint(pointRays[k], grid, anchorPaths[^1], settings,
+                    o => ContourBound(k, o)) is var (own, fromPoint))
+            {
+                completions[k][own] = new List<Ray> { fromPoint };
+                switched.Add(fromPoint);
+            }
         }
 
         // The spider: the rays reaching the deepest any ray of the point reaches, in the top layer or down a
@@ -944,6 +952,36 @@ public partial class ParallelStabilityAnalyser
                 result.Add((r, options));
         }
         return result;
+    }
+
+    /// <summary>
+    /// A point none of whose rays reaches probe depth - or the first layer, on a part not that tall - and none of whose
+    /// rays is completed, completed from where it stands: one cantilever from the analysis point A along its own anchor
+    /// path to its path anchor E, on the ray of the fan nearest the direction A-E, switching at A itself. Its depth is
+    /// read along the path as walked, as a completion's past its switch is - see ReadCompletionFromSwitch - and whether
+    /// it is aimed at E is decided as for any option - see SwitchAiming. Before 2026-11-05 such a point kept only the
+    /// rays that walked deepest, each a cantilever as long as its walk: on the DAP demo print a point beside a slot whose
+    /// own path round the slot's end was 3mm took one walk 40mm long, 3.5 where the points around it read 0.007 - every
+    /// completion from a walk's end was longer than the point's own path, and none is taken that does not lead closer
+    /// (HeadsForAnchor). Null where the point's own field has no path, or a ray reaches probe depth.
+    /// </summary>
+    private static (Ray ray, Ray completed)? CompleteFromPoint(PointRays point, GridRayCaster grid, AnchorPathField.LayerDistances top,
+        StabilityAnalysisSettings settings, Func<double, double> contourBound)
+    {
+        if (point.Rays.Count == 0 || point.Rays.Max(r => r.ReachedDepth) >= grid.DeepestLevelDepth - RayGeometry.SliceContactToleranceMm)
+            return null;
+        double ax = point.AnalysisPoint.X * Accuracy, ay = point.AnalysisPoint.Y * Accuracy;
+        double path = top.DistanceNear(ax, ay);
+        if (double.IsPositiveInfinity(path) || top.AnchorNear(ax, ay) is not { } anchor)
+            return null;
+        double toward = Math.Atan2(anchor.y - ay, anchor.x - ax);
+        static double Off(double a, double b) => Math.Abs(Math.IEEERemainder(a - b, 2 * Math.PI));
+        var ray = point.Rays.MinBy(r => Off(r.Orientation, toward))!;
+        var completed = ray.Copy();
+        SwitchToAnchorPath(completed, 0, grid.DepthAlong(point.AnalysisPoint, ray.Orientation, 0), path, grid.DeepestLevelDepth,
+            contourBound(ray.Orientation));
+        AimAtPathAnchor(completed, point.AnalysisPoint, ray.Orientation, 0, top, settings.AnchorPathCellMm);
+        return (ray, completed);
     }
 
     /// <summary>
