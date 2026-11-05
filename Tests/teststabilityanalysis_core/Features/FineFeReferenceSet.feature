@@ -45,6 +45,16 @@ what it was. Rounding the slices' coordinates to the nearest unit instead of tru
 4-14mm rings' @45 and @90 points by 4-5% either way, ring14@45 from -2.5 to -7.1%: a choice in the model that so small
 a shift flips, not a better or worse model; its limit was set anew.
 
+pinT20, pinT0, pinT20Y  the 20 degree wedge on 1mm pins of CorrectnessTests/pinSupportedWedge_W20: the underside x = 10
+                     + z / tan 20, 20mm wide, a pin under the edge every 10mm at y 5 and 15, leaning 20 degrees towards
+                     the stem (T20), vertical (T0) and leaning sideways (T20Y); the parts cut at z 10.5 with the two
+                     rows of pins that reach the wedge below it (contacts at z 3.6 and 7.3). The free edge at z 4, 5.5
+                     and 7, beside the free side (y 1), over a pin (y 5; y 7.5 at z 7, where a pin top 0.3mm under it
+                     takes the point fully stable) and midway between the pins (y 10), against the FE of T20 run as
+                     its half - z 5.5 the mean of z 5 and 6. Held to their limits only, fit = no: T0 and T20Y have no FE
+                     of their own. An extra cantilever along a point's own anchor path where its connections ran 1.5
+                     times longer (2026-11-05, not taken) dropped whole layers under a pin row by up to 85% here.
+
 Background:
 	Given the measurement points
 		| name                      | component                            |         x |         y |      z | reference  | fit | max off |
@@ -172,6 +182,33 @@ Background:
 		| fine.teeLean.z14          | tee_30deg_leaning_body_w20mm         |    17.719 |    10.000 |  14.00 | 0.016972   | yes |       9% |
 		| fine.teeVert.z12          | tee_30deg_vertical_body_w20mm        |    14.238 |    10.000 |  12.00 | 0.014426   | yes |      12% |
 		| fine.teeVert.z14          | tee_30deg_vertical_body_w20mm        |    17.719 |    10.000 |  14.00 | 0.017410   | yes |       5% |
+		| fine.pinT20.z4.y1         | pin_wedge_20deg_t20                  |    20.990 |     1.000 |   4.00 | 0.029394   | no  |      29% |
+		| fine.pinT20.z4.y5         | pin_wedge_20deg_t20                  |    20.990 |     5.000 |   4.00 | 0.008885   | no  |      56% |
+		| fine.pinT20.z4.y10        | pin_wedge_20deg_t20                  |    20.990 |    10.000 |   4.00 | 0.038062   | no  |      13% |
+		| fine.pinT20.z5.5.y1       | pin_wedge_20deg_t20                  |    25.111 |     1.000 |   5.50 | 0.035492   | no  |      16% |
+		| fine.pinT20.z5.5.y5       | pin_wedge_20deg_t20                  |    25.111 |     5.000 |   5.50 | 0.034346   | no  |      15% |
+		| fine.pinT20.z5.5.y10      | pin_wedge_20deg_t20                  |    25.111 |    10.000 |   5.50 | 0.044454   | no  |      18% |
+		| fine.pinT20.z7.y1         | pin_wedge_20deg_t20                  |    29.232 |     1.000 |   7.00 | 0.040021   | no  |      29% |
+		| fine.pinT20.z7.y7.5       | pin_wedge_20deg_t20                  |    29.232 |     7.500 |   7.00 | 0.040851   | no  |      11% |
+		| fine.pinT20.z7.y10        | pin_wedge_20deg_t20                  |    29.232 |    10.000 |   7.00 | 0.048324   | no  |      20% |
+		| fine.pinT0.z4.y1          | pin_wedge_20deg_t0                   |    20.990 |     1.000 |   4.00 | 0.029394   | no  |      53% |
+		| fine.pinT0.z4.y5          | pin_wedge_20deg_t0                   |    20.990 |     5.000 |   4.00 | 0.008885   | no  |      27% |
+		| fine.pinT0.z4.y10         | pin_wedge_20deg_t0                   |    20.990 |    10.000 |   4.00 | 0.038062   | no  |      11% |
+		| fine.pinT0.z5.5.y1        | pin_wedge_20deg_t0                   |    25.111 |     1.000 |   5.50 | 0.035492   | no  |       8% |
+		| fine.pinT0.z5.5.y5        | pin_wedge_20deg_t0                   |    25.111 |     5.000 |   5.50 | 0.034346   | no  |      13% |
+		| fine.pinT0.z5.5.y10       | pin_wedge_20deg_t0                   |    25.111 |    10.000 |   5.50 | 0.044454   | no  |      17% |
+		| fine.pinT0.z7.y1          | pin_wedge_20deg_t0                   |    29.232 |     1.000 |   7.00 | 0.040021   | no  |      28% |
+		| fine.pinT0.z7.y7.5        | pin_wedge_20deg_t0                   |    29.232 |     7.500 |   7.00 | 0.040851   | no  |       8% |
+		| fine.pinT0.z7.y10         | pin_wedge_20deg_t0                   |    29.232 |    10.000 |   7.00 | 0.048324   | no  |      23% |
+		| fine.pinT20Y.z4.y1        | pin_wedge_20deg_t20y                 |    20.990 |     1.000 |   4.00 | 0.029394   | no  |      35% |
+		| fine.pinT20Y.z4.y5        | pin_wedge_20deg_t20y                 |    20.990 |     5.000 |   4.00 | 0.008885   | no  |      81% |
+		| fine.pinT20Y.z4.y10       | pin_wedge_20deg_t20y                 |    20.990 |    10.000 |   4.00 | 0.038062   | no  |      12% |
+		| fine.pinT20Y.z5.5.y1      | pin_wedge_20deg_t20y                 |    25.111 |     1.000 |   5.50 | 0.035492   | no  |      16% |
+		| fine.pinT20Y.z5.5.y5      | pin_wedge_20deg_t20y                 |    25.111 |     5.000 |   5.50 | 0.034346   | no  |      14% |
+		| fine.pinT20Y.z5.5.y10     | pin_wedge_20deg_t20y                 |    25.111 |    10.000 |   5.50 | 0.044454   | no  |      17% |
+		| fine.pinT20Y.z7.y1        | pin_wedge_20deg_t20y                 |    29.232 |     1.000 |   7.00 | 0.040021   | no  |      21% |
+		| fine.pinT20Y.z7.y7.5      | pin_wedge_20deg_t20y                 |    29.232 |     7.500 |   7.00 | 0.040851   | no  |      12% |
+		| fine.pinT20Y.z7.y10       | pin_wedge_20deg_t20y                 |    29.232 |    10.000 |   7.00 | 0.048324   | no  |      10% |
 	And the direction averages
 		| name                | of            | fit | max off |
 		| fine.ring2.z9.5     | 0 90 45       | yes |      5% |
