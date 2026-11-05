@@ -356,9 +356,14 @@ public class RayCantileverAnalyser
         if (ray.WalkDepth > anchorDepth && ray.WalkLength >= anchorDistance)
             foreach (var (distance, depth) in ray.WalkProfile ?? new[] { (ray.WalkLength, ray.WalkDepth) })
             {
+                // a stretch shallower than the section so far holds its depth there: dropped, the next deeper node
+                // joined the last one kept straight to it - on the pin wedges a path 4mm along a one-layer edge strip
+                // to a pin ramped from 0.45 to the pin's 29mm across the strip, a cantilever 25 times too stiff
                 var last = profile[^1];
                 if (depth > last.depth || (depth == last.depth && edgeBehind + distance > last.s))
                     profile.Add((Math.Max(edgeBehind + distance, last.s), depth));
+                else if (edgeBehind + distance > last.s)
+                    profile.Add((edgeBehind + distance, last.depth));
             }
 
         // The same profile as section depths over the lever: cut at the lever, or held at the ramp depth
