@@ -656,6 +656,17 @@ public sealed class GridRayCaster
                 _edgeGrids[index] = grid;
     }
 
+    /// <summary>
+    /// Whether a point, mm, lies in material of the top layer that is not the region's: another region of the layer,
+    /// cut off from it by powder - a pin's top beside a wedge's edge, which the anchor path field, its cells taking in
+    /// what only touches them, joins to the edge before the pin reaches it.
+    /// </summary>
+    internal bool InAnotherRegion(LayerRegion region, double xMm, double yMm)
+    {
+        double x = xMm / _mmPerUnit, y = yMm / _mmPerUnit;
+        return _layerGrid(_layer).Inside(x, y) && !EdgeGridOf(region).Inside(x, y);
+    }
+
     private EdgeGrid EdgeGridOf(LayerRegion region)
     {
         lock (_edgeGridLock)

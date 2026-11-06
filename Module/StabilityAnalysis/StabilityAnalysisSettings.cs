@@ -106,6 +106,18 @@ public class StabilityAnalysisSettings
     public bool AnchorPathTouchedCells = true;
 
     /// <summary>
+    /// Where the shortest of the connections a point takes - see ParallelStabilityAnalyser.ConnectionLength - is longer
+    /// than this many times the point's own anchor path, the fan has missed the support that path reaches: one cantilever
+    /// from the analysis point along its own path is added to those it takes, as built where nothing reaches probe depth
+    /// (CompleteFromPoint). On the DAP demo print a point whose own path round a slot's end was 2.7mm, its one direct ray
+    /// a 54mm walk down a wall, read 3.18 against 0.007 around it. Measured connection over own path: median 1.0, 99.9%
+    /// below 1.9 on the test parts, 9.9 on the DAP print. 1.2 did as well on DAP, but moved more test points. Not where
+    /// the point's own path in the top layer enters another region - see ParallelStabilityAnalyser.OwnPathLeavesRegion.
+    /// Infinity for none, as before 2026-11-06.
+    /// </summary>
+    public double OwnPathConnectionFactor = 1.5;
+
+    /// <summary>
     /// Whether the area of the top layer that is new since the analysed layer before - a bridge's first layer, a flat
     /// or nearly flat overhang - is analysed inside the contour as well: from points on a world grid at the contour's
     /// point spacing, where they lie at least InteriorPointClearance of that spacing from every analysis point on the

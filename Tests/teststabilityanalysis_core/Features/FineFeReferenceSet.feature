@@ -52,8 +52,10 @@ pinT20, pinT0, pinT20Y  the 20 degree wedge on 1mm pins of CorrectnessTests/pinS
                      and 7, beside the free side (y 1), over a pin (y 5; y 7.5 at z 7, where a pin top 0.3mm under it
                      takes the point fully stable) and midway between the pins (y 10), against the FE of T20 run as
                      its half - z 5.5 the mean of z 5 and 6. Held to their limits only, fit = no: T0 and T20Y have no FE
-                     of their own. An extra cantilever along a point's own anchor path where its connections ran 1.5
-                     times longer (2026-11-05, not taken) dropped whole layers under a pin row by up to 85% here.
+                     of their own. The cantilever along a point's own anchor path where its connections run 1.5
+                     times longer (StabilityAnalysisSettings.OwnPathConnectionFactor, 2026-11-06) still stiffens the layer
+                     just under a pin row, where the 0.5mm field reaches the pin before it joins: T0 and T20Y at z 7
+                     y 7.5 and 10 went from +4, +7 and -6% to -38, -18 and -11%, their limits set anew.
 
 Background:
 	Given the measurement points
@@ -198,7 +200,7 @@ Background:
 		| fine.pinT0.z5.5.y5        | pin_wedge_20deg_t0                   |    25.111 |     5.000 |   5.50 | 0.034346   | no  |      13% |
 		| fine.pinT0.z5.5.y10       | pin_wedge_20deg_t0                   |    25.111 |    10.000 |   5.50 | 0.044454   | no  |      17% |
 		| fine.pinT0.z7.y1          | pin_wedge_20deg_t0                   |    29.232 |     1.000 |   7.00 | 0.040021   | no  |      28% |
-		| fine.pinT0.z7.y7.5        | pin_wedge_20deg_t0                   |    29.232 |     7.500 |   7.00 | 0.040851   | no  |       8% |
+		| fine.pinT0.z7.y7.5        | pin_wedge_20deg_t0                   |    29.232 |     7.500 |   7.00 | 0.040851   | no  |      45% |
 		| fine.pinT0.z7.y10         | pin_wedge_20deg_t0                   |    29.232 |    10.000 |   7.00 | 0.048324   | no  |      23% |
 		| fine.pinT20Y.z4.y1        | pin_wedge_20deg_t20y                 |    20.990 |     1.000 |   4.00 | 0.029394   | no  |      35% |
 		| fine.pinT20Y.z4.y5        | pin_wedge_20deg_t20y                 |    20.990 |     5.000 |   4.00 | 0.008885   | no  |      81% |
@@ -207,8 +209,8 @@ Background:
 		| fine.pinT20Y.z5.5.y5      | pin_wedge_20deg_t20y                 |    25.111 |     5.000 |   5.50 | 0.034346   | no  |      14% |
 		| fine.pinT20Y.z5.5.y10     | pin_wedge_20deg_t20y                 |    25.111 |    10.000 |   5.50 | 0.044454   | no  |      17% |
 		| fine.pinT20Y.z7.y1        | pin_wedge_20deg_t20y                 |    29.232 |     1.000 |   7.00 | 0.040021   | no  |      21% |
-		| fine.pinT20Y.z7.y7.5      | pin_wedge_20deg_t20y                 |    29.232 |     7.500 |   7.00 | 0.040851   | no  |      12% |
-		| fine.pinT20Y.z7.y10       | pin_wedge_20deg_t20y                 |    29.232 |    10.000 |   7.00 | 0.048324   | no  |      10% |
+		| fine.pinT20Y.z7.y7.5      | pin_wedge_20deg_t20y                 |    29.232 |     7.500 |   7.00 | 0.040851   | no  |      23% |
+		| fine.pinT20Y.z7.y10       | pin_wedge_20deg_t20y                 |    29.232 |    10.000 |   7.00 | 0.048324   | no  |      15% |
 	And the direction averages
 		| name                | of            | fit | max off |
 		| fine.ring2.z9.5     | 0 90 45       | yes |      5% |

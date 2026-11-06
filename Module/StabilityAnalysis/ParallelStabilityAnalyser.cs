@@ -712,6 +712,26 @@ public partial class ParallelStabilityAnalyser
                 spider[k] = new PointRays(Assemble(chosen).ToList(), point.AnalysisPoint, point.StableDepth);
                 foreach (var ray in spider[k].Rays)
                     ReadCompletionFromSwitch(ray, grid, settings, (from, o) => HullExit(k, from, o));
+
+                // the point's own anchor path where the connections chosen are all much longer - see OwnPathConnection
+                if (spider[k].Rays.Count > 0
+                    && CompleteFromPoint(pointRays[k], grid, anchorPaths[^1], settings, o => ContourBound(k, o), always: true) is var (own, fromPoint)
+                    && spider[k].Rays.Min(ConnectionLength) > settings.OwnPathConnectionFactor * anchorPaths[^1].DistanceNear(
+                        point.AnalysisPoint.X * Accuracy, point.AnalysisPoint.Y * Accuracy)
+                    && !OwnPathLeavesRegion(point.AnalysisPoint, anchorPaths, grid, topLayerRegion, fromPoint))
+                {
+                    grid.SampleDepthProfiles(new List<PointRays> { new(new List<Ray> { fromPoint }, point.AnalysisPoint, point.StableDepth) });
+                    var single = aiming.Aim(new List<SwitchGroup> { new(null, new List<Ray> { fromPoint }) },
+                        new Dictionary<Ray, int>(ReferenceEqualityComparer.Instance) { [own] = 0 }, pointRays[k].Rays,
+                        new PointRays(new List<Ray>(), point.AnalysisPoint, point.StableDepth), o => ContourBound(k, o), Contribution,
+                        r => ReadCompletionFromSwitch(r, grid, settings, (from, o) => HullExit(k, from, o)), CastAt);
+                    if (single.Count > 0 && single[0].Options.Count > 0)
+                    {
+                        var added = single[0].Options[0];
+                        ReadCompletionFromSwitch(added, grid, settings, (from, o) => HullExit(k, from, o));
+                        spider[k] = new PointRays(spider[k].Rays.Append(added).ToList(), point.AnalysisPoint, point.StableDepth);
+                    }
+                }
             }
         }
 
@@ -955,6 +975,33 @@ public partial class ParallelStabilityAnalyser
     }
 
     /// <summary>
+    /// Whether a point's own anchor path, across the top layer from the analysis point A to where it drops below it, or
+    /// its path anchor E where that lies in the top layer, passes through material of another region of the top layer:
+    /// a support the field joins to the point's region across powder, its cells taking in what only touches them. On the
+    /// pin wedges the top of a pin 0.08mm beside the edge, which it reaches 0.2mm higher: a cantilever from A to it read
+    /// the pin's whole depth from A on, and every point of the layer under a row of pins dropped, some below zero.
+    /// </summary>
+    private static bool OwnPathLeavesRegion(Point64 a, IReadOnlyList<AnchorPathField.LayerDistances> fields, GridRayCaster grid,
+        LayerRegion region, Ray completion)
+    {
+        var top = fields[^1];
+        double ax = a.X * Accuracy, ay = a.Y * Accuracy;
+        foreach (var (x, y) in top.WayAcross(ax, ay, fields.Count > 1 ? fields[^2] : null))
+            if (grid.InAnotherRegion(region, x, y))
+                return true;
+        return !double.IsNaN(completion.PathAnchorX) && top.HasCell(completion.PathAnchorX, completion.PathAnchorY)
+               && grid.InAnotherRegion(region, completion.PathAnchorX, completion.PathAnchorY);
+    }
+
+    /// <summary>
+    /// How far a cantilever connects its point, mm, as it is compared with the point's own anchor path - see
+    /// StabilityAnalysisSettings.OwnPathConnectionFactor: a completion's switch distance and path on from there, a walked
+    /// ray's walk, any other ray's distance to where it reaches probe depth.
+    /// </summary>
+    private static double ConnectionLength(Ray r) =>
+        !double.IsNaN(r.SwitchAt) || (!double.IsNaN(r.WalkEndDepth) && r.WalkLength > 0) ? r.WalkLength : r.CappedAnchorDistance;
+
+    /// <summary>
     /// A point none of whose rays reaches probe depth - or the first layer, on a part not that tall - and none of whose
     /// rays is completed, completed from where it stands: one cantilever from the analysis point A along its own anchor
     /// path to its path anchor E, on the ray of the fan nearest the direction A-E, switching at A itself. Its depth is
@@ -963,12 +1010,14 @@ public partial class ParallelStabilityAnalyser
     /// rays that walked deepest, each a cantilever as long as its walk: on the DAP demo print a point beside a slot whose
     /// own path round the slot's end was 3mm took one walk 40mm long, 3.5 where the points around it read 0.007 - every
     /// completion from a walk's end was longer than the point's own path, and none is taken that does not lead closer
-    /// (HeadsForAnchor). Null where the point's own field has no path, or a ray reaches probe depth.
+    /// (HeadsForAnchor). Null where the point's own field has no path, or - unless always - a ray reaches probe depth.
+    /// With always, the same cantilever for any point - see OwnPathConnection.
     /// </summary>
     private static (Ray ray, Ray completed)? CompleteFromPoint(PointRays point, GridRayCaster grid, AnchorPathField.LayerDistances top,
-        StabilityAnalysisSettings settings, Func<double, double> contourBound)
+        StabilityAnalysisSettings settings, Func<double, double> contourBound, bool always = false)
     {
-        if (point.Rays.Count == 0 || point.Rays.Max(r => r.ReachedDepth) >= grid.DeepestLevelDepth - RayGeometry.SliceContactToleranceMm)
+        if (point.Rays.Count == 0
+            || !always && point.Rays.Max(r => r.ReachedDepth) >= grid.DeepestLevelDepth - RayGeometry.SliceContactToleranceMm)
             return null;
         double ax = point.AnalysisPoint.X * Accuracy, ay = point.AnalysisPoint.Y * Accuracy;
         double path = top.DistanceNear(ax, ay);
