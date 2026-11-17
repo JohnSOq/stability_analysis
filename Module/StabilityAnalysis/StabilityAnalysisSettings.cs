@@ -132,9 +132,9 @@ public class StabilityAnalysisSettings
     /// would have receded to - is tested once more, halfway in. A wall thinner than that offset ends before the test
     /// point however steep it is: a 0.2mm cap leaning 5 degrees failed the test at 0.2mm and was analysed from behind
     /// it, where its completions, read as solid sections, took the point to -0.003. Material halfway in at the probe
-    /// depth is steeper than 45 degrees as well. Off by default: one test, as before.
+    /// depth is steeper than 45 degrees as well. Off: one test, as before 2026-11-17.
     /// </summary>
-    public bool ThinWallStableProbe = false;
+    public bool ThinWallStableProbe = true;
 
     /// <summary>
     /// The share of its lever past which a chosen completion is re-read from its switch point S to its path anchor E on

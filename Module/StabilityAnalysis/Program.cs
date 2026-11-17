@@ -27,10 +27,10 @@ if (fromHeightAt >= 0 && fromHeightAt + 1 < args.Length)
 bool interior = args.Contains("--interior");
 args = args.Where(a => a != "--interior").ToArray();
 
-// --thin-walls: a point failing the fully-stable test is tested once more halfway in - see
+// --no-thin-walls: a point failing the fully-stable test is not tested again halfway in - see
 // StabilityAnalysisSettings.ThinWallStableProbe.
-bool thinWalls = args.Contains("--thin-walls");
-args = args.Where(a => a != "--thin-walls").ToArray();
+bool thinWalls = !args.Contains("--no-thin-walls");
+args = args.Where(a => a != "--no-thin-walls").ToArray();
 
 // The surface's height resolution in mm, when given after the STL; otherwise SurfaceExporter.DefaultHeightResolutionMm.
 double HeightResolution(int index) => args.Length > index ? double.Parse(args[index], System.Globalization.CultureInfo.InvariantCulture) : 0;
@@ -48,7 +48,7 @@ if (args.Length >= 4 && args[0] == "--surface")
 
 if (args.Length <2)
 {
-    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>] [--interior] [--thin-walls]");
+    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>] [--interior] [--no-thin-walls]");
     Console.WriteLine("       StabilityAnalysis --surface <part.stl> <wholeJob.csv> <out.vtp> [<height resolution mm>] [<layers.cli>]");
     return;
 }
