@@ -185,7 +185,7 @@ public partial class ParallelStabilityAnalyser
                 long started = System.Diagnostics.Stopwatch.GetTimestamp();
                 int layer = analysedLayers[start + b];
                 prepared[b] = PrepareLayer(ladderBuilder.BuildProbeLevels(layer, FullyStableProbeDepthMm),
-                    settings.InteriorPoints ? AnalysedBefore(layer) : null);
+                    settings.InteriorPoints ? AnalysedBefore(layer) : null, settings.ThinWallStableProbe);
                 Profile.AddThreadTime("prepare layer (ahead)", started);
             });
             return prepared;
@@ -283,7 +283,7 @@ public partial class ParallelStabilityAnalyser
 
     // Phase 1 of a layer's analysis: everything that reads only the layer's own depth ladder - and, with interior
     // points, the slice of the analysed layer before.
-    private PreparedLayer PrepareLayer(List<(double, Paths64)> depthLadder, Paths64? analysedBefore = null)
+    private PreparedLayer PrepareLayer(List<(double, Paths64)> depthLadder, Paths64? analysedBefore = null, bool thinWallStableProbe = false)
     {
         var topLayerRegions = LayerRegion.CreateConnectionRegions(depthLadder.Last().Item2);
 
@@ -323,7 +323,7 @@ public partial class ParallelStabilityAnalyser
                     analysisPoints.Add((contourPoint, i)); // analysed where it lies: no wall under it to stand on
                     continue;
                 }
-                var analysisPoint = PlaceAnalysisPoint(contourPoint, inwardNormal, depthLadder, topLayerRegion, 0.3, FullyStableProbeDepthMm, FullyStableWallAngleDeg, out bool fullyStablePoint, out bool structureTooThin);
+                var analysisPoint = PlaceAnalysisPoint(contourPoint, inwardNormal, depthLadder, topLayerRegion, 0.3, FullyStableProbeDepthMm, FullyStableWallAngleDeg, out bool fullyStablePoint, out bool structureTooThin, thinWallStableProbe);
                 tooThin[i] = structureTooThin;
                 if (fullyStablePoint)
                 {
@@ -1291,7 +1291,7 @@ public partial class ParallelStabilityAnalyser
     /// </param>
     private static Point64 PlaceAnalysisPoint(Point64 contourPoint, Point64 inwardNormal,
         List<(double, Paths64)> depthLadder, LayerRegion layerRegion, double contourOffset, double stableProbeDepth,
-        double stableAngleDeg, out bool fullyStablePoint,out bool structureTooThin)
+        double stableAngleDeg, out bool fullyStablePoint,out bool structureTooThin, bool thinWallStableProbe = false)
     {
         Point64 testPoint;
 
@@ -1325,7 +1325,10 @@ public partial class ParallelStabilityAnalyser
         {
             double stableOffset = probeDepth / Math.Tan(stableAngleDeg * Math.PI / 180.0);
             testPoint = contourPoint + new Point64(inwardNormal, stableOffset);
-            if (!IsPointOutsideContour(testPoint, probeLayer))
+            // A wall thinner than stableOffset ends before testPoint however steep it is - see
+            // StabilityAnalysisSettings.ThinWallStableProbe.
+            if (!IsPointOutsideContour(testPoint, probeLayer)
+                || thinWallStableProbe && !IsPointOutsideContour(contourPoint + new Point64(inwardNormal, stableOffset / 2), probeLayer))
             {
                 fullyStablePoint = true;
                 structureTooThin = false;

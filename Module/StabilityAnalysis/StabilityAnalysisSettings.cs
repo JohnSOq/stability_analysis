@@ -128,6 +128,15 @@ public class StabilityAnalysisSettings
     public bool InteriorPoints = false;
 
     /// <summary>
+    /// Whether a contour point that fails the fully-stable test - no material at the probe depth where a 45 degree wall
+    /// would have receded to - is tested once more, halfway in. A wall thinner than that offset ends before the test
+    /// point however steep it is: a 0.2mm cap leaning 5 degrees failed the test at 0.2mm and was analysed from behind
+    /// it, where its completions, read as solid sections, took the point to -0.003. Material halfway in at the probe
+    /// depth is steeper than 45 degrees as well. Off by default: one test, as before.
+    /// </summary>
+    public bool ThinWallStableProbe = false;
+
+    /// <summary>
     /// The share of its lever past which a chosen completion is re-read from its switch point S to its path anchor E on
     /// the depth map, instead of taking the straight ramp to probe depth at E - see
     /// ParallelStabilityAnalyser.ReadCompletionFromSwitch. The ramp is fine where the path is short against the ray;
