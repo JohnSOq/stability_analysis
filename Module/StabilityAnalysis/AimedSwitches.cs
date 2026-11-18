@@ -170,7 +170,13 @@ public partial class ParallelStabilityAnalyser
                 if (gapAtEnd && Under().Count > 0)
                 {
                     double end = option.WalkProfile is { Length: > 0 } profile ? profile[^1].Distance : option.EndDistance;
-                    option.CapDistance = Math.Min(end, Math.Max(option.SwitchAt + FirstGap(Under()), option.ExitDistance));
+                    double cap = Math.Min(end, Math.Max(option.SwitchAt + FirstGap(Under()), option.ExitDistance));
+                    // past where its ray leaves the top layer and the hull of the point's contour, the sheet does not load
+                    // the lever; the ray's exit is on the grid and may lie a step past the exact hull
+                    if (_settings.OwnPartGapRule && Math.Max(contourBound(option.Orientation), option.ExitDistance) is var limit
+                        && option.SwitchAt > limit)
+                        cap = Math.Min(cap, limit);
+                    option.CapDistance = cap;
                     option.CapAlongPath = true;
                 }
                 option.PathProfile = WalkedProfile(option, Walked().cells);
@@ -251,7 +257,7 @@ public partial class ParallelStabilityAnalyser
                 return false;
             var top = _fields[^1];
             double ex = option.PathAnchorX, ey = option.PathAnchorY;
-            if (!float.IsPositiveInfinity(top.DistanceAt(ex, ey)))
+            if (!float.IsPositiveInfinity(top.DistanceAt(ex, ey)) && (!_settings.OwnPartGapRule || OwnPartCovers(ex, ey)))
             {
                 double cell = _settings.AnchorPathCellMm;
                 var key = top.CellAt(ex, ey);
@@ -274,6 +280,19 @@ public partial class ParallelStabilityAnalyser
             var (along, sideways) = Lengths(way);
             int k = EndLooked(along, sideways);
             return way[k].depth > 0 && GapAround(way[k].depth, way[k].x, way[k].y);
+        }
+
+        // Whether the point's own part in the top layer covers some of the field cell centred at (x, y), mm - see
+        // StabilityAnalysisSettings.OwnPartGapRule.
+        private bool OwnPartCovers(double x, double y)
+        {
+            double half = 0.5 * _settings.AnchorPathCellMm;
+            var cell = new Path64
+            {
+                new Point64((x - half) / Accuracy, (y - half) / Accuracy), new Point64((x + half) / Accuracy, (y - half) / Accuracy),
+                new Point64((x + half) / Accuracy, (y + half) / Accuracy), new Point64((x - half) / Accuracy, (y + half) / Accuracy)
+            };
+            return Clipper.Area(Clipper.Intersect(new Paths64 { cell }, _topLayer.ContourAndHoles, FillRule.NonZero)) > 0;
         }
 
         // Whether an option's path comes back toward the analysis point A: somewhere closer to A than ComesBackShare of
@@ -362,7 +381,7 @@ public partial class ParallelStabilityAnalyser
                     break;
                 foreach (var (px, py) in way)
                 {
-                    if (under < 0 && depth > 0 && !top.HasCell(px, py))
+                    if (under < 0 && depth > 0 && !(top.HasCell(px, py) && (!_settings.OwnPartGapRule || OwnPartCovers(px, py))))
                         under = path.Count;
                     path.Add((depth, px, py));
                 }
