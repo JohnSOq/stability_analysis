@@ -32,11 +32,6 @@ args = args.Where(a => a != "--interior").ToArray();
 bool thinWalls = !args.Contains("--no-thin-walls");
 args = args.Where(a => a != "--no-thin-walls").ToArray();
 
-// --own-part-gaps: the gap rule for switch options looks at the point's own part only, and its curl cap stops where the
-// ray leaves the top layer and its hull - see StabilityAnalysisSettings.OwnPartGapRule.
-bool ownPartGaps = args.Contains("--own-part-gaps");
-args = args.Where(a => a != "--own-part-gaps").ToArray();
-
 // The surface's height resolution in mm, when given after the STL; otherwise SurfaceExporter.DefaultHeightResolutionMm.
 double HeightResolution(int index) => args.Length > index ? double.Parse(args[index], System.Globalization.CultureInfo.InvariantCulture) : 0;
 
@@ -53,7 +48,7 @@ if (args.Length >= 4 && args[0] == "--surface")
 
 if (args.Length <2)
 {
-    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>] [--interior] [--no-thin-walls] [--own-part-gaps]");
+    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>] [--interior] [--no-thin-walls]");
     Console.WriteLine("       StabilityAnalysis --surface <part.stl> <wholeJob.csv> <out.vtp> [<height resolution mm>] [<layers.cli>]");
     return;
 }
@@ -75,7 +70,7 @@ ProcessParameters process = new ProcessParameters
     SolidMeltPoolDepths = 0.1,
     totalShrinkage = 0.013
 };
-StabilityAnalysisSettings settings = new StabilityAnalysisSettings(1,process,1000,0.1,30) { InteriorPoints = interior, ThinWallStableProbe = thinWalls, OwnPartGapRule = ownPartGaps };
+StabilityAnalysisSettings settings = new StabilityAnalysisSettings(1,process,1000,0.1,30) { InteriorPoints = interior, ThinWallStableProbe = thinWalls };
 
 
 Console.WriteLine("computation started");

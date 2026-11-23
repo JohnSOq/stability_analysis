@@ -137,19 +137,6 @@ public class StabilityAnalysisSettings
     public bool ThinWallStableProbe = true;
 
     /// <summary>
-    /// Whether the gap rule for a switch option - see ParallelStabilityAnalyser.SwitchAiming.GapAtEnd and FirstGap - looks
-    /// at the top layer of the point's own part only, and never curls the lever past where its ray leaves the top layer
-    /// and the hull of the point's contour: a switch S beyond the further of the two caps the curl there; one within
-    /// keeps the gap cap, out to S and on along the path under the top layer up to the gap. On a ladder of
-    /// 0.3mm blades at 10 degrees joined by pins, the bottom blade's slanted rays walked down it and their paths ran on
-    /// down its own side edge to its foot; the first 0.5mm field cell of a path touched the next blade's section in the
-    /// top layer, with powder between, so the path read as a pin under an overhang: not aimed, its cap moved from its
-    /// exit, 2.4mm, out to its switch at the walk's end, 12.2mm. The point read 0.146 where the same blade alone, a
-    /// finger, read 0.042. Off: the whole top layer, and the cap out to S and on to the gap, as before 2026-11-17.
-    /// </summary>
-    public bool OwnPartGapRule = false;
-
-    /// <summary>
     /// The share of its lever past which a chosen completion is re-read from its switch point S to its path anchor E on
     /// the depth map, instead of taking the straight ramp to probe depth at E - see
     /// ParallelStabilityAnalyser.ReadCompletionFromSwitch. The ramp is fine where the path is short against the ray;

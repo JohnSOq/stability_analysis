@@ -146,7 +146,8 @@ public partial class ParallelStabilityAnalyser
         /// under the top layer with a gap - see GapAtEnd - curls along the
         /// path out to where that gap begins - see FirstGap: up to there the path is one beam with the top layer. A ray
         /// out through a wedge's side face, its path running back through the wedge to a pin, curled only out to the face
-        /// and was stiff without load. One whose straight line A-E a direct ray could not take down to probe depth also
+        /// and was stiff without load. Never past where its ray leaves the top layer and the hull of the point's contour,
+        /// though: a switch beyond both lies at the end of a walk under powder, which does not curl with the sheet. One whose straight line A-E a direct ray could not take down to probe depth also
         /// stays as it is - see ReachesAlong.
         /// </summary>
         private Ray Aimed(Ray option, Point64 origin, Func<double, double> contourBound, Func<double, Ray> castAt)
@@ -173,8 +174,7 @@ public partial class ParallelStabilityAnalyser
                     double cap = Math.Min(end, Math.Max(option.SwitchAt + FirstGap(Under()), option.ExitDistance));
                     // past where its ray leaves the top layer and the hull of the point's contour, the sheet does not load
                     // the lever; the ray's exit is on the grid and may lie a step past the exact hull
-                    if (_settings.OwnPartGapRule && Math.Max(contourBound(option.Orientation), option.ExitDistance) is var limit
-                        && option.SwitchAt > limit)
+                    if (Math.Max(contourBound(option.Orientation), option.ExitDistance) is var limit && option.SwitchAt > limit)
                         cap = Math.Min(cap, limit);
                     option.CapDistance = cap;
                     option.CapAlongPath = true;
@@ -243,7 +243,7 @@ public partial class ParallelStabilityAnalyser
         private const double ColumnBottomToleranceMm = 0.1;
 
         /// <summary>
-        /// Whether an option's path ends under the top layer with a gap between - a pin or a wall under an overhang, or a
+        /// Whether an option's path ends under the top layer of the point's own part - see OwnPartCovers - with a gap between - a pin or a wall under an overhang, or a
         /// pin leaning away under it - so that it is not aimed at its path anchor E. With E in the top layer, where the
         /// material under it does not reach the probe depth anywhere in E's cell or the cells around it - E is only known
         /// to its cell, and the field's cells take in what only touches them - read off the depth map at its own
@@ -257,7 +257,7 @@ public partial class ParallelStabilityAnalyser
                 return false;
             var top = _fields[^1];
             double ex = option.PathAnchorX, ey = option.PathAnchorY;
-            if (!float.IsPositiveInfinity(top.DistanceAt(ex, ey)) && (!_settings.OwnPartGapRule || OwnPartCovers(ex, ey)))
+            if (!float.IsPositiveInfinity(top.DistanceAt(ex, ey)) && OwnPartCovers(ex, ey))
             {
                 double cell = _settings.AnchorPathCellMm;
                 var key = top.CellAt(ex, ey);
@@ -282,8 +282,10 @@ public partial class ParallelStabilityAnalyser
             return way[k].depth > 0 && GapAround(way[k].depth, way[k].x, way[k].y);
         }
 
-        // Whether the point's own part in the top layer covers some of the field cell centred at (x, y), mm - see
-        // StabilityAnalysisSettings.OwnPartGapRule.
+        // Whether the point's own part in the top layer covers some of the field cell centred at (x, y), mm. Another
+        // part's section there is no overhang over the path: on a ladder of 0.3mm blades at 10 degrees joined by pins, the
+        // bottom blade's paths down its own side edge had their first cell under the next blade's section, read as a pin
+        // under an overhang, and its point read 0.146 where the same blade alone, a finger, reads 0.042.
         private bool OwnPartCovers(double x, double y)
         {
             double half = 0.5 * _settings.AnchorPathCellMm;
@@ -381,7 +383,7 @@ public partial class ParallelStabilityAnalyser
                     break;
                 foreach (var (px, py) in way)
                 {
-                    if (under < 0 && depth > 0 && !(top.HasCell(px, py) && (!_settings.OwnPartGapRule || OwnPartCovers(px, py))))
+                    if (under < 0 && depth > 0 && !(top.HasCell(px, py) && OwnPartCovers(px, py)))
                         under = path.Count;
                     path.Add((depth, px, py));
                 }
