@@ -34,7 +34,10 @@ namespace TestStabilityAnalysis
                 var (x, y, z) = surface.Points[v];
                 var n = surface.Normals[v];
                 if (n.z > 0.99)
+                {
                     Assert.That(surface.Status[v], Is.EqualTo(SurfaceExporter.Status.NoData), "the top face lies along no contour");
+                    Assert.That(surface.Deflection[v], Is.EqualTo(0), "no data shows 0, not NaN");
+                }
                 else if (n.x > 0.99)
                 {
                     wallHeights.Add(z);

@@ -24,7 +24,7 @@ public static class SurfaceExporter
     /// <summary>What a surface point shows, in the Status array.</summary>
     public enum Status
     {
-        NoData = 0,       // no analysed contour point beside it, or the surface faces straight up or down
+        NoData = 0,       // no analysed contour point beside it, or the surface faces straight up or down; Deflection 0
         Analysed = 1,     // Deflection holds the deflection; 0 on a fully stable point
         Unsupported = 2,  // the region does not reach the plate yet; Deflection -1, as the analysis reports it
         NotEvaluated = 3, // no cantilever reached a stable depth; Deflection NaN, as the analysis reports it
@@ -666,6 +666,9 @@ public static class SurfaceExporter
             else
                 deflection[v] = (float)samples[nearer.sample].Deflection;
         });
+        for (int v = 0; v < points.Count; v++)
+            if (status[v] == Status.NoData)
+                deflection[v] = 0;
         return (deflection, status);
     }
 
