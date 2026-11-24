@@ -672,17 +672,8 @@ public partial class ParallelStabilityAnalyser
                     groupOf[point.Rays[index]] = groups.Count;
                     groups.Add(new SwitchGroup(point.Rays[index], options));
                 }
-                Ray CastAt(double angle)
-                {
-                    var cast = grid.CastRay(point.AnalysisPoint, angle, topLayerRegion);
-                    cast.CappedAnchorDistance = Math.Min(cast.AnchorDistance, settings.AnchorDistanceCapMm);
-                    var single = new List<PointRays> { new(new List<Ray> { cast }, point.AnalysisPoint, point.StableDepth) };
-                    grid.ResolveRampEndDepths(single);
-                    grid.WalkDownTiltedWalls(single, new List<Path64> { contourPaths[k] }, ConnectivityLayerDistanceMm);
-                    return cast;
-                }
                 groups = aiming.Aim(groups, groupOf, pointRays[k].Rays, point, o => ContourBound(k, o), Contribution,
-                    r => ReadCompletionFromSwitch(r, grid, settings, (from, o) => HullExit(k, from, o)), CastAt);
+                    r => ReadCompletionFromSwitch(r, grid, settings, (from, o) => HullExit(k, from, o)));
                 var inSpider = new HashSet<Ray>(point.Rays, ReferenceEqualityComparer.Instance);
 
                 // a switched direct ray's switch comes after the point's own rays, as its alternative did before
@@ -724,7 +715,7 @@ public partial class ParallelStabilityAnalyser
                     var single = aiming.Aim(new List<SwitchGroup> { new(null, new List<Ray> { fromPoint }) },
                         new Dictionary<Ray, int>(ReferenceEqualityComparer.Instance) { [own] = 0 }, pointRays[k].Rays,
                         new PointRays(new List<Ray>(), point.AnalysisPoint, point.StableDepth), o => ContourBound(k, o), Contribution,
-                        r => ReadCompletionFromSwitch(r, grid, settings, (from, o) => HullExit(k, from, o)), CastAt);
+                        r => ReadCompletionFromSwitch(r, grid, settings, (from, o) => HullExit(k, from, o)));
                     if (single.Count > 0 && single[0].Options.Count > 0)
                     {
                         var added = single[0].Options[0];

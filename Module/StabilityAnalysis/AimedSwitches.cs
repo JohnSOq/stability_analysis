@@ -75,17 +75,16 @@ public partial class ParallelStabilityAnalyser
         /// <param name="rays">The point's rays, in the order their groups are aimed.</param>
         /// <param name="contribution">A cantilever's share of the point's system - see SwitchesByDeflection.</param>
         /// <param name="reread">Re-reads an option from its switch - see ParallelStabilityAnalyser.ReadCompletionFromSwitch.</param>
-        /// <param name="castAt">A ray from the point at an angle, cast and walked down tilted walls as the point's own are.</param>
         public List<SwitchGroup> Aim(List<SwitchGroup> groups, Dictionary<Ray, int> groupOf, IReadOnlyList<Ray> rays,
             PointRays point, Func<double, double> contourBound, Func<FactorizedRay, (double[] stiffness, double[] load)> contribution,
-            Action<Ray> reread, Func<double, Ray> castAt)
+            Action<Ray> reread)
         {
             var aimed = new Dictionary<int, List<Ray>>();
             var own = new Dictionary<int, double>();
             foreach (var ray in rays)
                 if (groupOf.TryGetValue(ray, out int g) && !aimed.ContainsKey(g))
                 {
-                    aimed[g] = groups[g].Options.Select(o => Aimed(o, point.AnalysisPoint, contourBound, castAt)).ToList();
+                    aimed[g] = groups[g].Options.Select(o => Aimed(o, point.AnalysisPoint, contourBound)).ToList();
                     own[g] = ray.Orientation;
                 }
 
@@ -152,10 +151,12 @@ public partial class ParallelStabilityAnalyser
         /// path out to where that gap begins - see FirstGap: up to there the path is one beam with the top layer. A ray
         /// out through a wedge's side face, its path running back through the wedge to a pin, curled only out to the face
         /// and was stiff without load. Never past where its ray leaves the top layer and the hull of the point's contour,
-        /// though: a switch beyond both lies at the end of a walk under powder, which does not curl with the sheet. One whose straight line A-E a direct ray could not take down to probe depth also
-        /// stays as it is - see ReachesAlong.
+        /// though: a switch beyond both lies at the end of a walk under powder, which does not curl with the sheet.
+        /// Whether a straight line A-E runs through material is not asked: the profile follows the path, and the line only
+        /// gives the direction. Until 2026-11-24 a ray cast along A-E had to reach probe depth (ReachesAlong); on a slotted
+        /// cone a slit 5mm below and 12mm out kept a slit corner's options off their E and on the shallow rim.
         /// </summary>
-        private Ray Aimed(Ray option, Point64 origin, Func<double, double> contourBound, Func<double, Ray> castAt)
+        private Ray Aimed(Ray option, Point64 origin, Func<double, double> contourBound)
         {
             if (double.IsNaN(option.PathAnchorX))
                 return option;
@@ -170,8 +171,7 @@ public partial class ParallelStabilityAnalyser
             List<(double depth, double x, double y)> Under() => Walked().cells.GetRange(0, Walked().under);
             bool gapAtEnd = GapAtEnd(option, Under);
             double theta = Math.Atan2(dy, dx);
-            if (gapAtEnd || ComesBackToA(option, ax, ay, Walked().cells) || !ReachesAlong(castAt, theta, fromA)
-                || TowardAnchor(option, ax, ay, theta) is not { } aimed)
+            if (gapAtEnd || ComesBackToA(option, ax, ay, Walked().cells) || TowardAnchor(option, ax, ay, theta) is not { } aimed)
             {
                 if (gapAtEnd && Under().Count > 0)
                 {
@@ -322,25 +322,6 @@ public partial class ParallelStabilityAnalyser
                 if (Math.Sqrt((x - ax) * (x - ax) + (y - ay) * (y - ay)) < closer)
                     return true;
             return false;
-        }
-
-        /// <summary>
-        /// Whether a direct ray from A toward the path anchor E, cast and walked down tilted walls - through material
-        /// joined to the stretch it stands on only - reaches probe depth: the aimed cantilever is read along A-E, and
-        /// only material connected along that line carries it. E is known to its field's cell only: a ray half a cell
-        /// to either side of it counts as well. On GMPPU a tooth hanging off a body's side was aimed straight across
-        /// 10mm of powder at an anchor in the body, the re-read held the tooth's 1.5mm depth over the gap and the point
-        /// read 0.33 instead of 0.03; at a half dome's cut end the ray along the cut face left it through the face
-        /// by half a degree on one side and not on the other, without the cell to either side. The point's own fan ray
-        /// nearest E's direction, up to 4.5 degrees off, would not do: on the 2D sections it left the narrow parts
-        /// the line A-E stays in, and the knees came out 20% stiffer.
-        /// </summary>
-        private bool ReachesAlong(Func<double, Ray> castAt, double theta, double fromA)
-        {
-            double probe = _grid.DeepestLevelDepth - RayGeometry.SliceContactToleranceMm;
-            double halfCell = Math.Atan2(0.5 * _settings.AnchorPathCellMm, fromA);
-            return castAt(theta).ReachedDepth >= probe || castAt(theta - halfCell).ReachedDepth >= probe
-                                                       || castAt(theta + halfCell).ReachedDepth >= probe;
         }
 
         // How close to A, as a share of its switch point's distance less a cell, an option's path may come and still be

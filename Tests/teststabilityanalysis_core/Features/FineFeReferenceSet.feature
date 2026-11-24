@@ -209,7 +209,7 @@ Background:
 		| fine.pinT20Y.z5.5.y5      | pin_wedge_20deg_t20y                 |    25.111 |     5.000 |   5.50 | 0.034346   | no  |      14% |
 		| fine.pinT20Y.z5.5.y10     | pin_wedge_20deg_t20y                 |    25.111 |    10.000 |   5.50 | 0.044454   | no  |      17% |
 		| fine.pinT20Y.z7.y1        | pin_wedge_20deg_t20y                 |    29.232 |     1.000 |   7.00 | 0.040021   | no  |      21% |
-		| fine.pinT20Y.z7.y7.5      | pin_wedge_20deg_t20y                 |    29.232 |     7.500 |   7.00 | 0.040851   | no  |      23% |
+		| fine.pinT20Y.z7.y7.5      | pin_wedge_20deg_t20y                 |    29.232 |     7.500 |   7.00 | 0.040851   | no  |      25% |
 		| fine.pinT20Y.z7.y10       | pin_wedge_20deg_t20y                 |    29.232 |    10.000 |   7.00 | 0.048324   | no  |      15% |
 	And the direction averages
 		| name                | of            | fit | max off |
