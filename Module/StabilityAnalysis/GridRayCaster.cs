@@ -838,30 +838,45 @@ public sealed class GridRayCaster
     /// Whether a square cell of a raw layer, centred at (cx, cy) mm, has material under the top layer with a gap between:
     /// read on the layers' boundaries every stepMm across it, a point where the layer has material, inside the top
     /// layer's outline, where the material from the top layer down stops more than toleranceMm short of the layer - see
-    /// ExactRunAt. Where the depth map's level already reaches the layer, so does the column. Kept for the layer's
-    /// analysis: the paths of neighbouring points run down the same cells.
+    /// ExactRunAt. Where the depth map's level already reaches the layer, so does the column. A point counts only where
+    /// the points GapSampleNeighbourMm to either side of it in x and y show the gap as well - see GapSampleNeighbourMm.
+    /// Kept for the layer's analysis: the paths of neighbouring points run down the same cells.
     /// </summary>
     internal bool GapUnderTop(int layer, double cxMm, double cyMm, double cellMm, double stepMm, double toleranceMm) =>
         _gapsUnderTop.GetOrAdd((layer, (int)Math.Round(cxMm / cellMm * 4), (int)Math.Round(cyMm / cellMm * 4)), _ =>
         {
             double layerDepth = DepthOfLayer(layer);
+            bool GapAt(double qx, double qy)
+            {
+                double x = qx / _mmPerUnit, y = qy / _mmPerUnit;
+                if (!_layerGrid(layer).Inside(x, y))
+                    return false;
+                double level = DepthAt(qx, qy);
+                if (level > 0 && level >= layerDepth - toleranceMm || !_layerGrid(_layer).Inside(x, y))
+                    return false;
+                int bottom = _layer - ExactRunAt(x, y, cap: _layer - layer + 1) + 1;
+                return bottom > layer && layerDepth - DepthOfLayer(bottom) > toleranceMm;
+            }
+            const double e = GapSampleNeighbourMm;
             int n = Math.Max(1, (int)Math.Ceiling(cellMm / stepMm - 1e-9));
             for (int a = 0; a < n; a++)
                 for (int b = 0; b < n; b++)
                 {
                     double qx = cxMm + ((a + 0.5) / n - 0.5) * cellMm, qy = cyMm + ((b + 0.5) / n - 0.5) * cellMm;
-                    double x = qx / _mmPerUnit, y = qy / _mmPerUnit;
-                    if (!_layerGrid(layer).Inside(x, y))
-                        continue;
-                    double level = DepthAt(qx, qy);
-                    if (level > 0 && level >= layerDepth - toleranceMm || !_layerGrid(_layer).Inside(x, y))
-                        continue;
-                    int bottom = _layer - ExactRunAt(x, y, cap: _layer - layer + 1) + 1;
-                    if (bottom > layer && layerDepth - DepthOfLayer(bottom) > toleranceMm)
+                    if (GapAt(qx, qy) && GapAt(qx - e, qy) && GapAt(qx + e, qy) && GapAt(qx, qy - e) && GapAt(qx, qy + e))
                         return true;
                 }
             return false;
         });
+
+    /// <summary>
+    /// How far either side of a GapUnderTop point, in x and y, the gap has to show as well, mm. A point on a vertical
+    /// wall lies in material in some slices and not in others - the sliced edge wobbles by a few micrometres - and read
+    /// as material under the top layer with powder between: on the slotted IN718 DOE half cone one such point on a slit
+    /// wall took a point mid-block from 0.042 to 0.026, its options left on short cantilevers as if under a pin. Far
+    /// above that wobble, far below the 0.15mm pins of the pinned probes.
+    /// </summary>
+    private const double GapSampleNeighbourMm = 0.01;
 
     /// <summary>The depth of a ladder level by its index, deepest first; 0 for the index past the last, none.</summary>
     public double LevelDepth(int level) => level < _levelDepth.Length ? _levelDepth[level] : 0;
