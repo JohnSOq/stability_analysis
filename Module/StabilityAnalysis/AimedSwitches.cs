@@ -39,6 +39,11 @@ public partial class ParallelStabilityAnalyser
         // The deepest the material around a path anchor's cell reaches, by that cell, for the layer.
         private readonly Dictionary<(int, int), double> _depthAround = new();
 
+        // OwnPartCovers by cell centre, for this instance's region: its points' paths run through the same cells, and each
+        // test clips against the whole top layer - on a solid cone every path stays under it down to probe depth, which
+        // took the analysis from 11s to 52s.
+        private readonly Dictionary<(double, double), bool> _ownPartCovers = new();
+
         public SwitchAiming(GridRayCaster grid, IReadOnlyList<AnchorPathField.LayerDistances> fields, LayerRegion topLayer,
             StabilityAnalysisSettings settings)
         {
@@ -287,6 +292,13 @@ public partial class ParallelStabilityAnalyser
         // bottom blade's paths down its own side edge had their first cell under the next blade's section, read as a pin
         // under an overhang, and its point read 0.146 where the same blade alone, a finger, reads 0.042.
         private bool OwnPartCovers(double x, double y)
+        {
+            if (!_ownPartCovers.TryGetValue((x, y), out bool covers))
+                _ownPartCovers[(x, y)] = covers = OwnPartCoversUncached(x, y);
+            return covers;
+        }
+
+        private bool OwnPartCoversUncached(double x, double y)
         {
             double half = 0.5 * _settings.AnchorPathCellMm;
             var cell = new Path64
