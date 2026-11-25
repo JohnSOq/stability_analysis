@@ -5,11 +5,11 @@ using StabilityAnalysis;
 namespace TestStabilityAnalysis
 {
     /// <summary>
-    /// A part analysed only over a few stretches of its height - ParallelStabilityAnalyser.AnalyseHeights, as the
-    /// measurement point tests do - gives the points of those stretches exactly as the whole part's run does: every layer
-    /// below still goes into the depth map and the anchor path field. The parts: a T over a leaning body (every ray of
-    /// its edge completed by an anchor path), a 30 degree knee (aimed completions, anchor rotation), the half of the 8mm
-    /// hollow cone (completions round a cut shell) and the bridge with interior points.
+    /// A part analysed only over a few stretches of its height - StabilityAnalyser.AnalyseHeights, as the
+    /// measurement point tests do - gives the points of those stretches exactly as the whole part's run does: every
+    /// layer below still goes into the depth map and the curved path field. The parts: a T over a leaning body (every
+    /// ray of its edge switched to a curved path), a 30 degree knee (aimed switch options, anchor rotation), the half
+    /// of the 8mm hollow cone (switch options round a cut shell) and the bridge with interior points.
     /// </summary>
     [TestFixture]
     public class ReducedAnalysisTests

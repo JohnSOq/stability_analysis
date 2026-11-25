@@ -8,7 +8,7 @@ namespace TestStabilityAnalysis
 {
     /// <summary>
     /// The model's lone cantilever against a plane-stress section of the same cantilever clamped at its root: only the
-    /// beam the model makes of a depth profile - RayCantileverAnalyser.FreeCurlDeflection, which a lone ray curls by -
+    /// beam the model makes of a depth profile - CantileverModel.FreeCurlDeflection, which a lone ray curls by -
     /// with nothing behind the root turning it and no ray sampling in between. The cases and their references are
     /// TestData/SingleCantilevers.tsv, written by StandaloneTools/SectionReferenceTool --cantilevers (see its
     /// Cantilevers): linear tapers, prismatic beams, the arc wedges' cantilevers cut at their stem face (one side of a
@@ -34,7 +34,7 @@ namespace TestStabilityAnalysis
                 var offs = new List<double>();
                 foreach (var c in family)
                 {
-                    double model = RayCantileverAnalyser.FreeCurlDeflection(Nodes(c), Sheet, Shrinkage);
+                    double model = CantileverModel.FreeCurlDeflection(Nodes(c), Sheet, Shrinkage);
                     double off = model / c.Reference - 1;
                     offs.Add(off);
                     lines.Add(string.Create(CultureInfo.InvariantCulture,
@@ -54,19 +54,19 @@ namespace TestStabilityAnalysis
         {
             // The analysis builds a lone ray's cantilever from its depth profile and solves the point with it alone:
             // that has to come out as the profile's free curl, or the test above would not be testing what the
-            // analysis uses. The edge on the analysis point - no offset, no edge behind it - and no mid region.
+            // analysis uses. The edge on the analysis point - no offset, no edge behind it - and no anchor region.
             var settings = Analysed.ReferenceSettings();
             foreach (var c in Cases().Where(c => c.Name is "lin20_L5" or "hole_R5_40" or "ball_R10_25"))
             {
                 var depth = DepthOf(c);
-                var ray = new Ray(0, c.Length, c.RootDepth, c.Length, true)
+                var ray = new Cantilever(0, c.Length, c.RootDepth, c.Length, true)
                 {
                     DepthProfile = Samples(c.Length).Skip(1).SkipLast(1).Select(s => (s, depth(s))).ToArray()
                 };
                 var point = new Point64(0, 0);
-                double alone = new RayCantileverAnalyser().ComputeDeflection(
-                    new FactorizedPointRays(new List<FactorizedRay> { new FactorizedRay(ray, 1) }, point, c.RootDepth), settings, 0, point);
-                Assert.That(alone, Is.EqualTo(RayCantileverAnalyser.FreeCurlDeflection(Nodes(c), Sheet, Shrinkage)).Within(1e-4).Percent, c.Name);
+                double alone = new CantileverModel().ComputeDeflection(
+                    new FactorizedPointCantilevers(new List<FactorizedCantilever> { new FactorizedCantilever(ray, 1) }, point, c.RootDepth), settings, 0, point);
+                Assert.That(alone, Is.EqualTo(CantileverModel.FreeCurlDeflection(Nodes(c), Sheet, Shrinkage)).Within(1e-4).Percent, c.Name);
             }
         }
 

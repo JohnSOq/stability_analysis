@@ -1,16 +1,16 @@
-using Clipper2ZLib;
+﻿using Clipper2ZLib;
 
 namespace StabilityAnalysis;
 
 /// <summary>
-/// The anchor path distance of every cell of the newest analysed layer: the shortest horizontal length of a path
+/// The curved path anchor distance of every cell of the newest analysed layer: the shortest horizontal length of a path
 /// through material from the cell down to the probe depth below it - or, while the part is not yet that tall, down
 /// to the first layer on the plate. The path moves sideways within a layer, at the cost of the distance, and down
 /// from a cell onto the same cell of the layer below, for free; never up. A cell with no such path - free floating -
 /// has none (infinity). Where a straight column of material reaches the probe depth the distance is 0; on a 45
 /// degree wall it is about the wall's own sideways shift; in the middle of a bridge it is half the span.
 ///
-/// Fed one analysed layer after another, from the plate up. It keeps the layers of the probe window on its own
+/// Fed one analysed layer after another, from the plate up. It keeps the layers of the max probe depth on its own
 /// grid, and for each of them the distance to the current bottom of the window. Adding a layer moves that bottom up
 /// with it, which can only shorten the paths: the new bottom's cells drop to 0 and the decrease is carried up layer
 /// by layer, only where it changes something. The new layer then takes its distances from the one below it.
@@ -19,39 +19,33 @@ namespace StabilityAnalysis;
 /// material: a diagonal or knight's move needs the cells it passes over to be material too. The path is then within
 /// a few percent of the straight-line length through the layer's material.
 ///
-/// Every cell also carries its path anchor: the cell of the window's bottom its shortest path reaches, handed on with
-/// the distance - see LayerDistances.AnchorNear. Of paths exactly as long, the one to the anchor of the smaller index:
+/// Every cell also carries its curved path anchor: the cell of the window's bottom its shortest path reaches, handed on
+/// with the distance - see SavedField.AnchorNear. Of paths exactly as long, the one to the anchor of the smaller index:
 /// an arbitrary but fixed choice. Distance and anchor are one value, ordered by the distance and then the anchor, so
 /// the field comes out the same whatever order its parallel rounds and the bottom's moves lower its cells in.
 /// </summary>
-public sealed class AnchorPathField
+public sealed class CurvedPathAnchorDistanceField
 {
     private readonly double _x0, _y0, _cell, _mmPerUnit, _probeDepthMm;
     private readonly int _nx, _ny;
 
     // The layers from the bottom of the window up, the newest last.
     private readonly List<Slice> _slices = new();
-    private readonly bool _touched;
     private readonly double _bottomStepMm;
 
     /// <param name="minXmm">The grid's corner and extent, in mm: everything the layers will cover.</param>
     /// <param name="cellMm">The grid's cell size in mm.</param>
     /// <param name="mmPerUnit">The layers' coordinate unit in mm (Clipper units).</param>
     /// <param name="bottomStepMm">
-    /// How far the window's bottom has to fall behind before it moves up: the depth ladder's resolution at the probe
+    /// How far the window's bottom has to fall behind before it moves up: the graded levels' resolution at the probe
     /// depth, which cannot tell the probe depth any finer. Carrying the bottom's move up through the window is the
     /// costly part - on GMPPU every move changed 5 to 15 million cells - so it is done that much less often, and the
     /// probe depth is at most one step deeper. 0 moves it with every layer.
     /// </param>
-    /// <param name="touchedCells">
-    /// Whether a cell is material where the layer touches it, rather than only where the layer covers its centre - see
-    /// StabilityAnalysisSettings.AnchorPathTouchedCells.
-    /// </param>
-    public AnchorPathField(double minXmm, double minYmm, double maxXmm, double maxYmm, double cellMm, double mmPerUnit, double probeDepthMm,
-        double bottomStepMm = 0, bool touchedCells = false)
+    public CurvedPathAnchorDistanceField(double minXmm, double minYmm, double maxXmm, double maxYmm, double cellMm, double mmPerUnit, double probeDepthMm,
+        double bottomStepMm = 0)
     {
         _bottomStepMm = bottomStepMm;
-        _touched = touchedCells;
         _cell = cellMm;
         _x0 = minXmm - cellMm;
         _y0 = minYmm - cellMm;
@@ -68,7 +62,7 @@ public sealed class AnchorPathField
 
     /// <summary>
     /// Adds the next analysed layer at its height in mm, moves the window's bottom up with it, and computes the new
-    /// layer's anchor path distances.
+    /// layer's curved path anchor distances.
     /// </summary>
     public void Add(Paths64 layer, double heightMm)
     {
@@ -79,7 +73,6 @@ public sealed class AnchorPathField
             slice = new Slice(cells, heightMm, edgePoints);
         }
         _slices.Add(slice);
-        _searchBest = null; // sized for the window as it was
         if (_slices.Count == 1)
         {
             SelfAnchors(slice); // on the plate
@@ -110,8 +103,9 @@ public sealed class AnchorPathField
             Spread(slice, Enumerable.Range(0, slice.Cells.Count).Where(s => !float.IsPositiveInfinity(DistanceOf(slice.Path[s]))));
     }
 
-    /// <summary>The newest layer's anchor path distance at a point, in mm; infinity off material or free floating.</summary>
-    public float DistanceAt(double xMm, double yMm)
+    /// <summary>The newest layer's curved path anchor distance at a point, in mm; infinity off material or free
+    /// floating.</summary>
+    public float CurvedPathAnchorDistanceAt(double xMm, double yMm)
     {
         var slice = _slices[^1];
         int s = slice.Cells.Slot(CellX(xMm), CellY(yMm));
@@ -122,20 +116,20 @@ public sealed class AnchorPathField
     /// The newest layer's distances as they are now, apart from the field: the bottom moves of the layers added later
     /// still lower the field's own. Lets the field run ahead of whoever reads it.
     /// </summary>
-    public LayerDistances NewestLayerDistances()
+    public SavedField SaveNewestLayer()
     {
         var slice = _slices[^1];
         var distance = new float[slice.Path.Length];
         var anchor = new int[slice.Path.Length];
         for (int s = 0; s < slice.Path.Length; s++)
             (distance[s], anchor[s]) = (DistanceOf(slice.Path[s]), AnchorOf(slice.Path[s]));
-        return new LayerDistances(this, slice.Cells, distance, anchor, slice.Height, _slices[0].Height, _slices[0].EdgePoints);
+        return new SavedField(this, slice.Cells, distance, anchor, slice.Height, _slices[0].Height, _slices[0].EdgePoints);
     }
 
-    /// <summary>One layer's anchor path distances, as NewestLayerDistances took them.</summary>
-    public sealed class LayerDistances
+    /// <summary>One layer's curved path anchor distances, as SaveNewestLayer took them.</summary>
+    public sealed class SavedField
     {
-        private readonly AnchorPathField _field;
+        private readonly CurvedPathAnchorDistanceField _field;
         private readonly SliceCells _cells;
         private readonly float[] _distance;
 
@@ -149,10 +143,10 @@ public sealed class AnchorPathField
 
         // The window bottom's cells that are material only where the layer touches them, each with a point of the
         // layer's edge inside it - see Slice.EdgePoints: where such a cell is an anchor, that point is where it is.
-        private readonly IReadOnlyDictionary<int, (double x, double y)>? _bottomEdgePoints;
+        private readonly IReadOnlyDictionary<int, (double x, double y)> _bottomEdgePoints;
 
-        internal LayerDistances(AnchorPathField field, SliceCells cells, float[] distance, int[] anchor, double height, double bottomHeight,
-            IReadOnlyDictionary<int, (double x, double y)>? bottomEdgePoints)
+        internal SavedField(CurvedPathAnchorDistanceField field, SliceCells cells, float[] distance, int[] anchor, double height, double bottomHeight,
+            IReadOnlyDictionary<int, (double x, double y)> bottomEdgePoints)
         {
             _field = field;
             _cells = cells;
@@ -164,10 +158,10 @@ public sealed class AnchorPathField
         }
 
         /// <summary>
-        /// DistanceAt, or where the point's cell holds no material - a point right on the layer's edge - the shortest of
-        /// the cells around it.
+        /// CurvedPathAnchorDistanceAt, or where the point's cell holds no material - a point right on the layer's edge
+        /// - the shortest of the cells around it.
         /// </summary>
-        public float DistanceNear(double xMm, double yMm)
+        public float CurvedPathAnchorDistanceNear(double xMm, double yMm)
         {
             int ix = _field.CellX(xMm), iy = _field.CellY(yMm);
             int s = _cells.Slot(ix, iy);
@@ -181,8 +175,9 @@ public sealed class AnchorPathField
             return best;
         }
 
-        /// <summary>The anchor path distance at a point, in mm; infinity off material or free floating.</summary>
-        public float DistanceAt(double xMm, double yMm)
+        /// <summary>The curved path anchor distance at a point, in mm; infinity off material or free
+        /// floating.</summary>
+        public float CurvedPathAnchorDistanceAt(double xMm, double yMm)
         {
             int s = _cells.Slot(_field.CellX(xMm), _field.CellY(yMm));
             return s < 0 ? float.PositiveInfinity : _distance[s];
@@ -194,8 +189,8 @@ public sealed class AnchorPathField
         /// <summary>The field's cell a point lies in, its column and row.</summary>
         public (int x, int y) CellAt(double xMm, double yMm) => (_field.CellX(xMm), _field.CellY(yMm));
 
-        // Two path distances are the same to the rounding their float sums carry: a path of length d takes at most d / cell
-        // steps, and each step's sum is rounded by up to a unit in the last place of d.
+        // Two path distances are the same to the rounding their float sums carry: a path of length d takes at most d /
+        // cell steps, and each step's sum is rounded by up to a unit in the last place of d.
         private bool Same(float a, float b)
         {
             float d = Math.Max(a, b);
@@ -203,12 +198,13 @@ public sealed class AnchorPathField
         }
 
         /// <summary>
-        /// The way a point's shortest path takes across this layer, each cell's centre in mm: from the point's cell - or
-        /// as DistanceNear, the nearest cell around it - sideways as long as a step lies on a shortest path, to the cell
-        /// where it drops to the layer below: where the field below, where given, is no longer there, or no step is
-        /// shorter. Of steps alike, the one going furthest. Empty where the point has no path.
+        /// The way a point's shortest path takes across this layer, each cell's centre in mm: from the point's cell -
+        /// or as CurvedPathAnchorDistanceNear, the nearest cell around it - sideways as long as a step lies on a
+        /// shortest path, to the cell where it drops to the layer below: where the field below, where given, is no
+        /// longer there, or no step is shorter. Of steps alike, the one going furthest. Empty where the point has no
+        /// path.
         /// </summary>
-        public List<(double x, double y)> WayAcross(double xMm, double yMm, LayerDistances? below)
+        public List<(double x, double y)> CurvedPathWalk(double xMm, double yMm, SavedField? below)
         {
             var way = new List<(double x, double y)>();
             int ix0 = _field.CellX(xMm), iy0 = _field.CellY(yMm);
@@ -234,7 +230,7 @@ public sealed class AnchorPathField
                 way.Add((cx, cy));
                 float here = _distance[s];
                 // dropping is free: where the layer below is as short from here, the path goes down
-                if (below != null && below.DistanceAt(cx, cy) is var down && (down <= here || Same(down, here)))
+                if (below != null && below.CurvedPathAnchorDistanceAt(cx, cy) is var down && (down <= here || Same(down, here)))
                     return way;
                 int next = -1;
                 float best = here;
@@ -253,11 +249,11 @@ public sealed class AnchorPathField
         }
 
         /// <summary>
-        /// The path anchor of a point: where its shortest path reaches the window's bottom, mm - the centre of that cell,
-        /// or where the bottom layer only touches the cell, the point of its edge inside the cell nearest the centre: the
-        /// centre of such a cell can lie half a cell off the part, and on the cut end of a half dome a line toward it ran
-        /// out across the cut face. As DistanceNear, the nearest cell around a point off material; null where there is no
-        /// path.
+        /// The curved path anchor of a point: where its shortest path reaches the window's bottom, mm - the centre of
+        /// that cell, or where the bottom layer only touches the cell, the point of its edge inside the cell nearest
+        /// the centre: the centre of such a cell can lie half a cell off the part, and on the cut end of a half dome a
+        /// line toward it ran out across the cut face. As CurvedPathAnchorDistanceNear, the nearest cell around a point
+        /// off material; null where there is no path.
         /// </summary>
         public (double x, double y)? AnchorNear(double xMm, double yMm)
         {
@@ -276,13 +272,13 @@ public sealed class AnchorPathField
             if (s < 0 || _anchor[s] < 0)
                 return null;
             int a = _anchor[s];
-            if (_bottomEdgePoints != null && _bottomEdgePoints.TryGetValue(a, out var onEdge))
+            if (_bottomEdgePoints.TryGetValue(a, out var onEdge))
                 return onEdge;
             return (_field._x0 + (a % _field._nx + 0.5) * _field._cell, _field._y0 + (a / _field._nx + 0.5) * _field._cell);
         }
     }
 
-    /// <summary>Every cell of the newest layer: its centre in mm and its anchor path distance.</summary>
+    /// <summary>Every cell of the newest layer: its centre in mm and its curved path anchor distance.</summary>
     public IEnumerable<(double x, double y, float distance)> NewestLayer()
     {
         var slice = _slices[^1];
@@ -294,80 +290,30 @@ public sealed class AnchorPathField
     }
 
     /// <summary>
-    /// The anchor path distance at a point of the newest layer the slow way, for checking: a shortest path search
-    /// over every cell of every layer in the window at once, the same moves, nothing kept from earlier layers.
+    /// The graph the distances are shortest paths on, for checking them against an exhaustive search in the tests: the
+    /// window's slices, bottom first, each cell's moves within its slice with their costs, and the cell under it.
     /// </summary>
-    public float BruteForceAt(double xMm, double yMm) => SearchAt(xMm, yMm, float.PositiveInfinity, out _);
+    internal int SliceCount => _slices.Count;
 
-    /// <summary>
-    /// The anchor path distance at a point of the newest layer by searching from it: the shortest path search of
-    /// BruteForceAt, but given up once every path left is longer than the cutoff - the point's own classic anchor
-    /// distance, say, which only a shorter path would matter against. Infinity then. Exact below the cutoff.
-    /// </summary>
-    /// <param name="visited">How many cells the search looked at.</param>
-    public float SearchAt(double xMm, double yMm, float cutoff, out int visited)
+    internal int CellAt(int slice, double xMm, double yMm) => _slices[slice].Cells.Slot(CellX(xMm), CellY(yMm));
+
+    /// <summary>The cell under a cell, in the slice below; -1 for none.</summary>
+    internal int CellBelow(int slice, int cell)
     {
-        visited = 0;
-        int top = _slices.Count - 1;
-        int start = _slices[top].Cells.Slot(CellX(xMm), CellY(yMm));
-        if (start < 0)
-            return float.PositiveInfinity;
-        if (top == 0)
-            return 0;
-        if (_searchBest == null)
-        {
-            _searchBest = new float[_slices.Count][];
-            for (int k = 0; k < _searchBest.Length; k++)
-            {
-                _searchBest[k] = new float[_slices[k].Cells.Count];
-                Array.Fill(_searchBest[k], float.PositiveInfinity);
-            }
-        }
-        var best = _searchBest;
-        var touched = new List<(int k, int s)>();
-        var queue = new PriorityQueue<(int k, int s), float>();
-        void Reach(int k, int s, float d)
-        {
-            if (float.IsPositiveInfinity(best[k][s]))
-                touched.Add((k, s));
-            best[k][s] = d;
-            queue.Enqueue((k, s), d);
-        }
-        float result = float.PositiveInfinity;
-        Reach(top, start, 0);
-        while (queue.TryDequeue(out var node, out float d))
-        {
-            var (k, s) = node;
-            if (best[k][s] < d)
-                continue;
-            if (d > cutoff)
-                break;
-            visited++;
-            if (k == 0)
-            {
-                result = d;
-                break;
-            }
-            var cells = _slices[k].Cells;
-            var (ix, iy) = cells.CellOf(s);
-            int below = _slices[k - 1].Cells.Slot(ix, iy);
-            if (below >= 0 && d < best[k - 1][below])
-                Reach(k - 1, below, d);
-            int around = Neighbours(cells, ix, iy);
-            for (int a = 0; a < around; a++)
-            {
-                var (n, cost) = _around[a];
-                if (d + cost < best[k][n])
-                    Reach(k, n, d + cost);
-            }
-        }
-        foreach (var (k, s) in touched)
-            best[k][s] = float.PositiveInfinity;
-        return result;
+        var (ix, iy) = _slices[slice].Cells.CellOf(cell);
+        return _slices[slice - 1].Cells.Slot(ix, iy);
     }
 
-    // SearchAt's distances over the whole window, kept between searches and reset to infinity where it went.
-    private float[][]? _searchBest;
+    internal IEnumerable<(int cell, float cost)> MovesWithin(int slice, int cell)
+    {
+        var cells = _slices[slice].Cells;
+        var (ix, iy) = cells.CellOf(cell);
+        var around = new (int slot, float cost)[16];
+        int count = Neighbours(cells, ix, iy, around);
+        for (int a = 0; a < count; a++)
+            yield return around[a];
+    }
+
 
     // ---------------------------------------------------------------------------------------------------------
 
@@ -375,14 +321,13 @@ public sealed class AnchorPathField
     {
         public readonly SliceCells Cells;
         public readonly double Height;
-        // Each cell's anchor path distance and path anchor in one - see Pack.
+        // Each cell's curved path anchor distance and curved path anchor in one - see Pack.
         public readonly long[] Path;
         // The cells that are material only because the layer touches them - their centres lie off it - each with the
-        // point of the layer's edge inside it nearest its centre, mm, by the cell packed as an anchor is; null where
-        // only centres count.
-        public readonly IReadOnlyDictionary<int, (double x, double y)>? EdgePoints;
+        // point of the layer's edge inside it nearest its centre, mm, by the cell packed as an anchor is.
+        public readonly IReadOnlyDictionary<int, (double x, double y)> EdgePoints;
 
-        public Slice(SliceCells cells, double height, IReadOnlyDictionary<int, (double x, double y)>? edgePoints)
+        public Slice(SliceCells cells, double height, IReadOnlyDictionary<int, (double x, double y)> edgePoints)
         {
             Cells = cells;
             Height = height;
@@ -393,8 +338,8 @@ public sealed class AnchorPathField
     }
 
     // A cell's path as one value: its distance's bits above - a distance is never negative, so they order as the
-    // distance does - and its path anchor below, the bottom's cell as ix + iy * nx, unsigned so that none (-1) comes
-    // last. Lower is the shorter path, or of two as long the one to the smaller anchor.
+    // distance does - and its curved path anchor below, the bottom's cell as ix + iy * nx, unsigned so that none (-1)
+    // comes last. Lower is the shorter path, or of two as long the one to the smaller anchor.
     private static long Pack(float distance, int anchor) => ((long)BitConverter.SingleToInt32Bits(distance) << 32) | (uint)anchor;
     private static float DistanceOf(long path) => BitConverter.Int32BitsToSingle((int)(path >> 32));
     private static int AnchorOf(long path) => (int)(uint)path;
@@ -412,7 +357,7 @@ public sealed class AnchorPathField
         }
     }
 
-    // Every cell of the bottom is its own path anchor.
+    // Every cell of the bottom is its own curved path anchor.
     private void SelfAnchors(Slice slice)
     {
         for (int s = 0; s < slice.Cells.Count; s++)
@@ -443,9 +388,9 @@ public sealed class AnchorPathField
     {
         int n = slice.Cells.Count;
         var lowered = new List<int>(start);
-        // Marks kept from one call to the next, never cleared: a cell is in lowered when its mark is this call's, and in
-        // the next frontier when its mark is this round's. Fresh arrays for every call were most of what a bottom move
-        // allocated, one layer of the window after another.
+        // Marks kept from one call to the next, never cleared: a cell is in lowered when its mark is this call's, and
+        // in the next frontier when its mark is this round's. Fresh arrays for every call were most of what a bottom
+        // move allocated, one layer of the window after another.
         if (_inLowered.Length < n)
         {
             _inLowered = new int[Math.Max(n, 2 * _inLowered.Length)];
@@ -629,9 +574,10 @@ public sealed class AnchorPathField
     private int CellX(double xMm) => (int)Math.Floor((xMm - _x0) / _cell);
     private int CellY(double yMm) => (int)Math.Floor((yMm - _y0) / _cell);
 
-    // The cells whose centres lie inside the layer (non-zero winding), row by row - with touchedCells, every cell the
-    // layer touches, and for those whose centres lie off it a point of its edge inside them - see Slice.EdgePoints.
-    private (SliceCells cells, IReadOnlyDictionary<int, (double x, double y)>? edgePoints) Rasterize(Paths64 layer)
+    // Every cell the layer touches, row by row - those whose centres lie inside it (non-zero winding) and those an edge
+    // passes through, with a point of its edge inside them - see Slice.EdgePoints. A pin thinner than a cell's diagonal
+    // falls between centres in some layers, and one layer without it cuts every path down it.
+    private (SliceCells cells, IReadOnlyDictionary<int, (double x, double y)> edgePoints) Rasterize(Paths64 layer)
     {
         var edges = new List<(double x1, double y1, double x2, double y2)>();
         foreach (var path in layer)
@@ -686,7 +632,7 @@ public sealed class AnchorPathField
                     row.Add((c0, c1));
             }
         }
-        var edgePoints = _touched ? AddEdgeCells(layer, rows) : null;
+        var edgePoints = AddEdgeCells(layer, rows);
         return (new SliceCells(rows), edgePoints);
     }
 

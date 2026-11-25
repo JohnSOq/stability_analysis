@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 
 namespace StabilityAnalysis;
@@ -13,12 +13,13 @@ namespace StabilityAnalysis;
 /// - so the two faces of a thin wall do not swap values - no further off sideways than the surface itself runs
 /// between the two heights, plus one contour spacing; the value is then linear in height between the two layers.
 /// A surface facing straight up or down - a top face, a flat overhang - lies along no contour and has no data.
-/// An STL built of shells that touch keeps the faces where they do, inside the part; given the layers' outlines,
-/// such a face is told apart from one with no data, and shows the value of the material around it.
+/// An STL built of shells that touch keeps the faces where they do, inside the part; the layers' outlines tell such a
+/// face apart from one with no data, and it shows the value of the material around it.
 /// </summary>
 public static class SurfaceExporter
 {
-    /// <summary>One analysed contour point: where it is, what the analysis found there, which way its contour faces.</summary>
+    /// <summary>One analysed contour point: where it is, what the analysis found there, which way its contour
+    /// faces.</summary>
     public readonly record struct Sample(double X, double Y, double Z, double Deflection, bool Unsupported, double InwardX, double InwardY);
 
     /// <summary>What a surface point shows, in the Status array.</summary>
@@ -107,34 +108,36 @@ public static class SurfaceExporter
 
     /// <summary>Maps the results of every analysed layer onto the STL and writes the surface to vtpPath.</summary>
     /// <param name="layers">Per analysed layer, its height and its results.</param>
-    /// <param name="heightResolutionMm">How finely the surface is refined in height; 0 for DefaultHeightResolutionMm - see Refine.</param>
-    /// <param name="outlines">The layers' outlines, to find the faces inside the part; without, they have no data.</param>
-    public static void Export(string stlPath, IEnumerable<(double height, LayerStabilityAnalysisResult result)> layers, string vtpPath,
-        double heightResolutionMm = 0, LayerOutlines? outlines = null)
+    /// <param name="heightResolutionMm">How finely the surface is refined in height; 0 for DefaultHeightResolutionMm -
+    /// see Refine.</param>
+    /// <param name="outlines">The layers' outlines, to find the faces inside the part.</param>
+    public static void Export(string stlPath, IEnumerable<(double height, LayerResult result)> layers, string vtpPath,
+        LayerOutlines outlines, double heightResolutionMm = 0)
     {
         var samples = new List<Sample>();
         foreach (var (height, result) in layers)
-            foreach (var s in result.Stabilies)
+            foreach (var s in result.Points)
                 samples.Add(new Sample(s.Center.X, s.Center.Y, height, s.Stability.ZDeformation, s.Stability.Unsupported,
                     s.InwardNormal.X, s.InwardNormal.Y));
-        Export(stlPath, samples, vtpPath, heightResolutionMm, outlines);
+        Export(stlPath, samples, vtpPath, outlines, heightResolutionMm);
     }
 
-    /// <summary>Maps the points of a wholeJob.csv written by ParaViewExporter onto the STL and writes the surface.</summary>
-    public static void ExportFromCsv(string stlPath, string csvPath, string vtpPath, double heightResolutionMm = 0,
-        LayerOutlines? outlines = null)
+    /// <summary>Maps the points of a wholeJob.csv written by PointCloudExporter onto the STL and writes the
+    /// surface.</summary>
+    public static void ExportFromCsv(string stlPath, string csvPath, string vtpPath, LayerOutlines outlines,
+        double heightResolutionMm = 0)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var samples = ReadCsv(csvPath);
         Console.WriteLine($"surface: read {samples.Count} analysed points ({watch.Elapsed.TotalSeconds:F1}s)");
-        Export(stlPath, samples, vtpPath, heightResolutionMm, outlines);
+        Export(stlPath, samples, vtpPath, outlines, heightResolutionMm);
     }
 
-    public static void Export(string stlPath, IReadOnlyList<Sample> samples, string vtpPath, double heightResolutionMm = 0,
-        LayerOutlines? outlines = null)
+    public static void Export(string stlPath, IReadOnlyList<Sample> samples, string vtpPath, LayerOutlines outlines,
+        double heightResolutionMm = 0)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var surface = MapOntoStl(stlPath, samples, heightResolutionMm, outlines);
+        var surface = MapOntoStl(stlPath, samples, outlines, heightResolutionMm);
         WriteVtp(vtpPath, surface);
         Console.WriteLine($"surface: {surface.Polys.Count} triangles, {surface.Status.Count(s => s != Status.NoData && s != Status.Internal)} of " +
                           $"{surface.Points.Count} points carry results, {surface.Status.Count(s => s == Status.Internal)} lie inside the part " +
@@ -145,8 +148,8 @@ public static class SurfaceExporter
     public sealed record MappedSurface(List<(double x, double y, double z)> Points, List<(double x, double y, double z)> Normals,
         List<(int a, int b, int c)> Polys, float[] Deflection, Status[] Status);
 
-    public static MappedSurface MapOntoStl(string stlPath, IReadOnlyList<Sample> samples, double heightResolutionMm = 0,
-        LayerOutlines? outlines = null)
+    public static MappedSurface MapOntoStl(string stlPath, IReadOnlyList<Sample> samples, LayerOutlines outlines,
+        double heightResolutionMm = 0)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
         void Progress(string step) => Console.WriteLine($"surface: {step} ({watch.Elapsed.TotalSeconds:F1}s)");
@@ -162,7 +165,7 @@ public static class SurfaceExporter
 
         // How finely the analysis samples the surface: one contour spacing along each layer, and the step between
         // analysed layers in height.
-        double spacing = ParallelStabilityAnalyser.AnalysisPointSpacingMm;
+        double spacing = ContourSampler.ContourPointSpacingMm;
         double layerStep = heights.Length > 1
             ? heights.Zip(heights.Skip(1), (a, b) => b - a).OrderBy(d => d).ElementAt((heights.Length - 1) / 2)
             : spacing;
@@ -526,7 +529,7 @@ public static class SurfaceExporter
 
     private static (float[] deflection, Status[] status) Map(List<(double x, double y, double z)> points,
         List<(double x, double y, double z)> normals, IReadOnlyList<Sample> samples, double[] heights, double spacing, double layerStep,
-        LayerOutlines? outlines, Action<string> progress, bool interior = false)
+        LayerOutlines outlines, Action<string> progress, bool interior = false)
     {
         var layerOf = new Dictionary<double, int>();
         for (int i = 0; i < heights.Length; i++)
@@ -638,7 +641,7 @@ public static class SurfaceExporter
                 // No contour runs along this face. Where the slice holds material in front of it as well, it lies
                 // inside the part - where two shells of the STL touch, both their faces do - and shows the
                 // material's nearest analysed point, whichever way that faces.
-                if (outlines == null || nearest < 0)
+                if (nearest < 0)
                     return;
                 double run = Math.Abs(outlines.NearestHeight(z) - z) * Math.Abs(nz) / nxy + MaterialProbeMm;
                 if (!outlines.HasMaterial(z, x + run * nx / nxy, y + run * ny / nxy))
@@ -783,8 +786,8 @@ public static class SurfaceExporter
 
     /// <summary>
     /// A face's overhang angle, in degrees from horizontal: 0 for a flat down-facing face, 45 at the self-supporting
-    /// limit the analysis skips points from, 90 for a vertical wall. NaN for a face looking up, which overhangs nothing.
-    /// A wall leaning up by no more than the STL's single precision is still a wall.
+    /// limit the analysis skips points from, 90 for a vertical wall. NaN for a face looking up, which overhangs
+    /// nothing. A wall leaning up by no more than the STL's single precision is still a wall.
     /// </summary>
     public static double OverhangAngleDeg(double nx, double ny, double nz)
     {

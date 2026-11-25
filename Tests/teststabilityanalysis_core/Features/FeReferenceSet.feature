@@ -50,8 +50,8 @@ Dropping the 100mm cap on a ray's length raised them by 1% at z19.5 and 4.5% at 
 The scenario fits the single scale that best maps computed onto reference over the fitted points, and holds
 every point to its own "max off": how far its scaled value may lie from the reference. A limit is 1.1 times the
 point's deviation plus 3 points, taken when a change last improved the point or moved it past its limit; a change
-that makes a point worse but leaves it inside its limit leaves the limit alone. The last such change aimed the anchor path
-switches at their path anchors (ParallelStabilityAnalyser.SwitchAiming): the overall error went from 10.5 to 8.7%, the
+that makes a point worse but leaves it inside its limit leaves the limit alone. The last such change aimed the curved path
+switches at their curved path anchors (SwitchOptionCantilevers): the overall error went from 10.5 to 8.7%, the
 scale from 0.188 to 0.181; the 16mm cone's axis points came from -12 and -17% to between -6 and -1%, the 45 degree
 points and the domes' ends 1-10 points closer, while the 2, 4 and 8mm cones' @0 and @90 points rose from +3-6 to
 +8-11% and the half cones' and dome96's ends fell 3-4 points (halfCone10mm.z15.mid -5.2 to -8.6%). Their limits were

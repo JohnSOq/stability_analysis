@@ -20,7 +20,8 @@ namespace TestStabilityAnalysis
         /// </summary>
         public bool InFit = true;
 
-        /// <summary>How far, as a fraction of the reference, the scaled value may lie from it; null for no limit.</summary>
+        /// <summary>How far, as a fraction of the reference, the scaled value may lie from it; null for no
+        /// limit.</summary>
         public double? MaxOff;
     }
 
@@ -33,7 +34,8 @@ namespace TestStabilityAnalysis
     }
 
     /// <summary>
-    /// Runs each component - the layers around the heights asked of it - and resolves measurement points against the result.
+    /// Runs each component - the layers around the heights asked of it - and resolves measurement points against the
+    /// result.
     ///
     /// Points are addressed by coordinate, never by region or point index: those are assigned per layer by
     /// the connected-component walk and the contour sampler, so they move whenever anything upstream of them
@@ -53,23 +55,17 @@ namespace TestStabilityAnalysis
 
         /// <summary>
         /// How far above and below a requested height the layers are analysed at first, mm: the analysed layers next to
-        /// it. Where the nearest point found lies further off than the stretch analysed around it reaches, the stretch is
-        /// widened to that distance and the point looked for again, so it is the nearest of the whole part's.
+        /// it. Where the nearest point found lies further off than the stretch analysed around it reaches, the stretch
+        /// is widened to that distance and the point looked for again, so it is the nearest of the whole part's.
         /// </summary>
         private const double NearMarginMm = 0.15;
 
         /// <summary>
-        /// Every analysed layer of every component, as before 2026-11-05: set STABILITY_TEST_WHOLE_PARTS to compare. By
-        /// default only the layers around the requested heights are analysed - see ComponentRun.
-        /// </summary>
-        private static readonly bool WholeParts = Environment.GetEnvironmentVariable("STABILITY_TEST_WHOLE_PARTS") != null;
-
-        /// <summary>
         /// A component's layers and the points analysed on it so far, with the heights they were analysed over. One run
         /// takes the stretches around every height requested of the component by then - the tables register theirs
-        /// before any is resolved - so a component is usually analysed once; a run of its own only for a point requested
-        /// later, or one whose nearest point lies outside its stretch. Each run maps the whole part up to its highest
-        /// stretch: the results are those of the whole run (see ReducedAnalysisTests).
+        /// before any is resolved - so a component is usually analysed once; a run of its own only for a point
+        /// requested later, or one whose nearest point lies outside its stretch. Each run maps the whole part up to its
+        /// highest stretch: the results are those of the whole run (see ReducedAnalysisTests).
         /// </summary>
         private sealed class ComponentRun
         {
@@ -95,19 +91,18 @@ namespace TestStabilityAnalysis
         /// <summary>
         /// The settings every component is analysed with. Stated here rather than taken from Program.cs so a
         /// change there cannot silently redefine what this test compares against; a new default has to be
-        /// copied in deliberately. The depth grid caster is the one that goes into production; DepthGridTests
-        /// check that it reproduces the polygon caster.
+        /// copied in deliberately.
         /// </summary>
         public static StabilityAnalysisSettings ReferenceSettings()
         {
             var process = new ProcessParameters
             {
-                PowderMeltPoolDepth = 0.3,
-                SolidMeltPoolDepths = 0.1,
-                totalShrinkage = 0.013
+                PowderMeltPoolDepthMm = 0.3,
+                ShrinkageSheetDepthMm = 0.1,
+                Shrinkage = 0.013
             };
 
-            return new StabilityAnalysisSettings(midDeformationScale: 1, process, anchorDistanceCapMm: 1000.0,0.1,30)
+            return new StabilityAnalysisSettings(process, 0.1, 30)
             {
                 RayCount = 40
             };
@@ -138,10 +133,10 @@ namespace TestStabilityAnalysis
         {
             string exportFolder = Path.Combine(Path.GetTempPath(), "StabilityAnalysisTest", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(exportFolder);
-            List<LayerStabilityAnalysisResult> results;
+            List<LayerResult> results;
             try
             {
-                var analyser = new ParallelStabilityAnalyser();
+                var analyser = new StabilityAnalyser();
                 if (heights != null)
                 {
                     analyser.AnalyseHeights = heights;
@@ -161,7 +156,7 @@ namespace TestStabilityAnalysis
                 if (layer == null)
                     continue;
                 double z = layers[layerIndex].Height;
-                foreach (var segment in layer.Stabilies)
+                foreach (var segment in layer.Points)
                     flat.Add((segment.Center.X, segment.Center.Y, z, segment.Stability.ZDeformation));
             }
             return flat;
@@ -190,15 +185,6 @@ namespace TestStabilityAnalysis
             {
                 if (!Runs.TryGetValue(component, out var run))
                     Runs[component] = run = new ComponentRun { Layers = LayersOf(component) };
-                if (WholeParts)
-                {
-                    if (run.Covered.Count == 0)
-                    {
-                        run.Points.AddRange(AnalysePoints(run.Layers, null));
-                        run.Covered.Add((double.NegativeInfinity, double.PositiveInfinity));
-                    }
-                    return run.Points;
-                }
                 if (IsCovered(run.Covered, z - margin, z + margin))
                     return run.Points;
 

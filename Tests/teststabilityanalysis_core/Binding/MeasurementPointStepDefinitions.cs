@@ -125,7 +125,7 @@ namespace TestStabilityAnalysis
                     "is recorded with zero deformation and no ray data, and an unanalysed layer has none.");
 
                 Assert.That(double.IsFinite(resolved.Deformation), Is.True,
-                    $"'{name}' resolved to a point whose deformation is not finite - see NonFiniteSystemCount");
+                    $"'{name}' resolved to a point whose deformation is not finite - see the non-finite stiffness warnings");
 
                 Resolved[name] = resolved;
                 return resolved;

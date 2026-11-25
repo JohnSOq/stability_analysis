@@ -1,13 +1,13 @@
-using Clipper2ZLib;
+﻿using Clipper2ZLib;
 using NUnit.Framework;
 using StabilityAnalysis;
 
 namespace TestStabilityAnalysis
 {
     /// <summary>
-    /// AnchorPathField on parts built layer by layer here: 0.1mm layers, 0.25mm cells, 30mm probe depth. Every test
-    /// compares the field with the brute-force shortest path search on many cells at several heights, and checks the
-    /// distances against what the geometry says they must be.
+    /// CurvedPathAnchorDistanceField on parts built layer by layer here: 0.1mm layers, 0.25mm cells, 30mm probe depth.
+    /// Every test compares the field with the brute-force shortest path search on many cells at several heights, and
+    /// checks the distances against what the geometry says they must be.
     /// </summary>
     [TestFixture]
     public class AnchorPathFieldTests
@@ -17,7 +17,8 @@ namespace TestStabilityAnalysis
         [Test]
         public void AStackOfHsCountsEveryCrossbarOnTheWayDown()
         {
-            // Three Hs, 5mm deep: legs 2mm wide and 10mm tall, crossbars 2mm thick, each H's legs on the crossbar below.
+            // Three Hs, 5mm deep: legs 2mm wide and 10mm tall, crossbars 2mm thick, each H's legs on the crossbar
+            // below.
             var field = Build(z =>
             {
                 var shapes = new List<Path64>();
@@ -34,12 +35,12 @@ namespace TestStabilityAnalysis
                 // whole way across, from where it starts to the inside edge of the bottom-left leg at 2mm.
                 if (Math.Abs(z - 12) < 1e-6)
                     // the lower crossbar's middle: half its span to either bottom leg
-                    Assert.That(f.DistanceAt(15, 2.5), Is.EqualTo(15 - 2).Within(CellMm));
+                    Assert.That(f.CurvedPathAnchorDistanceAt(15, 2.5), Is.EqualTo(15 - 2).Within(CellMm));
                 if (Math.Abs(z - 30) < 1e-6)
-                    Assert.That(f.DistanceAt(12.5, 2.5), Is.EqualTo(12.5 - 2).Within(CellMm));
+                    Assert.That(f.CurvedPathAnchorDistanceAt(12.5, 2.5), Is.EqualTo(12.5 - 2).Within(CellMm));
                 if (Math.Abs(z - 34) < 1e-6)
                     // the top, with the bottom of the window 30mm down in the bottom legs
-                    Assert.That(f.DistanceAt(13, 2.5), Is.EqualTo(13 - 2).Within(CellMm));
+                    Assert.That(f.CurvedPathAnchorDistanceAt(13, 2.5), Is.EqualTo(13 - 2).Within(CellMm));
             });
         }
 
@@ -62,9 +63,9 @@ namespace TestStabilityAnalysis
                 if (Math.Abs(z - 24) < 1e-6)
                 {
                     // the centre of the top: 15mm to an upper leg, and from under it about 20mm to a lower one
-                    Assert.That(f.DistanceAt(0, 0), Is.InRange(33.0, 37.0));
+                    Assert.That(f.CurvedPathAnchorDistanceAt(0, 0), Is.InRange(33.0, 37.0));
                     // on an upper leg's centre: straight down it, then across the lower top to the edge of a lower leg
-                    Assert.That(f.DistanceAt(0, 20), Is.EqualTo(Math.Sqrt(800) - 5).Within(2 * CellMm));
+                    Assert.That(f.CurvedPathAnchorDistanceAt(0, 20), Is.EqualTo(Math.Sqrt(800) - 5).Within(2 * CellMm));
                 }
             });
         }
@@ -98,7 +99,7 @@ namespace TestStabilityAnalysis
                     double alongDeepest = (Probe + bottomStep) / Math.Tan(angles[h] * Math.PI / 180);
                     double at = z / (radius * Math.Tan(angles[h] * Math.PI / 180));
                     var (x, y) = (centres[h].x + radius * Math.Cos(at), centres[h].y + radius * Math.Sin(at));
-                    Assert.That(f.DistanceAt(x, y), Is.InRange((along - band) * (radius - 1) / radius - 1, alongDeepest * (radius + 1) / radius + 1),
+                    Assert.That(f.CurvedPathAnchorDistanceAt(x, y), Is.InRange((along - band) * (radius - 1) / radius - 1, alongDeepest * (radius + 1) / radius + 1),
                         $"{angles[h]} degrees at z {z}");
                 }
             }, bottomStep);
@@ -134,7 +135,7 @@ namespace TestStabilityAnalysis
             {
                 if (Math.Abs(z - 39.4) < 1e-6)
                     // from the top of the top tube, down round three tubes and part of the fourth
-                    Assert.That(f.DistanceAt(0, 5), Is.GreaterThan(2 * 2 * 4));
+                    Assert.That(f.CurvedPathAnchorDistanceAt(0, 5), Is.GreaterThan(2 * 2 * 4));
             });
         }
 
@@ -151,7 +152,7 @@ namespace TestStabilityAnalysis
             }, 40, -1, -1, 15, 5, new[] { 20.0, 34.9, 35.2, 40 },
             (z, f) =>
             {
-                float d = f.DistanceAt(12, 2);
+                float d = f.CurvedPathAnchorDistanceAt(12, 2);
                 if (z < 35)
                     Assert.That(d, Is.EqualTo(float.PositiveInfinity), $"floating at z {z}");
                 else
@@ -161,10 +162,10 @@ namespace TestStabilityAnalysis
 
         // Builds the part layer by layer up to the given height; at each check height compares the field with the
         // brute-force search on 40 cells spread over the newest layer, and runs the test's own checks.
-        private static AnchorPathField Build(Func<double, List<Path64>> layerAt, double height, double minX, double minY,
-            double maxX, double maxY, double[] checkAt, Action<double, AnchorPathField> check, double bottomStep = 0)
+        private static CurvedPathAnchorDistanceField Build(Func<double, List<Path64>> layerAt, double height, double minX, double minY,
+            double maxX, double maxY, double[] checkAt, Action<double, CurvedPathAnchorDistanceField> check, double bottomStep = 0)
         {
-            var field = new AnchorPathField(minX, minY, maxX, maxY, CellMm, MmPerUnit, Probe, bottomStep);
+            var field = new CurvedPathAnchorDistanceField(minX, minY, maxX, maxY, CellMm, MmPerUnit, Probe, bottomStep);
             int layers = (int)Math.Round(height / Layer);
             for (int k = 1; k <= layers; k++)
             {
@@ -177,7 +178,7 @@ namespace TestStabilityAnalysis
                 var cells = field.NewestLayer().ToList();
                 foreach (var (x, y, d) in cells.Where((_, i) => i % Math.Max(1, cells.Count / 40) == 0))
                 {
-                    float brute = field.BruteForceAt(x, y);
+                    float brute = AnchorPathFieldOracle.BruteForceAt(field, x, y);
                     if (float.IsPositiveInfinity(brute))
                         Assert.That(d, Is.EqualTo(float.PositiveInfinity), $"({x:F2}, {y:F2}) at z {z}");
                     else

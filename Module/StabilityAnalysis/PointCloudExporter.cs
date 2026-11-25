@@ -4,9 +4,9 @@ using System.Text;
 
 namespace StabilityAnalysis
 {
-    public class ParaViewExporter
+    public class PointCloudExporter
     {
-        public void ExportToCSV(LayerStabilityAnalysisResult result, string file, double height, int layerIndex)
+        public void Export(LayerResult result, string file, double height, int layerIndex)
         {
             if (result == null)
             {
@@ -18,7 +18,7 @@ namespace StabilityAnalysis
                 throw new ArgumentException("CSV file path must be provided.", nameof(file));
             }
 
-            var stabilityProperties = typeof(StabilityValues)
+            var stabilityProperties = typeof(PointValues)
                 .GetProperties(BindingFlags.Public | BindingFlags.Instance)
                 .Where(p => p.CanRead)
                 .ToArray();
@@ -41,7 +41,7 @@ namespace StabilityAnalysis
             if (newFile)
                 writer.WriteLine(string.Join(',', header));
 
-            foreach (var segment in result.Stabilies)
+            foreach (var segment in result.Points)
             {
                 var values = new List<string>
                 {

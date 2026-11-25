@@ -2,25 +2,25 @@
 
 namespace StabilityAnalysis;
 
-public class RayCantileverAnalyser
+public class CantileverModel
 {
     #region cantilever spider with factorization
-    /// <param name="contourOffset">Distance from the contour point in to the analysis point the rays start from, in mm.</param>
+    /// <param name="inset">Distance from the contour point in to the analysis point the rays start from, in mm.</param>
     /// <param name="contourPoint">The contour point itself - the real free edge.</param>
-    public double ComputeDeflection(FactorizedPointRays rays, StabilityAnalysisSettings settings, double contourOffset, Point64 contourPoint)
+    public double ComputeDeflection(FactorizedPointCantilevers rays, StabilityAnalysisSettings settings, double inset, Point64 contourPoint)
     {
         double[] globalStiffnessMatrix = new double[6];//K11, K12, K13,K22, K23, K33
         double[] globalRHS = new double[3];
 
-        // The inward normal: the analysis point sits contourOffset in from the contour point along it.
+        // The inward normal: the analysis point sits inset in from the contour point along it.
         double nx = rays.AnalysisPoint.X - contourPoint.X, ny = rays.AnalysisPoint.Y - contourPoint.Y;
         double norm = Math.Sqrt(nx * nx + ny * ny);
         if (norm > 0) { nx /= norm; ny /= norm; }
 
         foreach (var cantilever in rays.Rays)
         {
-            double edgeBehind = norm > 0 ? EdgeBehind(cantilever.Orientation, nx, ny, contourOffset) : 0.0;
-            AddCantilever(cantilever, settings, rays.StableDepth, ref globalStiffnessMatrix, ref globalRHS,contourOffset, edgeBehind);
+            double contourDistanceBeforeAnalysisPoint = norm > 0 ? ContourDistanceBeforeAnalysisPoint(cantilever.Angle, nx, ny, inset) : 0.0;
+            AddCantilever(cantilever, settings, rays.DeepestBeforeLayerExit, ref globalStiffnessMatrix, ref globalRHS,inset, contourDistanceBeforeAnalysisPoint);
         }
         return Solve3x3Symmetric(globalStiffnessMatrix, globalRHS);
 
@@ -31,30 +31,30 @@ public class RayCantileverAnalyser
     /// deflection and two tilts (K11, K12, K13, K22, K23, K33) and its load. The point's deflection is the solution of
     /// the sum over its cantilevers, so any set of them is evaluated from these without building one again.
     /// </summary>
-    public (double[] stiffness, double[] load) Contribution(FactorizedRay ray, StabilityAnalysisSettings settings, double stableDepth,
-        double contourOffset, Point64 analysisPoint, Point64 contourPoint)
+    public (double[] stiffness, double[] load) Contribution(FactorizedCantilever ray, StabilityAnalysisSettings settings, double deepestBeforeLayerExit,
+        double inset, Point64 analysisPoint, Point64 contourPoint)
     {
         double nx = analysisPoint.X - contourPoint.X, ny = analysisPoint.Y - contourPoint.Y;
         double norm = Math.Sqrt(nx * nx + ny * ny);
         if (norm > 0) { nx /= norm; ny /= norm; }
         var stiffness = new double[6];
         var load = new double[3];
-        double edgeBehind = norm > 0 ? EdgeBehind(ray.Orientation, nx, ny, contourOffset) : 0.0;
-        AddCantilever(ray, settings, stableDepth, ref stiffness, ref load, contourOffset, edgeBehind);
+        double contourDistanceBeforeAnalysisPoint = norm > 0 ? ContourDistanceBeforeAnalysisPoint(ray.Angle, nx, ny, inset) : 0.0;
+        AddCantilever(ray, settings, deepestBeforeLayerExit, ref stiffness, ref load, inset, contourDistanceBeforeAnalysisPoint);
         return (stiffness, load);
     }
 
     /// <summary>
     /// How far behind the analysis point, back along a ray, the free edge lies: the analysis point is
-    /// contourOffset in from the edge along the inward normal, so a ray at angle alpha to that normal left
-    /// the edge contourOffset / cos(alpha) before it. The edge is taken as its tangent at the contour point,
+    /// inset in from the edge along the inward normal, so a ray at angle alpha to that normal left
+    /// the edge inset / cos(alpha) before it. The edge is taken as its tangent at the contour point,
     /// and rays within 60 degrees of lying along it are held at twice the offset, where a tangent says
     /// little about where the real contour is.
     /// </summary>
-    internal static double EdgeBehind(double orientation, double nx, double ny, double contourOffset)
+    internal static double ContourDistanceBeforeAnalysisPoint(double angle, double nx, double ny, double inset)
     {
-        double cos = Math.Cos(orientation) * nx + Math.Sin(orientation) * ny;
-        return contourOffset / Math.Max(cos, MinEdgeCosine);
+        double cos = Math.Cos(angle) * nx + Math.Sin(angle) * ny;
+        return inset / Math.Max(cos, MinEdgeCosine);
     }
 
     private const double MinEdgeCosine = 0.5;
@@ -85,9 +85,9 @@ public class RayCantileverAnalyser
             return double.NaN;
         }
 
-        // Singular only against the matrix's own scale. A fixed 1e-14 took the stiffness of a very soft spider for none:
-        // a 48mm cantilever a few tenths deep on GMPPU, whose determinant is that small, came back with no deflection
-        // at all - the worst points reported as perfectly stable.
+        // Singular only against the matrix's own scale. A fixed 1e-14 took the stiffness of a very soft spider for
+        // none: a 48mm cantilever a few tenths deep on GMPPU, whose determinant is that small, came back with no
+        // deflection at all - the worst points reported as perfectly stable.
         const double eps = 1e-12;
         if (Math.Abs(det) <= eps * Math.Abs(k00 * k11 * k22))
         {
@@ -119,9 +119,6 @@ public class RayCantileverAnalyser
             Console.WriteLine($"WARNING: further non-finite stiffness warnings suppressed; check the NaN count in the results.");
     }
 
-    /// <summary>Number of points whose stiffness system came out non-finite. Should stay at zero.</summary>
-    public static int NonFiniteSystemCount => _nonFiniteSystemCount;
-
     // A cantilever cannot be shorter than this. endDistance is a free length that divides the bending stiffness,
     // so zero gives infinite stiffness and poisons the whole assembled system. Below this the point is
     // effectively sitting on its own anchor and the deflection is negligible anyway, so the floor changes
@@ -133,62 +130,54 @@ public class RayCantileverAnalyser
     /// with the same tip deflection under a tip force (only the torsion still uses it - see CantileverStiffness), its
     /// section depths along the lever (the tip first), and where it ends, measured from the analysis point.
     /// </summary>
-    private readonly record struct Section(double Lever, double HBend, List<(double s, double h)> Nodes, double EndDistance);
+    private readonly record struct Section(double Lever, double EquivalentUniformDepth, List<(double s, double h)> Nodes, double EndDistance);
 
-    /// <param name="edgeBehind">Distance back along the ray from the analysis point to the free edge - see EdgeBehind.</param>
-    private static Section BuildSection(Ray ray, StabilityAnalysisSettings settings, double stableDepth, double contourOffset, double edgeBehind)
+    /// <param name="contourDistanceBeforeAnalysisPoint">Distance back along the ray from the analysis point to the free
+    /// edge - see ContourDistanceBeforeAnalysisPoint.</param>
+    private static Section BuildSection(Cantilever ray, StabilityAnalysisSettings settings, double deepestBeforeLayerExit, double inset, double contourDistanceBeforeAnalysisPoint)
     {
-        //compute bending stiffness
-        // The free length is where this ray actually reaches its anchor, but never longer than the
-        // configured lever - see StabilityAnalysisSettings.AnchorDistanceCapMm for why an uncapped one
-        // locks the ratio between two overhang angles. The cap only ever shortens: a ray that anchors early,
-        // for instance one running straight into a support rib, keeps its genuinely short lever and the
-        // stiffness that comes with it. Letting the cap lengthen such a ray instead handed a point sitting
-        // against a rib the full lever arm, and since a base rotation moves the tip by theta*endDistance whatever
-        // the section, no amount of stiffness from the rib could offset it.
         double anchorDistance = Math.Max(ray.AnchorDistance, MinCantileverLengthMm);
-        double endDistance = Math.Max(Math.Max(ray.CappedAnchorDistance, contourOffset), MinCantileverLengthMm);
+        double endDistance = Math.Max(Math.Max(ray.AnchorDistance, inset), MinCantileverLengthMm);
 
-        // The ray measured one point of its depth profile - rampDepth reached at anchorDistance - so their ratio
-        // is its slope, and re-evaluating at the capped lever keeps the section consistent with the span being
-        // used. Because the lever never exceeds the anchor, this only ever interpolates inside geometry the
-        // probe actually saw; the Min is for the degenerate case where the contourOffset floor lifts endDistance
-        // past a near-zero anchor, and stops the section being extrapolated to a depth nothing measured.
+        // The ray measured one point of its depth profile - rampDepth reached at anchorDistance. The Min is for the
+        // degenerate case where the inset floor lifts endDistance past a near-zero anchor, and stops the
+        // section being extrapolated to a depth nothing measured.
         // The depth profile is this ray's own, so it runs to where the ray's depth stopped rising - see
-        // Ray.RampEndDepth. The deeper body the ray runs into beyond is the mid region, and belongs there
+        // Cantilever.RampEndDepth. The deeper body the ray runs into beyond is the anchor region, and belongs there
         // rather than in the cantilever's own section.
-        double rampDepth = Math.Min(ray.RampEndDepth, stableDepth);
+        double rampDepth = Math.Min(ray.RampEndDepth, deepestBeforeLayerExit);
         double depthAtEnd = Math.Min(rampDepth * endDistance / anchorDistance, rampDepth);
 
         // A ray on a thin tilted wall that runs on down past the top contour: the walk down that wall found
         // where it pivots and how deep the wall is there, so the cantilever is that lever of that height - see
-        // GridRayCaster.WalkDownTiltedWalls. Both come from the walk, which measured them together.
+        // LayerProbe.WalkRays. Both come from the walk, which measured them together.
         if (ray.WalkDepth > 0)
         {
-            endDistance = Math.Max(Math.Max(ray.WalkLength, contourOffset), MinCantileverLengthMm);
+            endDistance = Math.Max(Math.Max(ray.WalkLength, inset), MinCantileverLengthMm);
             depthAtEnd = ray.WalkDepth;
         }
 
         // A ray whose depth profile was sampled between tip and anchor, or whose walk recorded one past it, or that
         // reaches its anchor in a cliff, follows that profile rather than a straight taper - see
-        // GridRayCaster.SampleDepthProfiles, Ray.WalkProfile, Ray.HeldDepth and ProfiledSection.
+        // LayerProbe.SampleDepthProfiles, Cantilever.WalkProfile, Cantilever.HeldDepth and ProfiledSection.
         if (ray.DepthProfile is { Length: > 0 } || ray.WalkProfile != null || !double.IsNaN(ray.HeldDepth))
-            return ProfiledSection(ray, settings, endDistance, edgeBehind, anchorDistance, rampDepth);
+            return ProfiledSection(ray, settings, endDistance, contourDistanceBeforeAnalysisPoint, anchorDistance, rampDepth);
 
-        // Everything above is measured from the analysis point, which sits contourOffset in from the edge.
+        // Everything above is measured from the analysis point, which sits inset in from the edge.
         // The cantilever itself runs from the free edge, where only the melt pool is there, so its span is
-        // longer by the way back to it - see EdgeBehind. The mid region still begins where the lever ends.
-        double lever = endDistance + edgeBehind;
+        // longer by the way back to it - see ContourDistanceBeforeAnalysisPoint. The anchor region still begins where
+        // the lever ends.
+        double lever = endDistance + contourDistanceBeforeAnalysisPoint;
 
         // The outer cantilever is tapered: at the free tip only the pass that just solidified is there, while
         // at the anchored base the whole stable depth carries load. Both ends are stated explicitly rather
         // than folded into one averaged depth, because the bending stiffness and the shrinkage load weight
         // that taper differently.
-        double lip = settings.ProcessParameters.PowderMeltPoolDepth;
-        double rootDepth = settings.ProcessParameters.PowderMeltPoolDepth + depthAtEnd;
-        double hBend = TaperedEquivalentDepth(rootDepth, lip);
-        var taper = new List<(double s, double h)> { (0.0, lip), (lever, rootDepth) };
-        return new Section(lever, hBend, taper, endDistance);
+        double lip = settings.ProcessParameters.PowderMeltPoolDepthMm;
+        double anchorDepth = settings.ProcessParameters.PowderMeltPoolDepthMm + depthAtEnd;
+        double equivalentUniformDepth = TaperedEquivalentDepth(anchorDepth, lip);
+        var taper = new List<(double s, double h)> { (0.0, lip), (lever, anchorDepth) };
+        return new Section(lever, equivalentUniformDepth, taper, endDistance);
     }
 
     /// <summary>
@@ -203,7 +192,7 @@ public class RayCantileverAnalyser
     /// root's depth into d, which belongs to the tip: such a ray held its point's tilt as if it were deep all the way
     /// out. On a half cone 25mm up d came out about a thousand times too stiff, and on GMPPU a direct ray switched
     /// to a near support freed the point's tilt from the long tapered ray it replaced, and deflected it more.
-    /// Taking the terms from the profile was tried before and dropped, because the shrinkage moment was kept on the
+    /// Taking the terms from the profile was tried before and dropped, because the curl moment was kept on the
     /// single depth, 2 I w0 / L^2: much larger than the per-term cantilever's own w0 / Fs, it tripled every knee and
     /// took the 2D sections to 47%. With the moment from the same flexibility - see AddCantilever - a ray left alone
     /// still curls exactly w0.
@@ -214,16 +203,17 @@ public class RayCantileverAnalyser
         return (flex.F1 / det, flex.Fs / det, flex.Fss / det);
     }
 
-    /// <param name="edgeBehind">Distance back along the ray from the analysis point to the free edge - see EdgeBehind.</param>
-    private void AddCantilever(FactorizedRay ray, StabilityAnalysisSettings settings, double stableDepth,ref double[] globalStiffness,ref double[] globalLoad,double contourOffset, double edgeBehind)
+    /// <param name="contourDistanceBeforeAnalysisPoint">Distance back along the ray from the analysis point to the free
+    /// edge - see ContourDistanceBeforeAnalysisPoint.</param>
+    private void AddCantilever(FactorizedCantilever ray, StabilityAnalysisSettings settings, double deepestBeforeLayerExit,ref double[] globalStiffness,ref double[] globalLoad,double inset, double contourDistanceBeforeAnalysisPoint)
     {
         var process = settings.ProcessParameters;
-        var (lever, hBend, nodes, endDistance) = BuildSection(ray, settings, stableDepth, contourOffset, edgeBehind);
+        var (lever, equivalentUniformDepth, nodes, endDistance) = BuildSection(ray, settings, deepestBeforeLayerExit, inset, contourDistanceBeforeAnalysisPoint);
         var flex = ProfileFlexibility(nodes);
         var (a, b, d) = CantileverStiffness(flex);
 
         // torsion stiffness, on the single equivalent depth
-        double g = RectTorsionConstant(hBend, process.PowderMeltPoolDepth) / (2.0 * (1.0 + PoissonRatio) * lever);
+        double g = RectTorsionConstant(equivalentUniformDepth, process.PowderMeltPoolDepthMm) / (2.0 * (1.0 + PoissonRatio) * lever);
 
         // Shrinkage: the sheet that re-solidifies in this pass curls every section it lies on - see
         // FreeCurlDeflection, which integrates that curl over the cantilever's own depth profile into how far its
@@ -238,41 +228,41 @@ public class RayCantileverAnalyser
         // Not scaled by how far the TOP layer reaches ahead of the point against how far it reaches behind (the
         // centre factor, removed 2026-10-21): on a thin wall that measures the wall's thickness:
         // 0.74 across 2mm against 0.88 across 4mm on the inward ray, 0.29 against 0.40 at 45 degrees. Once a
-        // ray on such a wall is walked down to its base (Ray.WalkDepth) its cantilever stands for
+        // ray on such a wall is walked down to its base (Cantilever.WalkDepth) its cantilever stands for
         // the whole wall, and a load weighted by the top layer's strip made the 2mm cone deflect three
         // quarters of the 4mm one where the FE has them equal. Measured over all 89 FE reference points,
         // dropping it takes the error from 29.2% to 25.2% of reference RMS - the test's own 13 points from
         // 2.54% to 1.97% - and lifts the half-dome curve centres by 65-73%, the direction the FE wants.
-        double m_eff = FreeCurlDeflection(CurlingPart(nodes, ray, edgeBehind), process.SolidMeltPoolDepths, process.totalShrinkage) / flex.Fs
-                       * ray.OverhangFactor;
+        double curlMoment = FreeCurlDeflection(CurlingPart(nodes, ray, contourDistanceBeforeAnalysisPoint), process.ShrinkageSheetDepthMm, process.Shrinkage) / flex.Fs
+                       * ray.OverhangRegionFactor;
 
         //compute rotation at cantilever base
-        // The mid region starts where the cantilever ends, not at the anchor. Measuring it from the anchor
+        // The anchor region starts where the cantilever ends, not at the anchor. Measuring it from the anchor
         // left the stretch between the capped lever and the anchor in neither, and made the driving load
         // depend on where the anchor happened to land rather than on how much material lies beyond the span
         // being analysed.
-        double span = Math.Min(double.IsNaN(ray.AnchorSpan) ? ray.ExitDistance - endDistance : ray.AnchorSpan, ray.MidRegionLimit);
+        double anchorRegionLength = Math.Min(double.IsNaN(ray.AnchorRegionLengthAlongAToE) ? ray.LayerExitDistance - endDistance : ray.AnchorRegionLengthAlongAToE, ray.MaxAnchorRegionLength);
         // The depth the cantilever attaches over, which is its own base section - not the stable depth read
         // at the tip. The 2D reference the anchor's motion is fitted to has the cantilever's root exactly that
         // deep, on a body taken as unbounded below, so the body's own thickness never enters. Using the
         // tip's stable depth made the rotation depend on how much part happened to lie under the point being
         // analysed: on a uniform bar, two points at different heights got 3.00 and 6.12 for a region that is
         // identical in both cases.
-        double rootDepth = nodes[^1].h;
-        // A completion's profile ends in its step down to probe depth at its anchor, which a direct ray's root leaves
-        // out - the depth it holds before the cliff into the body. Its root is the depth a field cell, the resolution
-        // its path is known to, before that end: on the 30 degree knee with a 12mm block a completion aimed at the
-        // block's edge took the whole block, 10mm down to the plate, as its root where the direct ray beside it took
-        // the knee's 7mm, kept half the direct ray's anchor rotation and took the point 3% stiffer.
-        if (!double.IsNaN(ray.SwitchAt))
-            rootDepth = Math.Min(rootDepth, DepthAt(nodes, nodes[^1].s - settings.AnchorPathCellMm));
-        double anchorRotation = -GetAnchorRotation(process, span, rootDepth) * ray.MidFactor * settings.MidDeformationScale; //negative rotation = tip goes up
+        double anchorDepth = nodes[^1].h;
+        // A switch option's profile ends in its step down to probe depth at its anchor, which a direct ray's root
+        // leaves out - the depth it holds before the cliff into the body. Its root is the depth a field cell, the
+        // resolution its path is known to, before that end: on the 30 degree knee with a 12mm block a switch option
+        // aimed at the block's edge took the whole block, 10mm down to the plate, as its root where the direct ray
+        // beside it took the knee's 7mm, kept half the direct ray's anchor rotation and took the point 3% stiffer.
+        if (!double.IsNaN(ray.SwitchPointDistance))
+            anchorDepth = Math.Min(anchorDepth, DepthAt(nodes, nodes[^1].s - settings.CurvedPathFieldCellSizeMm));
+        double anchorRotation = -AnchorRotation(process, anchorRegionLength, anchorDepth) * ray.AnchorRegionFactor; //negative rotation = tip goes up
         double localTipForce = -(a * lever - b) * anchorRotation;
-        double localTipMoment = -m_eff + (d - b * lever) * anchorRotation;
+        double localTipMoment = -curlMoment + (d - b * lever) * anchorRotation;
 
         //rotate local load to global system
-        double c = Math.Cos(ray.Orientation);
-        double s = Math.Sin(ray.Orientation);
+        double c = Math.Cos(ray.Angle);
+        double s = Math.Sin(ray.Angle);
         globalStiffness[0] += a;
         globalStiffness[1] += -b * s;
         globalStiffness[2] += b * c;
@@ -294,61 +284,62 @@ public class RayCantileverAnalyser
     ///
     /// The tip stiffness comes from the flexibility of that profile - see CantileverStiffness. The anchor's rotation
     /// enters through the same stiffness: turning the whole lever rigidly moves the tip by (-theta L, theta) with no
-    /// internal force, so holding the tip against it takes K (-theta L, theta). The shrinkage moment comes from the
+    /// internal force, so holding the tip against it takes K (-theta L, theta). The curl moment comes from the
     /// same profile - see AddCantilever. Torsion keeps the single-depth form, on the depth that gives the same tip
     /// deflection per tip force.
     /// </summary>
-    private static Section ProfiledSection(Ray ray, StabilityAnalysisSettings settings, double endDistance,
-        double edgeBehind, double anchorDistance, double rampDepth)
+    private static Section ProfiledSection(Cantilever ray, StabilityAnalysisSettings settings, double endDistance,
+        double contourDistanceBeforeAnalysisPoint, double anchorDistance, double rampDepth)
     {
         var process = settings.ProcessParameters;
-        double lip = process.PowderMeltPoolDepth;
+        double lip = process.PowderMeltPoolDepthMm;
 
         // Samples at the same distance - a cliff, every level from the shallow one down entered at once - come
         // deepest first, so the profile steps straight to the deepest of them.
         // Distance and depth along the lever, which runs from the free edge - depth 0, the melt pool alone -
-        // and so starts edgeBehind before the analysis point the ray and its samples are measured from. On a
-        // straight wall the samples then lie on the straight line from the edge to the end point exactly: the
-        // depth already under the analysis point is simply the line's depth there. Measured from the analysis
-        // point instead, with depth 0 put there, they sat 0.04-0.08mm above the line on a straight 20 degree
+        // and so starts contourDistanceBeforeAnalysisPoint before the analysis point the ray and its samples are
+        // measured from. On a straight wall the samples then lie on the straight line from the edge to the end point
+        // exactly: the depth already under the analysis point is simply the line's depth there. Measured from the
+        // analysis point instead, with depth 0 put there, they sat 0.04-0.08mm above the line on a straight 20 degree
         // finger and stiffened every straight wall.
-        double lever = endDistance + edgeBehind;
+        double lever = endDistance + contourDistanceBeforeAnalysisPoint;
         var profile = new List<(double s, double depth)> { (0.0, 0.0) };
         // A profile that falls back - over a support or a rib under the cantilever - is taken as it comes, in order
-        // along the ray, its steps down at one distance; see GridRayCaster.SampleDepthProfiles.
+        // along the ray, its steps down at one distance; see LayerProbe.SampleDepthProfiles.
         foreach (var (distance, depth) in ray.DepthProfile ?? Array.Empty<(double, double)>())
         {
             var last = profile[^1];
             if (ray.DepthProfileFalls)
             {
-                if (distance < anchorDistance && edgeBehind + distance >= last.s && (edgeBehind + distance > last.s || depth != last.depth))
-                    profile.Add((edgeBehind + distance, depth));
+                if (distance < anchorDistance && contourDistanceBeforeAnalysisPoint + distance >= last.s && (contourDistanceBeforeAnalysisPoint + distance > last.s || depth != last.depth))
+                    profile.Add((contourDistanceBeforeAnalysisPoint + distance, depth));
             }
-            // past a held depth only the cliff at the anchor, entered within its window - see Ray.HeldDepth: taken
-            // into the profile there, its deepest level made a taper of the skin up to the support's face
-            else if (edgeBehind + distance > last.s && distance < anchorDistance && depth > last.depth && depth < rampDepth
+            // past a held depth only the cliff at the anchor, entered within its window - see Cantilever.HeldDepth:
+            // taken into the profile there, its deepest level made a taper of the skin up to the support's face
+            else if (contourDistanceBeforeAnalysisPoint + distance > last.s && distance < anchorDistance && depth > last.depth && depth < rampDepth
                      && (double.IsNaN(ray.HeldDepth) || depth <= ray.HeldDepth))
-                profile.Add((edgeBehind + distance, depth));
+                profile.Add((contourDistanceBeforeAnalysisPoint + distance, depth));
         }
         // Where the ramp ends in a cliff, its last level was crossed before the anchor, and the depth at the anchor
         // lies between that level and the next one, which the ray only reached at the cliff itself - see
-        // Ray.RampNextDepth. The probe sees nothing in between, so taking the level made every such anchor up
+        // Cantilever.CliffStartDepth. The probe sees nothing in between, so taking the level made every such anchor up
         // to one level too shallow - 1.32 instead of 1.54mm on a 20 degree finger - and the anchor's rotation grows
         // as that depth shrinks. The ramp's own slope, carried on to the anchor, finds the depth, held inside that
         // bracket.
         double anchorDepth = rampDepth;
-        double nextDepth = Math.Min(ray.RampNextDepth, ray.MaxDepth);
+        double nextDepth = Math.Min(ray.CliffStartDepth, ray.DepthBeforeLayerExit);
         if (rampDepth == ray.RampEndDepth && nextDepth > rampDepth && profile.Count >= 2)
         {
             var (s0, d0) = profile[^2];
             var (s1, d1) = profile[^1];
             if (s1 > s0 && d1 > d0)
-                anchorDepth = Math.Clamp(d1 + (d1 - d0) / (s1 - s0) * (edgeBehind + anchorDistance - s1), rampDepth, nextDepth);
+                anchorDepth = Math.Clamp(d1 + (d1 - d0) / (s1 - s0) * (contourDistanceBeforeAnalysisPoint + anchorDistance - s1), rampDepth, nextDepth);
         }
-        // A cliff at the anchor: the ray holds a shallower depth right up to it, and steps down there - see Ray.HeldDepth.
+        // A cliff at the anchor: the ray holds a shallower depth right up to it, and steps down there - see
+        // Cantilever.HeldDepth.
         if (!ray.DepthProfileFalls && !double.IsNaN(ray.HeldDepth) && ray.HeldDepth < anchorDepth)
-            profile.Add((edgeBehind + anchorDistance, Math.Max(ray.HeldDepth, profile[^1].depth)));
-        profile.Add((edgeBehind + anchorDistance, anchorDepth));
+            profile.Add((contourDistanceBeforeAnalysisPoint + anchorDistance, Math.Max(ray.HeldDepth, profile[^1].depth)));
+        profile.Add((contourDistanceBeforeAnalysisPoint + anchorDistance, anchorDepth));
         // A walked ray carries on down its wall as the walk found it, which ends at (WalkLength, WalkDepth). A
         // wall that stays thin and then drops into a stem stays thin up to the stem; a straight line to the
         // walk's end would spread the stem's depth back along it. Where the wall drops straight down the
@@ -360,10 +351,10 @@ public class RayCantileverAnalyser
                 // joined the last one kept straight to it - on the pin wedges a path 4mm along a one-layer edge strip
                 // to a pin ramped from 0.45 to the pin's 29mm across the strip, a cantilever 25 times too stiff
                 var last = profile[^1];
-                if (depth > last.depth || (depth == last.depth && edgeBehind + distance > last.s))
-                    profile.Add((Math.Max(edgeBehind + distance, last.s), depth));
-                else if (edgeBehind + distance > last.s)
-                    profile.Add((edgeBehind + distance, last.depth));
+                if (depth > last.depth || (depth == last.depth && contourDistanceBeforeAnalysisPoint + distance > last.s))
+                    profile.Add((Math.Max(contourDistanceBeforeAnalysisPoint + distance, last.s), depth));
+                else if (contourDistanceBeforeAnalysisPoint + distance > last.s)
+                    profile.Add((contourDistanceBeforeAnalysisPoint + distance, last.depth));
             }
 
         // The same profile as section depths over the lever: cut at the lever, or held at the ramp depth
@@ -379,8 +370,8 @@ public class RayCantileverAnalyser
         // The torsion's equivalent depth: the one a prismatic beam needs for the same tip deflection under a tip
         // force, the integral of s^2/I. On a straight taper that is exactly TaperedEquivalentDepth.
         var flex = ProfileFlexibility(nodes);
-        double hBend = Math.Cbrt(4.0 * lever * lever * lever / flex.Fss);
-        return new Section(lever, hBend, nodes, endDistance);
+        double equivalentUniformDepth = Math.Cbrt(4.0 * lever * lever * lever / flex.Fss);
+        return new Section(lever, equivalentUniformDepth, nodes, endDistance);
     }
 
     // The depth of a piecewise linear profile at a distance; where the profile steps down at that distance, the
@@ -398,9 +389,10 @@ public class RayCantileverAnalyser
     }
 
     /// <summary>
-    /// The part of a cantilever's section depths that the shrinkage curls: out to the cap node, where the walk
-    /// first bent back or ran on past the point's own contour - see Ray.CapDistance. Beyond it the wall is no
-    /// longer one beam with the top layer, so it bends only as the rest of the spider makes it, through the stiffness.
+    /// The part of a cantilever's section depths that the shrinkage curls: out to the curl end, where the walk
+    /// first bent back or ran on past the point's own contour - see Cantilever.CurlEndDistance. Beyond it the wall is
+    /// no longer one beam with the top layer, so it bends only as the rest of the spider makes it, through the
+    /// stiffness.
     /// </summary>
     // The depth of a profile at a distance along it: linear between its nodes, the first of two at one distance - the
     // depth before a step down there.
@@ -418,17 +410,18 @@ public class RayCantileverAnalyser
         return nodes[^1].h;
     }
 
-    private static List<(double s, double h)> CurlingPart(List<(double s, double h)> nodes, Ray ray, double edgeBehind)
+    private static List<(double s, double h)> CurlingPart(List<(double s, double h)> nodes, Cantilever ray, double contourDistanceBeforeAnalysisPoint)
     {
-        double capAt = edgeBehind + ray.CapDistance;
-        if (!(capAt < nodes[^1].s))
+        double curlEnd = contourDistanceBeforeAnalysisPoint + ray.CurlEndDistance;
+        if (!(curlEnd < nodes[^1].s))
             return nodes;
-        var part = nodes.TakeWhile(node => node.s < capAt).ToList();
-        part.Add((capAt, DepthAlong(nodes, capAt)));
+        var part = nodes.TakeWhile(node => node.s < curlEnd).ToList();
+        part.Add((curlEnd, DepthAlong(nodes, curlEnd)));
         return part;
     }
 
-    /// <summary>Flexibility integrals of a cantilever over a piecewise linear depth profile, E = 1, I = h^3/12.</summary>
+    /// <summary>Flexibility integrals of a cantilever over a piecewise linear depth profile, E = 1, I =
+    /// h^3/12.</summary>
     /// <param name="nodes">Distance from the tip and section depth, the tip first; linear in between.</param>
     /// <returns>F1 = int 1/I, Fs = int s/I, Fss = int s^2/I, Area = int h.</returns>
     public static (double F1, double Fs, double Fss, double Area) ProfileFlexibility(IReadOnlyList<(double s, double h)> nodes)
@@ -474,7 +467,7 @@ public class RayCantileverAnalyser
     /// How far the tip of a free cantilever curls when the sheet re-solidifying on top of it shrinks, E = 1: every
     /// section of depth h bends by kappa = 6 eps ts (h - ts) / h^3, and the tip moves w0 = int kappa s ds. That is
     /// the sheet's force eps ts acting at its eccentricity (h - ts) / 2 from the neutral axis, over h^3 / 12; a
-    /// section no deeper than the sheet has no eccentricity and does not curl. ts is SolidMeltPoolDepths, not the
+    /// section no deeper than the sheet has no eccentricity and does not curl. ts is ShrinkageSheetDepthMm, not the
     /// powder layer thickness - re-scanning a layer with no new powder adds no thickness and still curls the part.
     ///
     /// The thin tip curls most, so the profile matters. One moment taken from the profile's mean depth, as before,
@@ -549,15 +542,15 @@ public class RayCantileverAnalyser
     /// so it is dominated by the root, and simply averaging the two end depths under-predicts the stiffness
     /// by 30-40% at the tapers seen here.
     /// </summary>
-    private static double TaperedEquivalentDepth(double rootDepth, double lip)
+    private static double TaperedEquivalentDepth(double anchorDepth, double lip)
     {
-        double r = lip / rootDepth;
+        double r = lip / anchorDepth;
         double d = r - 1.0;
         // J -> 1/3 as the taper vanishes, where the closed form is 0/0; fall back to its series there.
         double J = Math.Abs(d) < 1e-3
             ? 1.0 / 3.0 - 0.25 * d
             : (1.5 + Math.Log(r) + 0.5 * r * r - 2.0 * r) / (d * d * d);
-        return rootDepth / Math.Cbrt(3.0 * J);
+        return anchorDepth / Math.Cbrt(3.0 * J);
     }
 
     static double RectTorsionConstant(double h, double t)
@@ -568,32 +561,33 @@ public class RayCantileverAnalyser
     }
 
 
-    // How the mid region turns the cantilever's root as the sheet on it shrinks; beyond about a millimetre from the
+    // How the anchor region turns the cantilever's root as the sheet on it shrinks; beyond about a millimetre from the
     // root the cantilever follows as a rigid body.
     //
-    // Fitted to a 2D plane-stress block that stands in for any mid region: span wide with its far face free, 10mm
-    // deep and fixed underneath, the sheet SolidMeltPoolDepths deep shrinking over its whole top. On its near face an
-    // elastic arm as deep as the cantilever's root (midHeight) and four times as long, carrying no sheet: theta is its
-    // rigid rotation. The arm is the cantilever's own root holding the face; a face held perfectly flat instead turns
-    // 6-18% too little against the fingers, a free face far too much. The block with the arm gives the fingers'
-    // rotation to within 0-12%. The rotation goes as 1/midHeight and saturates with span on the scale of midHeight:
-    // once the span is a few times the root depth, more mid region adds nothing. Fitted over midHeight 0.4..4mm and
-    // spans 0.3..40mm, to within 15% wherever it is not near zero; linear in the sheet's depth and strain.
+    // Fitted to a 2D plane-stress block that stands in for any anchor region: as wide as its length with its far face
+    // free, 10mm deep and fixed underneath, the sheet ShrinkageSheetDepthMm deep shrinking over its whole top. On its
+    // near face an elastic arm as deep as the cantilever's root (its anchor depth) and four times as long, carrying no
+    // sheet: theta is its rigid rotation. The arm is the cantilever's own root holding the face; a face held perfectly
+    // flat instead turns 6-18% too little against the fingers, a free face far too much. The block with the arm gives
+    // the fingers' rotation to within 0-12%. The rotation goes as 1/anchor depth and saturates with the anchor region
+    // length on the scale of the anchor depth: once the anchor region length is a few times the anchor depth, more
+    // anchor region adds nothing. Fitted over anchor depths 0.4..4mm and anchor region lengths 0.3..40mm, to within 15%
+    // wherever it is not near zero; linear in the sheet's depth and strain.
     //
-    // The root also rises as a whole, and the same block gives that lift as eps ts times the logarithm of span over
-    // root depth. It is left out. It is under 4% of the deflection of every 3D part, and nothing at half the 2D
-    // points; only in the first millimetre of an overhang does it reach 15%. There it made the single fingers
-    // worse and the 30 degree knees better: without it A20 is 10.3% off its 2D sections against 13.7%, K30m20 15.8%
-    // against 13.8%. Over all 2D sections the model is 5.69% off without it against 5.81%, over the FE set 11.60%
+    // The root also rises as a whole, and the same block gives that lift as eps ts times the logarithm of the anchor
+    // region length over anchor depth. It is left out. It is under 4% of the deflection of every 3D part, and nothing
+    // at half the 2D points; only in the first millimetre of an overhang does it reach 15%. There it made the single
+    // fingers worse and the 30 degree knees better: without it A20 is 10.3% off its 2D sections against 13.7%, K30m20
+    // 15.8% against 13.8%. Over all 2D sections the model is 5.69% off without it against 5.81%, over the FE set 11.60%
     // against 11.12%.
     private const double AnchorRotationScale = 4.4933;
-    private const double AnchorRotationSpanFactor = 1.6533;
-    private const double AnchorRotationSpanExponent = 1.3732;
+    private const double AnchorRotationAnchorRegionLengthFactor = 1.6533;
+    private const double AnchorRotationAnchorRegionLengthExponent = 1.3732;
 
-    private double GetAnchorRotation(ProcessParameters process, double span, double rootDepth)
+    private double AnchorRotation(ProcessParameters process, double anchorRegionLength, double anchorDepth)
     {
-        double saturation = 1.0 - Math.Exp(-Math.Pow(Math.Max(span, 0.0) / (AnchorRotationSpanFactor * rootDepth), AnchorRotationSpanExponent));
-        return AnchorRotationScale * process.totalShrinkage * process.SolidMeltPoolDepths / rootDepth * saturation;
+        double saturation = 1.0 - Math.Exp(-Math.Pow(Math.Max(anchorRegionLength, 0.0) / (AnchorRotationAnchorRegionLengthFactor * anchorDepth), AnchorRotationAnchorRegionLengthExponent));
+        return AnchorRotationScale * process.Shrinkage * process.ShrinkageSheetDepthMm / anchorDepth * saturation;
     }
 
     #endregion

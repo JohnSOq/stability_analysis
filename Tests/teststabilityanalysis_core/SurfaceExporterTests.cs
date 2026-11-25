@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using NUnit.Framework;
 using StabilityAnalysis;
 
@@ -26,7 +26,7 @@ namespace TestStabilityAnalysis
                     samples.Add(new SurfaceExporter.Sample(9.7, t, z, 1, false, 1, 0));
                 }
 
-            var surface = SurfaceExporter.MapOntoStl(WriteBox(), samples);
+            var surface = SurfaceExporter.MapOntoStl(WriteBox(), samples, new SurfaceExporter.LayerOutlines(BoxLayers()));
 
             var wallHeights = new HashSet<double>();
             for (int v = 0; v < surface.Points.Count; v++)
@@ -91,7 +91,7 @@ namespace TestStabilityAnalysis
             }).ToList();
 
             var stl = WriteStl("SurfaceExporterTests_touching.stl", Box(0, 10, 0, 10, 0, 5), Box(10, 14, 2, 8, 0.5, 4.5));
-            var surface = SurfaceExporter.MapOntoStl(stl, samples, 0, new SurfaceExporter.LayerOutlines(layers));
+            var surface = SurfaceExporter.MapOntoStl(stl, samples, new SurfaceExporter.LayerOutlines(layers));
 
             int inside = 0;
             for (int v = 0; v < surface.Points.Count; v++)
@@ -112,10 +112,6 @@ namespace TestStabilityAnalysis
                     Assert.That(surface.Status[v], Is.EqualTo(SurfaceExporter.Status.Analysed), $"at ({x}, {y}, {z})");
             }
             Assert.That(inside, Is.GreaterThan(10));
-
-            // without the outlines, the same faces have no data
-            var plain = SurfaceExporter.MapOntoStl(stl, samples);
-            Assert.That(plain.Status.Count(s => s == SurfaceExporter.Status.Internal), Is.EqualTo(0));
         }
 
         [Test]
@@ -129,6 +125,13 @@ namespace TestStabilityAnalysis
 
         // A closed 10 x 10 x 5mm box as an ASCII STL.
         private static string WriteBox() => WriteStl("SurfaceExporterTests_box.stl", Box(0, 10, 0, 10, 0, 5));
+
+        // The box's slices, every 0.1mm.
+        private static List<PolylineLayer> BoxLayers() => Enumerable.Range(0, 50).Select(k => new PolylineLayer
+        {
+            Height = 0.05 + 0.1 * k,
+            Polylines = new[] { new Polyline2D { Points = new[] { new Point2D(0, 0), new Point2D(10, 0), new Point2D(10, 10), new Point2D(0, 10) } } },
+        }).ToList();
 
         // A box's triangles, anticlockwise seen from outside.
         private static double[][][] Box(double x0, double x1, double y0, double y1, double z0, double z1)

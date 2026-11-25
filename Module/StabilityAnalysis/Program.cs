@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using StabilityAnalysis;
 
 
@@ -27,33 +27,29 @@ if (fromHeightAt >= 0 && fromHeightAt + 1 < args.Length)
 bool interior = args.Contains("--interior");
 args = args.Where(a => a != "--interior").ToArray();
 
-// --no-thin-walls: a point failing the fully-stable test is not tested again halfway in - see
-// StabilityAnalysisSettings.ThinWallStableProbe.
-bool thinWalls = !args.Contains("--no-thin-walls");
-args = args.Where(a => a != "--no-thin-walls").ToArray();
-
 // The surface's height resolution in mm, when given after the STL; otherwise SurfaceExporter.DefaultHeightResolutionMm.
 double HeightResolution(int index) => args.Length > index ? double.Parse(args[index], System.Globalization.CultureInfo.InvariantCulture) : 0;
 
-if (args.Length >= 4 && args[0] == "--surface")
+string? surfaceCli = args.Skip(4).FirstOrDefault(a => a.EndsWith(".cli", StringComparison.OrdinalIgnoreCase));
+bool usage = args.Length < 2 || (args[0] == "--surface" && (args.Length < 5 || surfaceCli == null));
+if (!usage && args[0] == "--surface")
 {
-    // Map the results of an earlier run onto the part: --surface <part.stl> <wholeJob.csv> <out.vtp> [<height resolution mm>]
-    // [<layers.cli>]. With the run's CLI, the faces of the STL lying inside the part are told from those with no data.
-    string? cli = args.Skip(4).FirstOrDefault(a => a.EndsWith(".cli", StringComparison.OrdinalIgnoreCase));
-    args = args.Where(a => a != cli).ToArray();
-    var outlines = cli != null ? new SurfaceExporter.LayerOutlines(CliImporter.Import(cli).Layers) : null;
-    SurfaceExporter.ExportFromCsv(args[1], args[2], args[3], HeightResolution(4), outlines);
+    // Map the results of an earlier run onto the part: --surface <part.stl> <wholeJob.csv> <out.vtp> <layers.cli>
+    // [<height resolution mm>]. The run's CLI tells the faces of the STL lying inside the part from those with no data.
+    args = args.Where(a => a != surfaceCli).ToArray();
+    SurfaceExporter.ExportFromCsv(args[1], args[2], args[3], new SurfaceExporter.LayerOutlines(CliImporter.Import(surfaceCli).Layers),
+        HeightResolution(4));
     return;
 }
 
-if (args.Length <2)
+if (usage)
 {
-    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>] [--interior] [--no-thin-walls]");
-    Console.WriteLine("       StabilityAnalysis --surface <part.stl> <wholeJob.csv> <out.vtp> [<height resolution mm>] [<layers.cli>]");
+    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>] [--interior]");
+    Console.WriteLine("       StabilityAnalysis --surface <part.stl> <wholeJob.csv> <out.vtp> <layers.cli> [<height resolution mm>]");
     return;
 }
 
-ParallelStabilityAnalyser analyser = new ParallelStabilityAnalyser { AnalyseFromHeight = fromHeight };
+StabilityAnalyser analyser = new StabilityAnalyser { AnalyseFromHeight = fromHeight };
 var profile = analyser.Profile;
 CliFile cliFile;
 using (profile.Measure("import CLI"))
@@ -66,11 +62,11 @@ if (double.IsFinite(toHeight) || double.IsFinite(fromHeight))
                       $"{layers.Count(layer => layer.Height >= fromHeight && layer.Height <= toHeight)} of {layers.Count} layers");
 ProcessParameters process = new ProcessParameters
 {
-    PowderMeltPoolDepth = 0.3,
-    SolidMeltPoolDepths = 0.1,
-    totalShrinkage = 0.013
+    PowderMeltPoolDepthMm = 0.3,
+    ShrinkageSheetDepthMm = 0.1,
+    Shrinkage = 0.013
 };
-StabilityAnalysisSettings settings = new StabilityAnalysisSettings(1,process,1000,0.1,30) { InteriorPoints = interior, ThinWallStableProbe = thinWalls };
+StabilityAnalysisSettings settings = new StabilityAnalysisSettings(process, 0.1, 30) { InteriorPoints = interior };
 
 
 Console.WriteLine("computation started");
@@ -79,7 +75,7 @@ if (!Directory.Exists(args[1]))
 {
     Directory.CreateDirectory(args[1]);
 }
-List<LayerStabilityAnalysisResult> result;
+List<LayerResult> result;
 using (profile.Measure("analysis"))
     result = analyser.ComputeStability(layers, settings, args[1]);
 watch.Stop();
@@ -91,8 +87,8 @@ if (args.Length >= 3)
     var analysed = Enumerable.Range(1, result.Count - 1).Where(i => result[i] != null)
         .Select(i => (layers[i].Height, result[i]));
     using (profile.Measure("surface export"))
-        SurfaceExporter.Export(args[2], analysed, Path.Combine(args[1], "surface.vtp"), HeightResolution(3),
-            new SurfaceExporter.LayerOutlines(layers));
+        SurfaceExporter.Export(args[2], analysed, Path.Combine(args[1], "surface.vtp"), new SurfaceExporter.LayerOutlines(layers),
+            HeightResolution(3));
 }
 
 Console.WriteLine();

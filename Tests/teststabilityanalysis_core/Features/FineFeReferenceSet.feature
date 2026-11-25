@@ -22,24 +22,24 @@ one coarsening step, whose values lie about a third lower; it stays until this s
 	                     on both sides up to z 16; teeLean's body leans at 60 degrees, from x 0-5 on the plate to
 	                     5.77-10.77 at z 10, teeVert's stands straight under the top at 5.77-10.77. The middle of the
 	                     right edge at z 12 and 14. Over the leaning body no ray of the edge reaches the plate
-	                     directly - every one is completed by an anchor path; the FE puts the two within 2.5%.
+	                     directly - every one switches to a curved path; the FE puts the two within 2.5%.
 	                     Generated, not sliced: the STL and CLI from the same section, extruded along y.
 
 Cut ends are held to their own limit but take no part in the scale or the overall error. A ring's directions are one
 case, the cone being axisymmetric, which the mesh reads apart; so each ring, half8 and quarter8 without their cut ends,
 is held to the FE as its direction average - the model and the FE each averaged over its directions - which fits the
 scale and has the limit, its directions listed with fit = no and no limit (see FeReferenceSet). The averages replaced
-the directions on 2026-11-04, the overall error staying at 12.7%. The completions of rays short of probe depth, from
-their exits and walk ends, aimed at their path anchors, took finger48's middle back to -4, -15 and -19%: its side rays'
-completions, aimed, lie within half a fan step of the direct rays down the wall and are dropped as their duplicates,
+the directions on 2026-11-04, the overall error staying at 12.7%. The switch options of rays short of probe depth, from
+their exits and walk ends, aimed at their curved path anchors, took finger48's middle back to -4, -15 and -19%: its side rays'
+switch options, aimed, lie within half a fan step of the direct rays down the wall and are dropped as their duplicates,
 the rays with them, where they had counted along their own rays. An open regression; their limits, and CD15.z20's half
 a point over, were set anew to hold it where it is.
 The solid 30 degree cone of FeReferenceSet, the 16mm cone above z 9.5, dome96 and the half cones would take more than
 2M elements on this mesh and are not here. A limit is 1.1 times the point's deviation plus 3 points, from the model
-without the walk factor; the ceiling 1.1 times the overall error plus a point. Aiming the anchor path switches at their path
-anchors (ParallelStabilityAnalyser.SwitchAiming) left the overall error at 12.8%, the scale from 0.290 to 0.287: the CD
+without the ray walk factor; the ceiling 1.1 times the overall error plus a point. Aiming the curved path switches at their path
+anchors (SwitchOptionCantilevers) left the overall error at 12.8%, the scale from 0.290 to 0.287: the CD
 and CS cones came 1-7 points closer, finger48 from -18.6 and -14.5% to -9.7 and -1.4%, while the 4-12mm rings, half8
-and quarter8 at z 9.5 rose by 3-8 points (half8@0 +3.3 to +11.7%) - their completions along the wall count at full
+and quarter8 at z 9.5 rose by 3-8 points (half8@0 +3.3 to +11.7%) - their switch options along the wall count at full
 weight. The limits of the points it improved or took past their limit were set anew, an improved point's never above
 what it was. Rounding the slices' coordinates to the nearest unit instead of truncating them, under 1um, moved the
 4-14mm rings' @45 and @90 points by 4-5% either way, ring14@45 from -2.5 to -7.1%: a choice in the model that so small
@@ -52,7 +52,7 @@ pinT20, pinT0, pinT20Y  the 20 degree wedge on 1mm pins of CorrectnessTests/pinS
                      and 7, beside the free side (y 1), over a pin (y 5; y 7.5 at z 7, where a pin top 0.3mm under it
                      takes the point fully stable) and midway between the pins (y 10), against the FE of T20 run as
                      its half - z 5.5 the mean of z 5 and 6. Held to their limits only, fit = no: T0 and T20Y have no FE
-                     of their own. The cantilever along a point's own anchor path where its connections run 1.5
+                     of their own. The cantilever along a point's own curved path where its connections run 1.5
                      times longer (StabilityAnalysisSettings.OwnPathConnectionFactor, 2026-11-06) still stiffens the layer
                      just under a pin row, where the 0.5mm field reaches the pin before it joins: T0 and T20Y at z 7
                      y 7.5 and 10 went from +4, +7 and -6% to -38, -18 and -11%, their limits set anew.

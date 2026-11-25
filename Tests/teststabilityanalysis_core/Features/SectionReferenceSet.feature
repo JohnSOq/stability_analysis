@@ -36,8 +36,8 @@ sections here too (W30w, W20a, Dome, T30m104): what the FE has beyond its sectio
 	name@z           after the @, the point's build height: every 0.5mm along each overhanging edge, unless said
 
 A section is the part up to the top layer, fixed on the plate, linear elastic in plane stress. A sheet
-SolidMeltPoolDepths (0.1mm) deep shrinks by totalShrinkage (0.013) along x over the whole top layer, and, as the
-model assumes, a melt pool PowderMeltPoolDepth (0.3mm) deep hangs under every down-facing surface, so the free edge
+ShrinkageSheetDepthMm (0.1mm) deep shrinks by Shrinkage (0.013) along x over the whole top layer, and, as the
+model assumes, a melt pool PowderMeltPoolDepthMm (0.3mm) deep hangs under every down-facing surface, so the free edge
 is 0.3mm thick. The reference is the vertical displacement at the top layer's overhanging edge, where the model's
 cantilever ends. The cells are 0.01mm wide at every corner of the profile and wherever the top layer begins or
 ends, growing to 0.05mm in between, and 0.0125mm tall under the top layer, growing to 0.25mm further down, the
@@ -52,33 +52,33 @@ The scenario fits the single scale that best maps computed onto reference, and h
 "max off" at that scale, set as in FeReferenceSet: 1.1 times the point's deviation plus 3 points, so a point over
 its limit is one a change has made worse. The overall error is held to a ceiling set the same way. Taking each
 cantilever's stiffness terms from its own depth profile moved K30m2@3.75 from -7.5 to -9.5%, and its limit was set
-anew. Dropping the 100mm cap on a ray's length gave the tall T30m104 points back the mid region behind their levers,
+anew. Dropping the 100mm cap on a ray's length gave the tall T30m104 points back the anchor region behind their levers,
 T30m104@19.50 from -5.4 to -4.7% and T30m104@29.49 from -8.3 to -5.1%, and their limits were set anew.
 Reading a cliff over a melt track's width (0.15mm) instead of the recorded entries' 0.02mm, where the levels it
 enters there go deeper than its own slope could take it, moved 49 points closer, the 30 degree knees by up to 1.5
 points and C30u@7.74 from -14.3 to -10.1%; the limits it tightens were set anew. The knees' points at 3.24, 0.3mm out
 from the stem and so inside that window, left the set: 0.0153 against 0.0111 there, stable either way.
-Aiming the anchor path switches at their path anchors took the overall error from 5.5 to 5.6%: most points moved by
+Aiming the curved path switches at their curved path anchors took the overall error from 5.5 to 5.6%: most points moved by
 under 0.2 points, W30w2@2.01 from +10.3 to +13.0%, W20t1@1.26 from +5.1 to +7.8% and A20t1@4.26 from +4.1 to +6.8%, all
 inside their limits; the limits of the five it brought closer by enough were set anew.
-Curling each section over its effective depth (RayCantileverAnalyser.EffectiveCurlDepth) instead of its whole depth
+Curling each section over its effective depth (CantileverModel.EffectiveCurlDepth) instead of its whole depth
 took the overall error from 6.4 to 5.5% and, with the references of the 0.1mm sheet, every limit was set anew: the
 arcs and knees came up 4-7 points, the arcs still 9-25% low at their steep end, Tube16 from -12 to 0%; the plain 30
 degree fingers A30-D30 and the thin walls went from about -1 to +4-6%, W30w2 from 0 to +10%.
 Completing rays short of probe depth from their exits and walk ends, re-read from the switch point, took the overall
 error from 5.6 to 6.0%, the scale from 0.991 to 1.038, and 53 points past their limits, which were set anew. On the
-fingers the walk-end completions straight down through the 2mm width took z 3.75 2-3% stiffer; from z 5.76 to 8.25,
-and on C15u-C30u higher up, aimed completions 5 degrees off the direct ray come out up to 15% softer than the ray
+fingers the ray walk-end switch options straight down through the 2mm width took z 3.75 2-3% stiffer; from z 5.76 to 8.25,
+and on C15u-C30u higher up, aimed switch options 5 degrees off the direct ray come out up to 15% softer than the ray
 over the same depth: the re-read holds each level of the depth map until the next is entered, where the ray's own
 profile runs straight between the levels' entries, and the fingers there went from about +4 to +15-18% (C30@8.25
-+18.1%). Reading the completions straight between the entries too halved that, but took the knees mid12 and mid20
++18.1%). Reading the switch options straight between the entries too halved that, but took the knees mid12 and mid20
 5-7% stiffer and 84 points past their limits; it is not done.
-Reading the completions along their walked route, at each cell the bottom of the column there, and weighing aimed
+Reading the switch options along their walked route, at each cell the bottom of the column there, and weighing aimed
 options against each other re-read, kept the overall error at 6.0%, the scale from 1.038 to 1.057, and took 45 points
 past limits that had left them 0.5-4.9 points: the fingers at z 3.75-4.74 and C15u-C30u 5-12% stiffer, where a short
-completion beside the direct ray is now kept, T30m104 7% stiffer; W30w2 and W20t1 by the scale alone. Their limits were
-set anew. On the 30 degree knees the completions aimed at the stem's edge crossed the 2mm strip at 4 degrees and left
-it through its side over the stem, taking a quarter of the mid region the direct ray has behind its anchor: the knees'
+switch option beside the direct ray is now kept, T30m104 7% stiffer; W30w2 and W20t1 by the scale alone. Their limits were
+set anew. On the 30 degree knees the switch options aimed at the stem's edge crossed the 2mm strip at 4 degrees and left
+it through its side over the stem, taking a quarter of the anchor region the direct ray has behind its anchor: the knees'
 stems are 6mm wide in their slice files since, the wedge still 2mm - SectionReferenceTool still writes 2mm strips.
 
 Background:

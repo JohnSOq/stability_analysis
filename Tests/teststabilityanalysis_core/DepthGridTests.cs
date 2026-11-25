@@ -18,21 +18,20 @@ namespace TestStabilityAnalysis
 
         private static StabilityAnalysisSettings Settings()
         {
-            var process = new ProcessParameters { PowderMeltPoolDepth = 0.3, SolidMeltPoolDepths = 0.1, totalShrinkage = 0.013 };
-            return new StabilityAnalysisSettings(midDeformationScale: 1, process, anchorDistanceCapMm: 1000.0, 0.1, 30)
+            var process = new ProcessParameters { PowderMeltPoolDepthMm = 0.3, ShrinkageSheetDepthMm = 0.1, Shrinkage = 0.013 };
+            return new StabilityAnalysisSettings(process, 0.1, 30)
             {
-                RayCount = 40,
-                AnchorPath = AnchorPathMode.Off
+                RayCount = 40
             };
         }
 
-        private static List<LayerStabilityAnalysisResult> Run(IReadOnlyList<PolylineLayer> layers)
+        private static List<LayerResult> Run(IReadOnlyList<PolylineLayer> layers)
         {
             string exportFolder = Path.Combine(Path.GetTempPath(), "StabilityAnalysisTest", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(exportFolder);
             try
             {
-                return new ParallelStabilityAnalyser().ComputeStability(layers, Settings(), exportFolder);
+                return new StabilityAnalyser().ComputeStability(layers, Settings(), exportFolder);
             }
             finally
             {
@@ -54,19 +53,19 @@ namespace TestStabilityAnalysis
 
             var ray = CastStraightBack(layers, top, edge - 0.3, WidthMm / 2);
 
-            Assert.That(ray.ExitDistance, Is.EqualTo(2 / ta - 0.3).Within(0.005), "out through the finger's top face");
-            var levels = Ladder(layers).LadderLevels(top);
+            Assert.That(ray.LayerExitDistance, Is.EqualTo(2 / ta - 0.3).Within(0.005), "out through the finger's top face");
+            var levels = GradedLevelsOf(layers).LevelsAt(top);
             int checkedLevels = 0;
             for (int k = 0; k < levels.Count; k++)
             {
                 double depth = levels[k].depth;
-                if (depth <= 0 || depth / ta - 0.3 >= ray.ExitDistance - 0.01)
+                if (depth <= 0 || depth / ta - 0.3 >= ray.LayerExitDistance - 0.01)
                     continue;
                 Assert.That(ray.LevelEntry![k], Is.EqualTo(depth / ta - 0.3).Within(0.005), $"level {depth:F2}mm");
                 checkedLevels++;
             }
             Assert.That(checkedLevels, Is.GreaterThan(10));
-            Assert.That(ray.MaxDepth, Is.LessThan(2.0), "the finger's own depth, the stem out of reach");
+            Assert.That(ray.DepthBeforeLayerExit, Is.LessThan(2.0), "the finger's own depth, the stem out of reach");
         }
 
         [Test]
@@ -80,7 +79,7 @@ namespace TestStabilityAnalysis
             var layers = Extrude(profile);
             int top = layers.Count - 1;
             var ray = CastStraightBack(layers, top, 20 - 0.3, WidthMm / 2);
-            var levels = Ladder(layers).LadderLevels(top);
+            var levels = GradedLevelsOf(layers).LevelsAt(top);
             double DepthOf(int level) => level < levels.Count ? levels[level].depth : 0;
             // the deepest level material that deep holds: a level d deep needs every layer from d below the top one up
             double Held(double depth) => levels.Where(l => l.depth <= depth - LayerMm + 1e-9).Max(l => l.depth);
@@ -154,34 +153,34 @@ namespace TestStabilityAnalysis
             layers.Select(l => new Paths64(l.Polylines.Select(p => new Path64(p.Points.Select(q =>
                 new Point64((long)Math.Round(q.X / MmPerUnit), (long)Math.Round(q.Y / MmPerUnit))))))).ToList();
 
-        private static DepthLadderBuilder Ladder(IReadOnlyList<PolylineLayer> layers) =>
-            new(ClipperLayers(layers), layers.Select(_ => LayerMm).ToList(), 30, ParallelStabilityAnalyser.LadderResolution.ToList());
+        private static GradedLevels GradedLevelsOf(IReadOnlyList<PolylineLayer> layers) =>
+            new(ClipperLayers(layers), layers.Select(_ => LayerMm).ToList(), 30, StabilityAnalyser.LevelGrading.ToList());
 
         // The ray from (x, y) straight back along -x, cast on the depth map with top as the top layer, its ramp end and
         // where its depth falls back resolved as for a cantilever of the spider.
-        private static Ray CastStraightBack(IReadOnlyList<PolylineLayer> layers, int top, double x, double y)
+        private static Cantilever CastStraightBack(IReadOnlyList<PolylineLayer> layers, int top, double x, double y)
         {
             var paths = ClipperLayers(layers);
             var map = DepthMap.Create(paths, 0.05 / MmPerUnit);
             for (int j = 0; j <= top; j++)
                 map.Add(j, paths[j], onPlate: j == 0);
-            var ladder = Ladder(layers);
+            var gradedLevels = GradedLevelsOf(layers);
             var grids = new Dictionary<int, EdgeGrid>();
-            var caster = new GridRayCaster(map, top, ladder.LadderLevels(top), ladder.SliceLevels(top), MmPerUnit,
+            var layerProbe = new LayerProbe(map, top, gradedLevels.LevelsAt(top), gradedLevels.Slices(top), MmPerUnit,
                 j => grids.TryGetValue(j, out var g) ? g : grids[j] = new EdgeGrid(paths[j]));
-            var region = LayerRegion.CreateConnectionRegions(paths[top]).Single();
+            var region = LayerRegion.Of(paths[top]).Single();
             var origin = new Point64((long)Math.Round(x / MmPerUnit), (long)Math.Round(y / MmPerUnit));
-            var cast = caster.CastRays(new List<Point64> { origin }, region, 40);
-            caster.ResolveRampEndDepths(cast);
-            caster.FindDepthFalls(cast, new HashSet<Ray>());
-            return cast[0].Rays.Single(r => Math.Abs(r.Orientation - Math.PI) < 1e-9);
+            var cast = layerProbe.CastRays(new List<Point64> { origin }, region, 40);
+            layerProbe.ResolveRampEndDepths(cast);
+            layerProbe.FindDepthFalls(cast, new HashSet<Cantilever>());
+            return cast[0].Rays.Single(r => Math.Abs(r.Angle - Math.PI) < 1e-9);
         }
 
-        private static IEnumerable<(double z, List<SegmentStability> points)> Analysed(List<LayerStabilityAnalysisResult> results)
+        private static IEnumerable<(double z, List<PointResult> points)> Analysed(List<LayerResult> results)
         {
             for (int i = 0; i < results.Count; i++)
-                if (results[i] != null && results[i].Stabilies.Count > 0)
-                    yield return ((i + 1) * LayerMm, results[i].Stabilies);
+                if (results[i] != null && results[i].Points.Count > 0)
+                    yield return ((i + 1) * LayerMm, results[i].Points);
         }
 
         /// <summary>

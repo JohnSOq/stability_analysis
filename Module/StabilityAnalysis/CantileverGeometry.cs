@@ -1,12 +1,12 @@
-using Clipper2ZLib;
+﻿using Clipper2ZLib;
 
 namespace StabilityAnalysis;
 
 /// <summary>
 /// Geometry the ray casting, the walk and the factorization share: which contour path a point lies on, the
-/// contour bound, and the tip-side balance of the top layer around a cantilever's parts.
+/// convex hull exit, and the tip-side balance of the top layer around a cantilever's parts.
 /// </summary>
-internal static class RayGeometry
+internal static class CantileverGeometry
 {
     // How close two stretches along a ray have to be to count as touching, in mm. Slice boundaries at
     // consecutive depths meet exactly only in exact arithmetic, so contact needs a little slack.
@@ -35,16 +35,16 @@ internal static class RayGeometry
     }
 
     /// <summary>
-    /// The contour bound of a ray, in the contour's units: how far along the ray, from its origin, the ray stays
+    /// The convex hull exit of a ray, in the contour's units: how far along the ray, from its origin, the ray stays
     /// within the convex hull of the point's own contour - where it leaves the hull, 0 where it never enters it. Not
     /// how far the contour reaches in the ray's direction anywhere across it: on a long straight wall that is the
     /// wall's far end, and a ray running along the wall at a slant curled all along its walk however wide the wall,
     /// the wider the further (tilted walls 2 to 60mm wide: the FE stops growing past 8 to 15mm, the model did not).
     /// </summary>
     /// <param name="hull">The contour's convex hull, anticlockwise - see ConvexHull.</param>
-    internal static double HullExitAlong(Path64 hull, Point64 origin, double orientation)
+    internal static double ConvexHullExitAlong(Path64 hull, Point64 origin, double angle)
     {
-        double dx = Math.Cos(orientation), dy = Math.Sin(orientation);
+        double dx = Math.Cos(angle), dy = Math.Sin(angle);
         double enter = double.NegativeInfinity, leave = double.PositiveInfinity;
         for (int k = 0; k < hull.Count; k++)
         {
@@ -90,25 +90,25 @@ internal static class RayGeometry
         return new Path64(hull.Take(n - 1));
     }
 
-    /// <summary>The contour bound of every result's ray, in mm, for the contours' hulls built once each.</summary>
-    internal static Func<int, double, double> ContourBounds(List<PointRays> results, List<Path64> contourPaths, double mmPerUnit)
+    /// <summary>The convex hull exit of every result's ray, in mm, for the contours' hulls built once each.</summary>
+    internal static Func<int, double, double> ConvexHullExits(List<PointCantilevers> results, List<Path64> contourPaths, double mmPerUnit)
     {
-        var exits = HullExits(contourPaths, mmPerUnit);
-        return (i, orientation) => exits(i, results[i].AnalysisPoint, orientation);
+        var exits = ConvexHullExitsFrom(contourPaths, mmPerUnit);
+        return (i, angle) => exits(i, results[i].AnalysisPoint, angle);
     }
 
     /// <summary>
-    /// The contour bound from any point, in mm: how far a line from it in a direction stays within the convex hull
-    /// of a result's contour - see HullExitAlong - for the contours' hulls built once each.
+    /// The convex hull exit from any point, in mm: how far a line from it in a direction stays within the convex hull
+    /// of a result's contour - see ConvexHullExitAlong - for the contours' hulls built once each.
     /// </summary>
-    internal static Func<int, Point64, double, double> HullExits(List<Path64> contourPaths, double mmPerUnit)
+    internal static Func<int, Point64, double, double> ConvexHullExitsFrom(List<Path64> contourPaths, double mmPerUnit)
     {
         var hulls = new Dictionary<Path64, Path64>(ReferenceEqualityComparer.Instance);
-        return (i, from, orientation) =>
+        return (i, from, angle) =>
         {
             if (!hulls.TryGetValue(contourPaths[i], out var hull))
                 hulls[contourPaths[i]] = hull = ConvexHull(contourPaths[i]);
-            return hull.Count < 3 ? 0 : HullExitAlong(hull, from, orientation) * mmPerUnit;
+            return hull.Count < 3 ? 0 : ConvexHullExitAlong(hull, from, angle) * mmPerUnit;
         };
     }
 
@@ -124,40 +124,40 @@ internal static class RayGeometry
     /// <summary>
     /// The share a cantilever keeps of what a part of the top layer drives, from the material around that part's
     /// middle. Along each ray the top layer has two parts: the overhang, from the free edge to where the cantilever
-    /// ends, and the mid region beyond, on to the contour; across the layer the line through the cantilever's end,
+    /// ends, and the anchor region beyond, on to the contour; across the layer the line through the cantilever's end,
     /// parallel to the edge, splits the two. A cantilever walked down a wall ends at the contour or past it, and then
     /// the whole region is overhang. From the middle of either part - see RegionMiddles - a fan runs to the region's
     /// contour, and each reach is weighed along the inward normal: towards the anchor into A, towards the tip into T.
-    /// The mid region's fan stops at the split on its tip side, where the overhang begins. The overhang's runs on past
-    /// the split on its anchor side, into the mid region: all of that holds the overhang down. Stopped at the split, a
-    /// ring round a hole had nothing on its anchor side but the split's straight line, while its tip side wraps round
-    /// the hole, and the half cones' overhangs standing on the plate kept 0.73 of their shrinkage where the FE has them
-    /// at their 2D sections' level.
+    /// The anchor region's fan stops at the anchor region boundary on its tip side, where the overhang begins. The
+    /// overhang's runs on past the anchor region boundary on its anchor side, into the anchor region: all of that holds
+    /// the overhang down. Stopped at the anchor region boundary, a ring round a hole had nothing on its anchor side but
+    /// the anchor region boundary's straight line, while its tip side wraps round the hole, and the half cones'
+    /// overhangs standing on the plate kept 0.73 of their shrinkage where the FE has them at their 2D sections' level.
     ///
     /// Where A holds at least as much the cantilever keeps all of it. On any straight extrusion - a finger, a knee, a
-    /// wall - the tip side mirrors the overhang's own anchor side across a line parallel to the edge and the mid
+    /// wall - the tip side mirrors the overhang's own anchor side across a line parallel to the edge and the anchor
     /// region's two sides mirror each other, so A >= T for every ray, oblique ones too, and nothing changes. Around a
     /// dome the ring wraps round the tip's side instead, the material there shrinking with the overhang pulls it
     /// inwards, and the cantilever keeps 2A / (A + T).
     ///
-    /// Taken twice per ray: around the middle of the overhang, for the shrinkage moment
-    /// (FactorizedRay.OverhangFactor), and around the middle of the mid region, for the anchor's motion
-    /// that region drives (FactorizedRay.MidFactor).
+    /// Taken twice per ray: around the middle of the overhang, for the curl moment
+    /// (FactorizedCantilever.OverhangRegionFactor), and around the middle of the anchor region, for the anchor's motion
+    /// that region drives (FactorizedCantilever.AnchorRegionFactor).
     /// </summary>
     /// <param name="fan">Direction and reach in mm to the region's contour, from the part's middle; all 0 where the
     /// middle lies outside the region.</param>
     /// <param name="normal">The inward normal's direction: from the free edge into the part.</param>
-    /// <param name="splitBehind">How far behind the middle, along the normal towards the tip, the fan stops: the
-    /// mid region's distance from the split; nowhere for the overhang's fan.</param>
-    internal static double FactorizeTipSide(IEnumerable<(double direction, double reach)> fan, double normal,
-        double splitBehind = double.PositiveInfinity)
+    /// <param name="distanceToAnchorRegionBoundary">How far behind the middle, along the normal towards the tip, the
+    /// fan stops: the anchor region's distance from the anchor region boundary; nowhere for the overhang's fan.</param>
+    internal static double RegionFactor(IEnumerable<(double direction, double reach)> fan, double normal,
+        double distanceToAnchorRegionBoundary = double.PositiveInfinity)
     {
         double towardsAnchor = 0, towardsTip = 0;
         foreach (var (direction, reach) in fan)
         {
             double along = Math.Cos(direction - normal), r = reach;
             if (along < 0)
-                r = Math.Min(r, splitBehind / -along);
+                r = Math.Min(r, distanceToAnchorRegionBoundary / -along);
             double c = along * r;
             if (c > 0) towardsAnchor += c; else towardsTip -= c;
         }
@@ -166,37 +166,38 @@ internal static class RayGeometry
 
     /// <summary>
     /// Where the middles of the ray's two parts of the top layer lie along the ray from the analysis point, in mm - see
-    /// FactorizeTipSide - with the mid region's distance from the split along the normal. The overhang's middle is
-    /// halfway between the edge and the split across the layer: the edge lies offset / cos back along a ray at that
-    /// angle to the normal, which is exact on a straight edge, where the lever's own edgeBehind is held short for rays
-    /// running near it. Mid is NaN where the ray has no mid region.
+    /// RegionFactor - with the anchor region's distance from the anchor region boundary along the normal. The
+    /// overhang's middle is halfway between the edge and the anchor region boundary across the layer: the edge lies
+    /// inset / cos back along a ray at that angle to the normal, which is exact on a straight edge, where the lever's
+    /// own contourDistanceBeforeAnalysisPoint is held short for rays running near it. The anchor region's middle is NaN
+    /// where the ray has no anchor region.
     /// </summary>
-    internal static (double overhang, double mid, double midSide) RegionMiddles(Ray ray, double normal,
-        double offset, double edgeBehind)
+    internal static (double overhangMiddle, double anchorRegionMiddle, double anchorRegionMiddleToBoundary) RegionMiddles(Cantilever ray, double normal,
+        double inset, double contourDistanceBeforeAnalysisPoint)
     {
-        double end = ray.LengthBeforeExit;
-        double cos = Math.Cos(ray.Orientation - normal);
-        double behind = cos > MinNormalCosine ? offset / cos : edgeBehind;
-        double overhang = 0.5 * (end - behind);
-        double midEnd = Math.Min(ray.ExitDistance, end + ray.MidRegionLimit);
-        if (!(end < midEnd - SplitToleranceMm))
-            return (overhang, double.NaN, double.NaN);
-        double mid = 0.5 * (end + midEnd);
-        return (overhang, mid, (mid - end) * cos);
+        double end = ray.LengthBeforeLayerExit;
+        double cos = Math.Cos(ray.Angle - normal);
+        double behindPoint = cos > MinNormalCosine ? inset / cos : contourDistanceBeforeAnalysisPoint;
+        double overhangMiddle = 0.5 * (end - behindPoint);
+        double anchorRegionEnd = Math.Min(ray.LayerExitDistance, end + ray.MaxAnchorRegionLength);
+        if (!(end < anchorRegionEnd - AnchorRegionBoundaryToleranceMm))
+            return (overhangMiddle, double.NaN, double.NaN);
+        double anchorRegionMiddle = 0.5 * (end + anchorRegionEnd);
+        return (overhangMiddle, anchorRegionMiddle, (anchorRegionMiddle - end) * cos);
     }
 
-    /// <summary>The inward normal's direction and the analysis point's offset in mm, from the contour point; the ray's own
-    /// direction and no offset where there is no contour point.</summary>
-    internal static (double normal, double offset) InwardNormal(Point64 origin, Point64? contourPoint, double orientation, double mmPerUnit)
+    /// <summary>The inward normal's direction and the analysis point's offset in mm, from the contour point; the ray's
+    /// own direction and no offset where there is no contour point.</summary>
+    internal static (double normal, double offset) InwardNormal(Point64 origin, Point64? contourPoint, double angle, double mmPerUnit)
     {
         if (contourPoint is not { } c || (c.X == origin.X && c.Y == origin.Y))
-            return (orientation, 0.0);
+            return (angle, 0.0);
         return (Math.Atan2(origin.Y - c.Y, origin.X - c.X), Math.Sqrt(Clipper.DistanceSqr(origin, c)) * mmPerUnit);
     }
 
     // A ray at least this far off the edge's tangent finds the edge offset / cos behind its analysis point.
     private const double MinNormalCosine = 1e-3;
 
-    // A cantilever ending this close to the contour leaves no mid region.
-    private const double SplitToleranceMm = 1e-5;
+    // A cantilever ending this close to the contour leaves no anchor region.
+    private const double AnchorRegionBoundaryToleranceMm = 1e-5;
 }

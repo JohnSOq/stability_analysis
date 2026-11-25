@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using NUnit.Framework;
 using StabilityAnalysis;
 
@@ -6,10 +6,10 @@ namespace TestStabilityAnalysis
 {
     /// <summary>
     /// A direct ray switches to a support it crosses on the way to its anchor. The part: a wedge 30mm long and 16mm
-    /// wide, flat on top level with its stem at z 14, its underside rising at 10 degrees to 2mm under the tip. Under it,
-    /// 5mm from the tip, a thin column 1.2mm across hangs 3mm and splits into two legs leaning out at 40 degrees to the
-    /// plate - nowhere does material under the wedge reach probe depth straight down. Only the rays straight back from
-    /// the tip cross the column, and they are direct: they reach the plate through the stem.
+    /// wide, flat on top level with its stem at z 14, its underside rising at 10 degrees to 2mm under the tip. Under
+    /// it, 5mm from the tip, a thin column 1.2mm across hangs 3mm and splits into two legs leaning out at 40 degrees to
+    /// the plate - nowhere does material under the wedge reach probe depth straight down. Only the rays straight back
+    /// from the tip cross the column, and they are direct: they reach the plate through the stem.
     /// </summary>
     [TestFixture]
     public class DirectRaySwitchTests
@@ -35,10 +35,10 @@ namespace TestStabilityAnalysis
             Directory.CreateDirectory(export);
             try
             {
-                var results = new ParallelStabilityAnalyser().ComputeStability(CliImporter.Import(job).Layers, Analysed.ReferenceSettings(), export);
+                var results = new StabilityAnalyser().ComputeStability(CliImporter.Import(job).Layers, Analysed.ReferenceSettings(), export);
                 // the analysed layer at z 12.09, its point at the middle of the tip
                 const int layer = 402;
-                var tip = results[layer].Stabilies.Where(s => s.InwardNormal.X < -0.9).MinBy(s => Math.Abs(s.Center.Y))!;
+                var tip = results[layer].Points.Where(s => s.InwardNormal.X < -0.9).MinBy(s => Math.Abs(s.Center.Y))!;
                 Assert.That(tip.Center.X, Is.EqualTo(34).Within(0.01), "the tip");
                 return tip.Stability.ZDeformation;
             }

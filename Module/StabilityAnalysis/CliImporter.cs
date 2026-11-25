@@ -1,18 +1,6 @@
-using System.Globalization;
+﻿using System.Globalization;
 
 namespace StabilityAnalysis;
-
-public sealed class CliFile
-{
-    public IReadOnlyList<PolylineLayer> Layers { get; init; } = Array.Empty<PolylineLayer>();
-}
-
-public sealed class PolylineLayer
-{
-    public double Height { get; init; }
-    public IReadOnlyList<Polyline2D> Polylines { get; init; } = Array.Empty<Polyline2D>();
-}
-
 
 public static class CliImporter
 {

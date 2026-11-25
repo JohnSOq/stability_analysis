@@ -18,9 +18,6 @@ a tilted wall at three widths. On top of those, orderings: on a half dome the mi
 the arc deflects well below the ends where the dome was cut. A dome has no section, so that ordering rests on the
 3D FE - see FeReferenceSet for how its values are made.
 
-Every component is analysed on the depth grid caster, the one that goes into production. DepthGridTests
-check that it reproduces the polygon caster.
-
 Background:
 	Given the measurement points
 		| name        | component               |       x |        y |     z |
@@ -71,7 +68,7 @@ Scenario Outline: Measurement points reproduce the ratios of the 2D sections
 # vertically, standing on the plate, extruded 2, 15 and 60mm wide, the middle of its overhanging edge at z 2 and 4.
 # A wider wall deflects more, but only up to about 1.3 times the 2mm one, reached by 8 to 15mm wide and held at
 # every height (FeReferenceTool, 0.3mm base, 0.1mm element height, no coarsening; the ratios move a few per cent
-# with the mesh, the values a fifth). The model held it until the contour bound became the ray's exit from the
+# with the mesh, the values a fifth). The model held it until the convex hull exit became the ray's exit from the
 # contour's convex hull: measured as how far the contour reached in the ray's direction, a slanted ray on a long
 # wall curled out to the wall's far end and the 60mm wall went to 2.2 times at z 4. It now stands about 10% high
 # on the 60mm wall, which its 12% holds it to.

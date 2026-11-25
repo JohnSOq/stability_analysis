@@ -1,5 +1,7 @@
 ﻿using Clipper2ZLib;
 
+namespace StabilityAnalysis;
+
 public class LayerRegion
 {
     public Paths64 ContourAndHoles;
@@ -12,11 +14,11 @@ public class LayerRegion
     }
 
     /// <summary>
-    /// The layer's regions: each positive path with the holes it holds, in the order of the paths. A hole belongs to the
-    /// smallest contour holding it - with a ring inside the hole of another, the inner ring's hole lies in both
+    /// The layer's regions: each positive path with the holes it holds, in the order of the paths. A hole belongs to
+    /// the smallest contour holding it - with a ring inside the hole of another, the inner ring's hole lies in both
     /// contours but is the inner ring's - whichever of them comes first in the layer.
     /// </summary>
-    public static List<LayerRegion> CreateConnectionRegions(Paths64 layerPaths)
+    public static List<LayerRegion> Of(Paths64 layerPaths)
     {
         List<LayerRegion> regions = new List<LayerRegion>();
         var holes = new List<Path64>();

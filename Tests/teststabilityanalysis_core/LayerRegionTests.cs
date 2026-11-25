@@ -1,5 +1,6 @@
-using Clipper2ZLib;
+﻿using Clipper2ZLib;
 using NUnit.Framework;
+using StabilityAnalysis;
 
 namespace TestStabilityAnalysis
 {
@@ -36,14 +37,14 @@ namespace TestStabilityAnalysis
         public void ARingInsideAnothersHoleKeepsItsOwnHole()
         {
             var layer = new Paths64 { Outer, OuterHole, Inner, InnerHole };
-            AssertRings(LayerRegion.CreateConnectionRegions(layer), layer);
+            AssertRings(LayerRegion.Of(layer), layer);
         }
 
         [Test]
         public void AHoleBeforeItsContourStillBelongsToIt()
         {
             var layer = new Paths64 { InnerHole, OuterHole, Inner, Outer };
-            AssertRings(LayerRegion.CreateConnectionRegions(layer), layer);
+            AssertRings(LayerRegion.Of(layer), layer);
         }
     }
 }
