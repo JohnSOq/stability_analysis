@@ -1,11 +1,18 @@
 ﻿using System.Globalization;
-using System.Reflection;
 using System.Text;
 
 namespace StabilityAnalysis
 {
     public class PointCloudExporter
     {
+        // The columns of wholeJob.csv, one row per contour point of every analysed layer - SurfaceExporter.ReadCsv reads
+        // them back by name.
+        private static readonly string[] Columns =
+        {
+            "CenterX", "CenterY", "CenterZ", "DistanceToAnchor", "Deflection", "FullyStablePoint", "TooThin", "Unsupported",
+            "LayerIndex", "RegionIndex", "PointIndex", "InwardNormalX", "InwardNormalY",
+        };
+
         public void Export(LayerResult result, string file, double height, int layerIndex)
         {
             if (result == null)
@@ -18,11 +25,6 @@ namespace StabilityAnalysis
                 throw new ArgumentException("CSV file path must be provided.", nameof(file));
             }
 
-            var stabilityProperties = typeof(PointValues)
-                .GetProperties(BindingFlags.Public | BindingFlags.Instance)
-                .Where(p => p.CanRead)
-                .ToArray();
-
             var directory = Path.GetDirectoryName(file);
             if (!string.IsNullOrWhiteSpace(directory))
             {
@@ -31,42 +33,31 @@ namespace StabilityAnalysis
             bool newFile = !File.Exists(file);
             using var writer = new StreamWriter(file, true, Encoding.UTF8);
 
-            var header = new List<string> { "CenterX", "CenterY","CenterZ" };
-            header.AddRange(stabilityProperties.Select(p => p.Name));
-            header.Add("layerIndex");
-            header.Add("RegionIndex");
-            header.Add("PointIndex");
-            header.Add("InwardNormalX");
-            header.Add("InwardNormalY");
             if (newFile)
-                writer.WriteLine(string.Join(',', header));
+                writer.WriteLine(string.Join(',', Columns));
 
-            foreach (var segment in result.Points)
+            foreach (var point in result.Points)
             {
-                var values = new List<string>
+                var values = point.Stability;
+                writer.WriteLine(string.Join(',', new[]
                 {
-                    segment.Center.X.ToString(CultureInfo.InvariantCulture),
-                    segment.Center.Y.ToString(CultureInfo.InvariantCulture),
-                    height.ToString(CultureInfo.InvariantCulture)
-                };
-
-                foreach (var property in stabilityProperties)
-                {
-                    var propertyValue = property.GetValue(segment.Stability);
-                    values.Add(ToCsvCell(propertyValue));
-                }
-                values.Add(layerIndex.ToString());
-                values.Add(segment.RegionIndex.ToString(CultureInfo.InvariantCulture));
-                values.Add(segment.PointIndex.ToString(CultureInfo.InvariantCulture));
-                values.Add(segment.InwardNormal.X.ToString(CultureInfo.InvariantCulture));
-                values.Add(segment.InwardNormal.Y.ToString(CultureInfo.InvariantCulture));
-
-
-                writer.WriteLine(string.Join(',', values));
+                    point.Center.X.ToString(CultureInfo.InvariantCulture),
+                    point.Center.Y.ToString(CultureInfo.InvariantCulture),
+                    height.ToString(CultureInfo.InvariantCulture),
+                    ToCsvCell(values.DistanceToAnchor),
+                    ToCsvCell(values.Deflection),
+                    ToCsvCell(values.FullyStablePoint),
+                    ToCsvCell(values.TooThin),
+                    ToCsvCell(values.Unsupported),
+                    layerIndex.ToString(CultureInfo.InvariantCulture),
+                    point.RegionIndex.ToString(CultureInfo.InvariantCulture),
+                    point.PointIndex.ToString(CultureInfo.InvariantCulture),
+                    point.InwardNormal.X.ToString(CultureInfo.InvariantCulture),
+                    point.InwardNormal.Y.ToString(CultureInfo.InvariantCulture),
+                }));
             }
 
         }
-                
 
         private static string ToCsvCell(object? value)
         {

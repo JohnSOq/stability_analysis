@@ -24,7 +24,7 @@ public class PointResult
     internal static PointResult Unsupported(Point64 contourPoint, Point64 inwardNormal, int regionIndex, int pointIndex)
     {
         Point2D center = new Point2D() { X = contourPoint.X * StabilityAnalyser.MmPerClipperUnit, Y = contourPoint.Y * StabilityAnalyser.MmPerClipperUnit };
-        return new PointResult(center, new PointValues(0, 0, 0, -1, 0, false, false, true), regionIndex, pointIndex)
+        return new PointResult(center, new PointValues(0, -1, false, false, true), regionIndex, pointIndex)
             { InwardNormal = UnitNormal(inwardNormal) };
     }
 
@@ -34,7 +34,7 @@ public class PointResult
     {
         Point2D center = new Point2D() { X = contourPoint.X * StabilityAnalyser.MmPerClipperUnit, Y = contourPoint.Y * StabilityAnalyser.MmPerClipperUnit };
 
-        PointValues stabilityValues = new PointValues(distanceToAnchor, 0, 0, deflection, 0, fullyStable, false, false);
+        PointValues stabilityValues = new PointValues(distanceToAnchor, deflection, fullyStable, false, false);
         return new PointResult(center, stabilityValues,regionIndex,pointIndex) { InwardNormal = UnitNormal(inwardNormal) };
     }
 

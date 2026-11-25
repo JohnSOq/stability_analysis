@@ -40,7 +40,7 @@ namespace TestStabilityAnalysis
                 const int layer = 402;
                 var tip = results[layer].Points.Where(s => s.InwardNormal.X < -0.9).MinBy(s => Math.Abs(s.Center.Y))!;
                 Assert.That(tip.Center.X, Is.EqualTo(34).Within(0.01), "the tip");
-                return tip.Stability.ZDeformation;
+                return tip.Stability.Deflection;
             }
             finally
             {

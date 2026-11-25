@@ -117,7 +117,7 @@ public static class SurfaceExporter
         var samples = new List<Sample>();
         foreach (var (height, result) in layers)
             foreach (var s in result.Points)
-                samples.Add(new Sample(s.Center.X, s.Center.Y, height, s.Stability.ZDeformation, s.Stability.Unsupported,
+                samples.Add(new Sample(s.Center.X, s.Center.Y, height, s.Stability.Deflection, s.Stability.Unsupported,
                     s.InwardNormal.X, s.InwardNormal.Y));
         Export(stlPath, samples, vtpPath, outlines, heightResolutionMm);
     }
@@ -684,10 +684,10 @@ public static class SurfaceExporter
         using var reader = new StreamReader(path);
         var header = reader.ReadLine()?.Split(',') ?? Array.Empty<string>();
         int Column(string name) => Array.IndexOf(header, name);
-        int x = Column("CenterX"), y = Column("CenterY"), z = Column("CenterZ"), d = Column("ZDeformation"),
+        int x = Column("CenterX"), y = Column("CenterY"), z = Column("CenterZ"), d = Column("Deflection"),
             u = Column("Unsupported"), ix = Column("InwardNormalX"), iy = Column("InwardNormalY");
         if (x < 0 || y < 0 || z < 0 || d < 0)
-            throw new InvalidDataException($"{path} is not a wholeJob.csv: CenterX, CenterY, CenterZ and ZDeformation are needed.");
+            throw new InvalidDataException($"{path} is not a wholeJob.csv: CenterX, CenterY, CenterZ and Deflection are needed.");
         double Number(string[] c, int k) => k >= 0 && k < c.Length && c[k].Length > 0 ? double.Parse(c[k], CultureInfo.InvariantCulture) : 0;
         string? line;
         while ((line = reader.ReadLine()) != null)

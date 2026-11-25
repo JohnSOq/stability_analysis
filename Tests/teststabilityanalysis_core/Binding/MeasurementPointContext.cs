@@ -157,7 +157,7 @@ namespace TestStabilityAnalysis
                     continue;
                 double z = layers[layerIndex].Height;
                 foreach (var segment in layer.Points)
-                    flat.Add((segment.Center.X, segment.Center.Y, z, segment.Stability.ZDeformation));
+                    flat.Add((segment.Center.X, segment.Center.Y, z, segment.Stability.Deflection));
             }
             return flat;
         }

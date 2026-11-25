@@ -63,10 +63,10 @@ namespace TestStabilityAnalysis
                 double clearance = contour.Min(c => Math.Sqrt(Math.Pow(c.Center.X - s.Center.X, 2) + Math.Pow(c.Center.Y - s.Center.Y, 2)));
                 Assert.That(clearance, Is.GreaterThanOrEqualTo(0.75 - 1e-6), "clear of the contour points");
                 Assert.That(s.Stability.Unsupported, Is.False);
-                Assert.That(double.IsFinite(s.Stability.ZDeformation), Is.True);
+                Assert.That(double.IsFinite(s.Stability.Deflection), Is.True);
             }
 
-            double At(double x, double y) => inside.Single(s => Math.Abs(s.Center.X - x) < 1e-6 && Math.Abs(s.Center.Y - y) < 1e-6).Stability.ZDeformation;
+            double At(double x, double y) => inside.Single(s => Math.Abs(s.Center.X - x) < 1e-6 && Math.Abs(s.Center.Y - y) < 1e-6).Stability.Deflection;
             // beside a pillar it deflects least; the middle of the span is not the most: there two cantilevers as long
             // as each other, on either side, hold its tilt together (2026-11-04: 0.036 at x 6, 0.208 at x 9, 0.092 at x
             // 15)

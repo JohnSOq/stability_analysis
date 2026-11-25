@@ -296,7 +296,7 @@ firmly it holds the point among the other cantilevers. Without the curl end the 
 | A, T | `towardsAnchor`, `towardsTip` | How much top layer lies on the end's side and on the tip's side of a region's middle. | 2026-10-05 |
 | Overhang region factor | `OverhangRegionFactor` | 2A/(A+T) from the overhang middle. Scales the curl. | 2026-10-05 |
 | Anchor region factor | `AnchorRegionFactor` | 2A/(A+T) from the anchor region middle. Scales the anchor rotation. | 2026-07 |
-| Deflection | `ZDeformation` | How far the point rises: the result. | |
+| Deflection | `Deflection` | How far the point rises: the result. | |
 
 ### References and tests
 
@@ -312,7 +312,7 @@ firmly it holds the point among the other cantilevers. Without the curl end the 
 
 | Term | Where | Meaning |
 |---|---|---|
-| Point cloud | `wholeJob.csv` (`PointCloudExporter`) | One row per contour point of every analysed layer: position, ZDeformation (the deflection; -1 unsupported, NaN not evaluated), and the inward normal. |
+| Point cloud | `wholeJob.csv` (`PointCloudExporter`) | One row per contour point of every analysed layer: CenterX, CenterY, CenterZ (the contour point), DistanceToAnchor (the nearest anchor of its cantilevers), Deflection (-1 unsupported, NaN not evaluated), FullyStablePoint, TooThin, Unsupported, LayerIndex, RegionIndex, PointIndex, InwardNormalX, InwardNormalY. Until 2026-11-25 the deflection column was ZDeformation, the layer column layerIndex, and InwardDistanceToAnchor, DistanceToContour and OriginRank were written as well, always 0. |
 | Surface | `surface.vtp` (`SurfaceExporter`) | The part's STL, refined - where its results are more than plain stable - to edges of at most one contour spacing (1mm) sideways and *0.3mm* in height (an option after the STL path), with every surface point showing the deflection of the nearest contour points of the two analysed layers around it that face the same way, linear in height between them. Status: 0 no data (faces straight up or down, or no analysed contour near - where the STL and the slices differ), 1 analysed, 2 unsupported, 3 not evaluated, 4 internal. Deflection is -1 where unsupported, as in the analysis, 0 where there is no data (NaN until 2026-11-23), and NaN only where not evaluated (until 2026-11-02 also where unsupported). Per face, OverhangAngle: degrees from horizontal, 0 for a flat underside, 90 for a wall, none for a face looking up. Written when the run is given the STL; `--surface` maps an earlier wholeJob.csv, with the run's CLI to find internal faces. |
 | Internal face | `Status.Internal`, `LayerOutlines`, `MaterialProbeMm` (*0.1*) | A face of the STL lying inside the part: where two of its shells touch - a lug against a wall - both their faces there do. A wall face with no analysed point of its own within reach is internal where the slice nearest its height, filled as the analysis fills it (nonzero), holds material 0.1mm in front of it, past where the face runs sideways to that slice's height. It shows the value of the nearest analysed point of the material, whichever way that faces, so it reads as the material around it. On InnoSpace 38 000 surface points, the no-data walls left (4 300) all where the STL and the slices differ. |
 
@@ -385,6 +385,7 @@ Terms you may meet in older commits or notes, no longer in the model.
 | Single fully stable test, `ThinWallStableProbe` (*true*), exe `--no-thin-walls` | A contour point failing the fully stable test was not tested again halfway in (false). A 0.2mm cap leaning 5 degrees failed at 0.2mm and was analysed from behind it, where its switch options, read as solid sections, took the point to -0.003; the second test is the default from 2026-11-17. | 2026-11-25 |
 | Anchor distance cap, `AnchorDistanceCapMm` (*1000*), `CappedAnchorDistance` | An upper bound on the free length of the outer cantilever: a ray nearer its anchor kept its own length, the cap only shortened. Uncapped, the free length scales as 1/tan(overhang), which forces the deflection to scale as its square. Paired with the max probe depth a cap binds at exactly 45 degrees. An earlier 6.0 was calibrated against two overhang angles; against the five angles and five widths of the test set it cost more than it bought, from 6.0 to uncapped against the FE ratios: width 3mm vs 6mm +40% -> +6%, 12mm vs 6mm -23% -> -4%, 15 vs 20 degrees -14% -> +7%, 30 vs 20 degrees +16% -> -9%. So a flat cap was the main reason thin and medium fingers were wrong, not the anchor rotation; only 10 degrees overshot uncapped, +47%. The same bar at two heights, FE z=7mm at 2.06x z=2.7mm: 1.02 capped, 1.17 uncapped - not about the lever: tilt accumulates up the build and the model has no term for an anchor that is itself displaced. Effectively off at 1000 since then; results unchanged on removal. | 2026-11-25 |
 | `MidDeformationScale` (*1*) | A scale on the anchor rotation, always 1. | 2026-11-25 |
+| `InwardDistanceToAnchor`, `DistanceToContour`, `OriginRank` (wholeJob.csv) | Columns always written as 0. | 2026-11-25 |
 
 ---
 
@@ -441,7 +442,7 @@ Renamed 2026-11-25, behaviour unchanged.
 | mid region, span, `MidRegionLimit`, `AnchorSpan`, `MidFactor`, `OverhangFactor`, root depth, `rootDepth` | anchor region, anchor region length, `MaxAnchorRegionLength`, `AnchorRegionLengthAlongAToE`, `AnchorRegionFactor`, `OverhangRegionFactor`, anchor depth, `anchorDepth` |
 | split, `SplitToleranceMm`, `FactorizeTipSide`, `RayFan` | anchor region boundary, `AnchorRegionBoundaryToleranceMm`, `RegionFactor`, a plain list of reaches |
 | `ParallelStabilityAnalyser`, `GridRayCaster`, `RayCantileverAnalyser`, `RayGeometry`, `ParaViewExporter` | `StabilityAnalyser`, `LayerProbe`, `CantileverModel`, `CantileverGeometry`, `PointCloudExporter` |
-| `LayerStabilityAnalysisResult.Stabilies`, `SegmentStability`, `StabilityValues` | `LayerResult.Points`, `PointResult`, `PointValues` |
+| `LayerStabilityAnalysisResult.Stabilies`, `SegmentStability`, `StabilityValues.ZDeformation` | `LayerResult.Points`, `PointResult`, `PointValues.Deflection` |
 
 ---
 

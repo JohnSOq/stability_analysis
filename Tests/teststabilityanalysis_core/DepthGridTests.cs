@@ -119,7 +119,7 @@ namespace TestStabilityAnalysis
                 {
                     floatingLayers++;
                     Assert.That(block, Is.Not.Empty, $"block at z={z:F2}");
-                    Assert.That(block.All(p => p.Stability.Unsupported && p.Stability.ZDeformation == -1), $"block at z={z:F2}");
+                    Assert.That(block.All(p => p.Stability.Unsupported && p.Stability.Deflection == -1), $"block at z={z:F2}");
                 }
                 var others = inMidAir ? points.Except(block) : points;
                 Assert.That(others.Any(p => p.Stability.Unsupported), Is.False, $"nothing else flagged at z={z:F2}");

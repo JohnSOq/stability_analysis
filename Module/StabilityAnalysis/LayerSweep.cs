@@ -281,8 +281,8 @@ internal sealed class LayerSweep
                 if (entry.TooThin[i] && entry.Values[i] is { } v)
                 {
                     var st = v.Stability;
-                    entry.Values[i] = new PointResult(v.Center, new PointValues(st.DistanceToAnchor, st.DistanceToContour,
-                        st.OriginRank, st.ZDeformation, st.InwardDistanceToAnchor, st.FullyStablePoint, true, st.Unsupported),
+                    entry.Values[i] = new PointResult(v.Center, new PointValues(st.DistanceToAnchor, st.Deflection,
+                        st.FullyStablePoint, true, st.Unsupported),
                         v.RegionIndex, v.PointIndex) { InwardNormal = v.InwardNormal };
                 }
         }
