@@ -22,10 +22,10 @@ if (fromHeightAt >= 0 && fromHeightAt + 1 < args.Length)
     args = args.Where((_, k) => k != fromHeightAt && k != fromHeightAt + 1).ToArray();
 }
 
-// --interior: the area new since the analysed layer before is analysed inside the contour too - see
-// StabilityAnalysisSettings.InteriorPoints.
-bool interior = args.Contains("--interior");
-args = args.Where(a => a != "--interior").ToArray();
+// --no-interior: only the contour points, not the area new since the analysed layer before inside the contour - see
+// StabilityAnalysisSettings.InteriorPoints. --interior, the default now, is still accepted.
+bool interior = !args.Contains("--no-interior");
+args = args.Where(a => a != "--interior" && a != "--no-interior").ToArray();
 
 // The surface's height resolution in mm, when given after the STL; otherwise SurfaceExporter.DefaultHeightResolutionMm.
 double HeightResolution(int index) => args.Length > index ? double.Parse(args[index], System.Globalization.CultureInfo.InvariantCulture) : 0;
@@ -44,7 +44,7 @@ if (!usage && args[0] == "--surface")
 
 if (usage)
 {
-    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>] [--interior]");
+    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>] [--no-interior]");
     Console.WriteLine("       StabilityAnalysis --surface <part.stl> <wholeJob.csv> <out.vtp> <layers.cli> [<height resolution mm>]");
     return;
 }

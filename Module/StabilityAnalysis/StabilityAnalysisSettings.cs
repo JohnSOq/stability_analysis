@@ -54,10 +54,12 @@ public class StabilityAnalysisSettings
     /// or nearly flat overhang - is analysed inside the contour as well: from points on a world grid at the contour's
     /// point spacing, where they lie at least InteriorPointClearance of that spacing from every analysis point on the
     /// contour, each analysed as a contour point is but from where it lies, with no inward normal. A new region that
-    /// stands on nothing - the lowest point of a hanging feature - is unsupported, its interior points too. Off by
-    /// default: the contour points alone, as before.
+    /// stands on nothing - the lowest point of a hanging feature - is unsupported, its interior points too. On by
+    /// default since 2026-11-26: on the DAP demo thruster it added 809 points to 2.58 million, left every contour
+    /// point's value unchanged, peaked below the contour points around it and cost 1% run time; without it a closed
+    /// bridge's lid has no point at all.
     /// </summary>
-    public bool InteriorPoints = false;
+    public bool InteriorPoints = true;
 
     /// <summary>
     /// The share of its lever past which a chosen switch option is re-read from its switch point S to its curved path

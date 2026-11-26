@@ -21,6 +21,10 @@ internal sealed class SwitchOptionCantilevers
     // took the analysis from 11s to 52s.
     private readonly Dictionary<(double, double), bool> _ownPartCovers = new();
 
+    // ColumnBottom by path cell, for this instance's region: its options' paths run through the same cells, each read
+    // nine times across the cell - on GMPPU 6.7 million cells for 490 thousand distinct, nine tenths of the run.
+    private readonly Dictionary<(double depth, double x, double y), double> _columnBottom = new();
+
     public SwitchOptionCantilevers(LayerProbe grid, IReadOnlyList<CurvedPathAnchorDistanceField.SavedField> fields, LayerRegion topLayer,
         StabilityAnalysisSettings settings)
     {
@@ -190,6 +194,13 @@ internal sealed class SwitchOptionCantilevers
     /// top layer to the fin's root and dropped there.
     /// </summary>
     private double ColumnBottom((double depth, double x, double y) cell)
+    {
+        if (!_columnBottom.TryGetValue(cell, out double bottom))
+            _columnBottom[cell] = bottom = ColumnBottomUncached(cell);
+        return bottom;
+    }
+
+    private double ColumnBottomUncached((double depth, double x, double y) cell)
     {
         double half = 0.5 * _settings.CurvedPathFieldCellSizeMm;
         var reads = new List<(double x, double y, double depth)>(9);
