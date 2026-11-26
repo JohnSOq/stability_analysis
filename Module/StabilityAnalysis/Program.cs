@@ -22,6 +22,15 @@ if (fromHeightAt >= 0 && fromHeightAt + 1 < args.Length)
     args = args.Where((_, k) => k != fromHeightAt && k != fromHeightAt + 1).ToArray();
 }
 
+// --layer-spacing <mm>: how far apart the analysed layers are; 0.1mm without it.
+double layerSpacing = 0.1;
+int layerSpacingAt = Array.IndexOf(args, "--layer-spacing");
+if (layerSpacingAt >= 0 && layerSpacingAt + 1 < args.Length)
+{
+    layerSpacing = double.Parse(args[layerSpacingAt + 1], System.Globalization.CultureInfo.InvariantCulture);
+    args = args.Where((_, k) => k != layerSpacingAt && k != layerSpacingAt + 1).ToArray();
+}
+
 // --no-interior: only the contour points, not the area new since the analysed layer before inside the contour - see
 // StabilityAnalysisSettings.InteriorPoints. --interior, the default now, is still accepted.
 bool interior = !args.Contains("--no-interior");
@@ -44,7 +53,7 @@ if (!usage && args[0] == "--surface")
 
 if (usage)
 {
-    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>] [--no-interior]");
+    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>] [--layer-spacing <mm>] [--no-interior]");
     Console.WriteLine("       StabilityAnalysis --surface <part.stl> <wholeJob.csv> <out.vtp> <layers.cli> [<height resolution mm>]");
     return;
 }
@@ -66,7 +75,7 @@ ProcessParameters process = new ProcessParameters
     ShrinkageSheetDepthMm = 0.1,
     Shrinkage = 0.013
 };
-StabilityAnalysisSettings settings = new StabilityAnalysisSettings(process, 0.1, 30) { InteriorPoints = interior };
+StabilityAnalysisSettings settings = new StabilityAnalysisSettings(process, layerSpacing, 30) { InteriorPoints = interior };
 
 
 Console.WriteLine("computation started");
