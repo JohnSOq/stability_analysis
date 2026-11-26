@@ -291,12 +291,10 @@ internal sealed class SwitchOptionCantilevers
     private bool OwnPartCoversUncached(double x, double y)
     {
         double half = 0.5 * _settings.CurvedPathFieldCellSizeMm;
-        var cell = new Path64
-        {
-            new Point64((x - half) / StabilityAnalyser.MmPerClipperUnit, (y - half) / StabilityAnalyser.MmPerClipperUnit), new Point64((x + half) / StabilityAnalyser.MmPerClipperUnit, (y - half) / StabilityAnalyser.MmPerClipperUnit),
-            new Point64((x + half) / StabilityAnalyser.MmPerClipperUnit, (y + half) / StabilityAnalyser.MmPerClipperUnit), new Point64((x - half) / StabilityAnalyser.MmPerClipperUnit, (y + half) / StabilityAnalyser.MmPerClipperUnit)
-        };
-        return Clipper.Area(Clipper.Intersect(new Paths64 { cell }, _topLayer.ContourAndHoles, FillRule.NonZero)) > 0;
+        // the corners on the Clipper grid, rounded as the region's own points are
+        var low = new Point64((x - half) / StabilityAnalyser.MmPerClipperUnit, (y - half) / StabilityAnalyser.MmPerClipperUnit);
+        var high = new Point64((x + half) / StabilityAnalyser.MmPerClipperUnit, (y + half) / StabilityAnalyser.MmPerClipperUnit);
+        return _layerProbe.EdgeGridOf(_topLayer).CoversSquare(low.X, low.Y, high.X, high.Y);
     }
 
     // Whether an option's path comes back toward the analysis point A: somewhere closer to A than ComesBackShare of

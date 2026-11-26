@@ -57,7 +57,7 @@ public sealed partial class LayerProbe
                 _edgeGrids[index] = grid;
     }
 
-    private EdgeGrid EdgeGridOf(LayerRegion region)
+    internal EdgeGrid EdgeGridOf(LayerRegion region)
     {
         lock (_edgeGridLock)
         {

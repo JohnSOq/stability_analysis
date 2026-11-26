@@ -113,6 +113,46 @@ public sealed class EdgeGrid
     }
 
     /// <summary>
+    /// Whether the region covers some of the square [x0, x1] x [y0, y1], area and not just a touch: a boundary edge
+    /// runs through the square's interior, or none does and its centre is inside. Clipping the square against the
+    /// whole region cost a millisecond on a large top layer, and it rounded the intersection to the Clipper unit: a
+    /// sliver of a corner under about a unit deep came out with no area or with some, as its vertices fell.
+    /// </summary>
+    public bool CoversSquare(double x0, double y0, double x1, double y1)
+    {
+        for (int cy = CellY(y0); cy <= CellY(y1); cy++)
+            for (int cx = CellX(x0); cx <= CellX(x1); cx++)
+            {
+                int c = cy * _nx + cx;
+                for (int k = _start[c]; k < _start[c + 1]; k++)
+                    if (CrossesInterior(_items[k], x0, y0, x1, y1))
+                        return true;
+            }
+        return Inside(0.5 * (x0 + x1), 0.5 * (y0 + y1));
+    }
+
+    // Whether edge e passes through the open square: its part within the closed square, clipped Liang-Barsky, has a
+    // midpoint strictly inside - a chord across it, not a run along a side or a touch at a corner.
+    private bool CrossesInterior(int e, double x0, double y0, double x1, double y1)
+    {
+        double ax = _x1[e], ay = _y1[e], dx = _x2[e] - ax, dy = _y2[e] - ay;
+        double t0 = 0, t1 = 1;
+        bool Clip(double p, double q)
+        {
+            if (p == 0)
+                return q >= 0;
+            double r = q / p;
+            if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+            else { if (r < t0) return false; if (r < t1) t1 = r; }
+            return true;
+        }
+        if (!(Clip(-dx, ax - x0) && Clip(dx, x1 - ax) && Clip(-dy, ay - y0) && Clip(dy, y1 - ay)) || t1 <= t0)
+            return false;
+        double mx = ax + 0.5 * (t0 + t1) * dx, my = ay + 0.5 * (t0 + t1) * dy;
+        return mx > x0 && mx < x1 && my > y0 && my < y1;
+    }
+
+    /// <summary>
     /// Distance along the ray from (px, py) in direction (dx, dy), unit length, to the first boundary edge it
     /// crosses, or maxLength if none. Cells are visited in ray order and a crossing is only accepted in the cell
     /// it lies in, so the first cell with one holds the nearest.
