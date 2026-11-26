@@ -4,12 +4,6 @@ namespace StabilityAnalysis;
 
 internal static class LayerPreparation
 {
-    // A contour point needs no stability analysis at all when the material below it falls away no steeper
-    // than this angle, measured from horizontal - the classic self-supporting limit. The probe depth only
-    // selects which tracked layer the angle is measured against; the criterion itself is the angle, so it
-    // does not shift when the layer height changes which depths the tracker happens to hold.
-    private const double FullyStableWallAngleDeg = 45;
-
     internal const double FullyStableCheckDepthMm = 0.2;
 
     // How far in from its contour point, along the inward normal, a point is analysed from, mm.
@@ -17,7 +11,8 @@ internal static class LayerPreparation
 
     // The first part of a layer's analysis: everything that reads only the layer's own graded levels - and, with interior
     // points, the slice of the analysed layer before.
-    internal static PreparedLayer Prepare(Paths64 topLayer, (double depth, Paths64 contour)? fullyStableCheck, Paths64? analysedBefore = null)
+    internal static PreparedLayer Prepare(Paths64 topLayer, (double depth, Paths64 contour)? fullyStableCheck, double fullyStableWallAngleDeg,
+        Paths64? analysedBefore = null)
     {
         var topLayerRegions = LayerRegion.Of(topLayer);
 
@@ -56,7 +51,7 @@ internal static class LayerPreparation
                     analysisPoints.Add(new AnalysisPoint(contourPoint, i)); // analysed where it lies: no wall under it to stand on
                     continue;
                 }
-                var analysisPoint = PlaceAnalysisPoint(contourPoint, inwardNormal, fullyStableCheck, topLayerRegion, AnalysisPointInsetMm, FullyStableWallAngleDeg, out bool fullyStablePoint, out bool pointTooThin);
+                var analysisPoint = PlaceAnalysisPoint(contourPoint, inwardNormal, fullyStableCheck, topLayerRegion, AnalysisPointInsetMm, fullyStableWallAngleDeg, out bool fullyStablePoint, out bool pointTooThin);
                 tooThin[i] = pointTooThin;
                 if (fullyStablePoint)
                 {

@@ -94,7 +94,7 @@ internal sealed class LayerSweep
                 long started = System.Diagnostics.Stopwatch.GetTimestamp();
                 int layer = analysedLayers[start + b];
                 prepared[b] = LayerPreparation.Prepare(clipperLayers[layer], gradedLevels.FullyStableCheckContour(layer, LayerPreparation.FullyStableCheckDepthMm),
-                    settings.InteriorPoints ? AnalysedBefore(layer) : null);
+                    settings.FullyStableWallAngleDeg, settings.InteriorPoints ? AnalysedBefore(layer) : null);
                 Profile.AddThreadTime("prepare layer (ahead)", started);
             });
             return prepared;

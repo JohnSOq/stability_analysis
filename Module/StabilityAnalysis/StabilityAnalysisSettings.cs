@@ -19,6 +19,13 @@ public class StabilityAnalysisSettings
     /// </summary>
     public double MaxProbeDepthMm;
 
+    /// <summary>
+    /// The wall angle from horizontal at and above which a contour point is fully stable and not analysed: the
+    /// material under it falls away no steeper - see LayerPreparation.PlaceAnalysisPoint. 45 degrees, the classic
+    /// self-supporting limit; higher sends the walls between to the analysis too.
+    /// </summary>
+    public double FullyStableWallAngleDeg = 45;
+
     /// <summary>Number of directions in each ray fan's sectors. Also the resolution of the shrinkage
     /// factorization.</summary>
     public int RayCount = 40;

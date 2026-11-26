@@ -31,6 +31,15 @@ if (layerSpacingAt >= 0 && layerSpacingAt + 1 < args.Length)
     args = args.Where((_, k) => k != layerSpacingAt && k != layerSpacingAt + 1).ToArray();
 }
 
+// --fully-stable-angle <deg>: the wall angle from horizontal from which a point is fully stable; 45 without it.
+double fullyStableAngle = 45;
+int fullyStableAngleAt = Array.IndexOf(args, "--fully-stable-angle");
+if (fullyStableAngleAt >= 0 && fullyStableAngleAt + 1 < args.Length)
+{
+    fullyStableAngle = double.Parse(args[fullyStableAngleAt + 1], System.Globalization.CultureInfo.InvariantCulture);
+    args = args.Where((_, k) => k != fullyStableAngleAt && k != fullyStableAngleAt + 1).ToArray();
+}
+
 // --no-interior: only the contour points, not the area new since the analysed layer before inside the contour - see
 // StabilityAnalysisSettings.InteriorPoints. --interior, the default now, is still accepted.
 bool interior = !args.Contains("--no-interior");
@@ -53,7 +62,7 @@ if (!usage && args[0] == "--surface")
 
 if (usage)
 {
-    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>] [--layer-spacing <mm>] [--no-interior]");
+    Console.WriteLine("Usage: StabilityAnalysis <path-to-file.cli> <export_folder> [<part.stl> [<height resolution mm>]] [--from-height <mm>] [--to-height <mm>] [--layer-spacing <mm>] [--fully-stable-angle <deg>] [--no-interior]");
     Console.WriteLine("       StabilityAnalysis --surface <part.stl> <wholeJob.csv> <out.vtp> <layers.cli> [<height resolution mm>]");
     return;
 }
@@ -75,7 +84,7 @@ ProcessParameters process = new ProcessParameters
     ShrinkageSheetDepthMm = 0.1,
     Shrinkage = 0.013
 };
-StabilityAnalysisSettings settings = new StabilityAnalysisSettings(process, layerSpacing, 30) { InteriorPoints = interior };
+StabilityAnalysisSettings settings = new StabilityAnalysisSettings(process, layerSpacing, 30) { InteriorPoints = interior, FullyStableWallAngleDeg = fullyStableAngle };
 
 
 Console.WriteLine("computation started");
