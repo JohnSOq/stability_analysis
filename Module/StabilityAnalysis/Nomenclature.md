@@ -302,7 +302,7 @@ firmly it holds the point among the other cantilevers. Without the curl end the 
 
 | Term | Where | Meaning |
 |---|---|---|
-| 2D section | `SectionReferenceTool`, `SectionReferenceSet.feature` | A plane-stress FE of a part's profile. The reference for every extruded part. The model is meant to be almost exact on these. |
+| 2D section | `SectionReferenceTool` (ClaudeHelper\FEEvaluation, outside the repo), `SectionReferenceSet.feature` | A plane-stress FE of a part's profile. The reference for every extruded part. The model is meant to be almost exact on these. |
 | Meridian section (twin) | W30w, W20a, Dome, T30m104 | The 2D section of a cone, half cone, dome or solid cone, without its curvature. The FE's value over its twin's is what the 3D shape adds. |
 | FE reference | `FeReferenceSet.feature` | 3D FE values of the parts that have no 2D equivalent (domes, cones). |
 | Scale | | The single factor that maps the model onto a reference set: *~1.00* for 2D, *~0.26* for FE, which has its own absolute level. |

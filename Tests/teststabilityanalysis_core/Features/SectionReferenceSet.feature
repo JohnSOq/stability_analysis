@@ -44,9 +44,9 @@ ends, growing to 0.05mm in between, and 0.0125mm tall under the top layer, growi
 cells within the sheet stretched to end on its depth: the edge reading lies within 1.2% of 0.01mm wide cells
 throughout, the same scatter as between 0.01 and 0.005mm. Until 2026-10-27 the sheet was as deep as the growing cells
 happened to reach, 0.0917mm, and every reference 5.5-11.5% lower. The
-profiles are the ones the slice files were made from, and agree with them exactly. StandaloneTools/
-SectionReferenceTool computes the references - --feature rewrites this table, every row keeping its limit - checks
-the profiles against the slice files, and writes the slice file of a new part.
+profiles are the ones the slice files were made from, and agree with them exactly. SectionReferenceTool
+(ClaudeHelper\FEEvaluation, outside this repo) computes the references - --feature rewrites this table, every row
+keeping its limit - checks the profiles against the slice files, and writes the slice file of a new part.
 
 The scenario fits the single scale that best maps computed onto reference, and holds every point to its own
 "max off" at that scale, set as in FeReferenceSet: 1.1 times the point's deviation plus 3 points, so a point over

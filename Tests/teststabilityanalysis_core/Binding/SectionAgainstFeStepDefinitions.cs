@@ -1,24 +1,20 @@
-﻿using System.Collections.Concurrent;
-using NUnit.Framework;
-using SectionReferenceTool;
+﻿using NUnit.Framework;
 using TechTalk.SpecFlow;
 
 namespace TestStabilityAnalysis
 {
     /// <summary>
     /// The two references against each other, not the model: the 3D FE values of the extruded parts against 2D
-    /// sections of the same profiles, solved here by StandaloneTools/SectionReferenceTool with the settings that
-    /// make SectionReferenceSet's references.
+    /// sections of the same profiles, both read from the feature's table. The sections were solved by
+    /// SectionReferenceTool (ClaudeHelper\FEEvaluation, outside this repo) with the settings that make
+    /// SectionReferenceSet's references.
     /// </summary>
     [Binding]
     public class SectionAgainstFeStepDefinitions
     {
-        private sealed record FePoint(string Name, string Profile, double X, double Z, string Width, double Fe, double MaxOff);
+        private sealed record FePoint(string Name, string Profile, double X, double Z, string Width, double Fe, double Section, double MaxOff);
 
         private static readonly List<FePoint> Points = new List<FePoint>();
-
-        // A section is solved once, whichever scenario asks for it first.
-        private static readonly ConcurrentDictionary<string, double> Sections = new ConcurrentDictionary<string, double>();
 
         [Given(@"the FE points of the extruded parts")]
         public void GivenTheFePointsOfTheExtrudedParts(Table table)
@@ -31,6 +27,7 @@ namespace TestStabilityAnalysis
                     Points.Add(new FePoint(row["name"].Trim(), row["profile"].Trim(),
                         MeasurementPointStepDefinitions.Parse(row["x"]), MeasurementPointStepDefinitions.Parse(row["z"]),
                         row["width"].Trim(), MeasurementPointStepDefinitions.Parse(row["FE"]),
+                        MeasurementPointStepDefinitions.Parse(row["section"]),
                         MeasurementPointStepDefinitions.ParseTolerance(row["max off"])));
             }
         }
@@ -46,26 +43,18 @@ namespace TestStabilityAnalysis
             var group = Points.Where(p => p.Width == width).ToList();
             Assert.That(group, Is.Not.Empty, $"no FE point is on a {width} wide part");
 
-            var parts = Parts.All().ToDictionary(p => p.Component);
-            var unknown = group.Where(p => !parts.ContainsKey(p.Profile)).Select(p => p.Profile).Distinct().ToList();
-            Assert.That(unknown, Is.Empty, "profiles SectionReferenceTool does not know");
-
-            var settings = new SectionSettings();
-            Parallel.ForEach(group.Where(p => !Sections.ContainsKey(p.Name)), new ParallelOptions { MaxDegreeOfParallelism = 4 },
-                p => Sections[p.Name] = SectionSolver.Solve(parts[p.Profile].Profile, new SectionPoint(p.Name, p.Profile, p.X, p.Z), settings).AtEdge);
-
-            double scale = group.Sum(p => Sections[p.Name] * p.Fe) / group.Sum(p => Sections[p.Name] * Sections[p.Name]);
-            double rms = Math.Sqrt(group.Sum(p => Math.Pow(scale * Sections[p.Name] - p.Fe, 2)) / group.Count);
+            double scale = group.Sum(p => p.Section * p.Fe) / group.Sum(p => p.Section * p.Section);
+            double rms = Math.Sqrt(group.Sum(p => Math.Pow(scale * p.Section - p.Fe, 2)) / group.Count);
             double error = rms / Math.Sqrt(group.Sum(p => p.Fe * p.Fe) / group.Count);
             TestContext.Progress.WriteLine($"FE AGAINST SECTIONS, {width} wide, {group.Count} points: FE = {scale:F4} x section, " +
                                            $"RMS {rms:E4} mm ({error:P1} of the FE's RMS, ceiling {ceiling:P0})");
 
             var broken = new List<string>();
-            foreach (var p in group.OrderByDescending(p => Math.Abs(scale * Sections[p.Name] / p.Fe - 1)))
+            foreach (var p in group.OrderByDescending(p => Math.Abs(scale * p.Section / p.Fe - 1)))
             {
-                double off = scale * Sections[p.Name] / p.Fe - 1;
+                double off = scale * p.Section / p.Fe - 1;
                 bool over = Math.Abs(off) > p.MaxOff;
-                TestContext.Progress.WriteLine($"   {p.Name,-18} section {Sections[p.Name]:E4} scaled {scale * Sections[p.Name]:E4} " +
+                TestContext.Progress.WriteLine($"   {p.Name,-18} section {p.Section:E4} scaled {scale * p.Section:E4} " +
                                                $"FE {p.Fe:E4} off {off,7:+0.0%;-0.0%}  max {p.MaxOff,4:0%}{(over ? "  BROKEN" : "")}");
                 if (over)
                     broken.Add($"{p.Name} is off by {off:+0.0%;-0.0%} against a limit of {p.MaxOff:0%}");

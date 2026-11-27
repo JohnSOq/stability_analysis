@@ -10,9 +10,10 @@ namespace TestStabilityAnalysis
     /// The model's lone cantilever against a plane-stress section of the same cantilever clamped at its root: only the
     /// beam the model makes of a depth profile - CantileverModel.FreeCurlDeflection, which a lone ray curls by -
     /// with nothing behind the root turning it and no ray sampling in between. The cases and their references are
-    /// TestData/SingleCantilevers.tsv, written by StandaloneTools/SectionReferenceTool --cantilevers (see its
-    /// Cantilevers): linear tapers, prismatic beams, the arc wedges' cantilevers cut at their stem face (one side of a
-    /// hole: thinner than the straight taper between their ends) and the same ends mirrored (the ball side: thicker).
+    /// TestData/SingleCantilevers.tsv, written by SectionReferenceTool --cantilevers (ClaudeHelper\FEEvaluation,
+    /// outside this repo; see its Cantilevers): linear tapers, prismatic beams, the arc wedges' cantilevers cut at
+    /// their stem face (one side of a hole: thinner than the straight taper between their ends) and the same ends
+    /// mirrored (the ball side: thicker).
     /// The section carries the 0.3mm melt pool under its underside as the model's section does. Each case is held to
     /// its own limit, 1.1 times its deviation plus 3 points as in the reference sets.
     /// </summary>
