@@ -1,0 +1,14 @@
+<Project>
+  <!-- The settings amphyon's root Directory.Build.props gave these two projects, so they build here as they did there. -->
+  <PropertyGroup>
+    <LangVersion>10.0</LangVersion>
+    <WarningLevel>0</WarningLevel>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Copyright>Copyright (c) 2026 Oqton, Inc.</Copyright>
+    <Authors>Oqton, Inc.</Authors>
+    <GenerateFeatureFileInOutputDir>true</GenerateFeatureFileInOutputDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Collections.Immutable" Version="8.0.0" />
+  </ItemGroup>
+</Project>
